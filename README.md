@@ -18,6 +18,7 @@ go run ./cmd/simworld -seeds 1-8  # run the default ecosystem across seeds
 go run ./cmd/simworld -seeds 3 -trace -every 50   # census and state hash per sample
 go run ./cmd/simworld -seeds 3 -ticks 1000 -save run.json
 go run ./cmd/simworld -resume run.json -ticks 1000 -trace -every 50
+go run ./cmd/simworld-server -addr localhost:8080  # HTTP control API, see docs/control-api.md
 ```
 
 ## Layout
@@ -26,7 +27,10 @@ go run ./cmd/simworld -resume run.json -ticks 1000 -trace -every 50
 | ---- | -------- |
 | `internal/sim` | World state, the tick pipeline (`transition.go`), per-phase resolvers, validation, decision randomness, behavior and experiment harness |
 | `internal/checkpoint` | Versioned JSON checkpoint files: hash-verified load, atomic save |
+| `internal/scheduler` | One goroutine per world that serializes control commands and ticks |
+| `internal/api` | HTTP control API over the scheduler |
 | `cmd/simworld` | CLI for seed sweeps, with checkpoint save and resume |
+| `cmd/simworld-server` | Serves the control API |
 
 ## Docs
 
@@ -34,5 +38,6 @@ go run ./cmd/simworld -resume run.json -ticks 1000 -trace -every 50
 | --- | ----------- |
 | [docs/roadmap.md](docs/roadmap.md) | Where the project is and what comes next |
 | [docs/tick-semantics.md](docs/tick-semantics.md) | The spec: what one tick does, in what order, and what is guaranteed |
+| [docs/control-api.md](docs/control-api.md) | HTTP endpoints and the scheduler's concurrency model |
 | [docs/ecosystem-tuning.md](docs/ecosystem-tuning.md) | How the default rules were tuned, and the open ecosystem problems (parked) |
 | [docs/design.md](docs/design.md) | Long-range design reference: distributed protocol, persistence, partitioning |

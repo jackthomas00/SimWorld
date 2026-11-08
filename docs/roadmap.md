@@ -25,12 +25,16 @@ The goal is to prove that two runs are identical, and that a run can stop and re
    - Samples fall on absolute ticks, so a resumed run's trace lines match an uninterrupted run's line for line.
 4. **Event log (optional).** The movement, feeding and reproduction resolvers already return outcomes and rejections, and these could become a per-tick event record. Defer this until replay or debugging needs it.
 
-## 3. Control API: next
+## 3. Control API: done
 
-- A single scheduler goroutine owns the world.
-- HTTP endpoints for create, inspect, step, pause and resume.
+See [control-api.md](control-api.md).
 
-## 4. Parallel execution
+- A single scheduler goroutine owns each world (`internal/scheduler`). Every command runs between ticks, so reads see committed states only and the way a world is driven cannot change its outcome.
+- HTTP endpoints (`internal/api`, `cmd/simworld-server`) for create, list, inspect, full state, step, start/resume (with an optional pace and stop tick), pause, delete, checkpoint download, and restore or create from a checkpoint.
+- *Exit:* worlds driven over HTTP, and through random mixes of steps, runs, pauses and reads, match direct runs hash for hash. Checkpoints downloaded from the API resume identically.
+- Deferred: server-side checkpoint storage, streaming updates, auth.
+
+## 4. Parallel execution: next
 
 - Profile, then compute intents per region on goroutines and merge them deterministically.
 - *Exit:* the same state hashes as sequential execution, plus a benchmark of the speedup.

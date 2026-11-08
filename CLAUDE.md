@@ -13,6 +13,7 @@ go run ./cmd/simworld -seeds 1-8                # seed sweep with default rules
 go run ./cmd/simworld -seeds 3 -trace -every 50 # census and state hash per sample
 go run ./cmd/simworld -seeds 1-4 -ticks 1000 -save 'run-{seed}.json'
 go run ./cmd/simworld -resume run-3.json -ticks 1000 -trace
+go run ./cmd/simworld-server -addr localhost:8080   # HTTP control API
 ```
 
 No external dependencies; standard library only (`go 1.25`).
@@ -21,6 +22,7 @@ No external dependencies; standard library only (`go 1.25`).
 
 - [docs/roadmap.md](docs/roadmap.md): current milestone and what comes next. Read it first.
 - [docs/tick-semantics.md](docs/tick-semantics.md): **the spec**. Phase order, conflict resolution, RNG algorithm, hash and checkpoint guarantees. Each phase has an "Implementation details" section that must match the code.
+- [docs/control-api.md](docs/control-api.md): HTTP endpoints and the scheduler's concurrency model.
 - [docs/ecosystem-tuning.md](docs/ecosystem-tuning.md): how the default rules were chosen. Tuning is parked.
 - [docs/design.md](docs/design.md): long-range design (distributed protocol, partitioning). This is reference material, not what is built today.
 
@@ -40,7 +42,7 @@ Code:
 | `experiment.go` | `NewPopulatedWorld`, `DefaultExperiment`, trial runner |
 | `rules.go` | `Rules` and `DefaultRules` |
 
-`internal/checkpoint` holds versioned JSON checkpoint files: `Save` is atomic (temp file, fsync, rename, dir fsync), and `Load` validates the state and verifies its hash. `cmd/simworld` is the seed-sweep CLI; `-save`/`-resume` write and continue checkpoint files, and `sim.RunWorld` samples on absolute ticks so resumed traces line up with uninterrupted ones.
+`internal/checkpoint` holds versioned JSON checkpoint files: `Save` is atomic (temp file, fsync, rename, dir fsync), and `Load` validates the state and verifies its hash. `internal/scheduler` runs one goroutine per world that executes every command between ticks; nothing else touches the `World`. `internal/api` is the HTTP layer over it and `cmd/simworld-server` serves it. `cmd/simworld` is the seed-sweep CLI; `-save`/`-resume` write and continue checkpoint files, and `sim.RunWorld` samples on absolute ticks so resumed traces line up with uninterrupted ones.
 
 ## Tick pipeline
 
@@ -63,11 +65,12 @@ Code:
 - `TestDefaultEcosystemCoexists` pins seeds 1-4 coexisting with the default rules.
 - Checkpoint resume tests: save after N ticks, load, run M more; the hashes must equal an uninterrupted N+M run.
 - Rollback tests compare the full committed state, not just the tick.
+- `TestControlCommandsDoNotChangeOutcome` (`internal/scheduler`) and the `internal/api` tests check that worlds driven through the scheduler or HTTP match direct runs hash for hash.
 
 ## Conventions
 
 - When behavior changes, update `docs/tick-semantics.md` (the spec and the implementation details) in the same change. Update `docs/roadmap.md` when a milestone item lands.
 - Rules are validated when their phase runs, so invalid rules make `Step` fail rather than panic. `BehaviorRules.Validate` covers the behavior rules.
 - Worlds built with `WithIntentGenerator` cannot be checkpointed. Use `WithBehavior` for anything that must be saved.
-- Don't re-tune ecosystem weights (`DefaultRules`, `DefaultBehaviorRules`) unless asked. Milestone 2 (hashing, checkpoints, replay) is done; see the roadmap for what is next.
+- Don't re-tune ecosystem weights (`DefaultRules`, `DefaultBehaviorRules`) unless asked. Milestones 2 (hashing, checkpoints, replay) and 3 (control API) are done; see the roadmap for what is next.
 - Commit messages: short imperative subject ("Add checkpoint files with hash-verified load and atomic save").
