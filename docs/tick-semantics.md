@@ -308,7 +308,7 @@ Randomness is counter-based, so there is no generator state to save.
 - `internal/checkpoint` stores checkpoints as versioned JSON, with entities as lists in ID-slice order. `Load` rejects any file whose state does not match its stored hash.
 - `Save` is atomic: it writes a temporary file, syncs it, renames it over the target and syncs the directory.
 
-The resume guarantee: a world saved after tick N, loaded and stepped M times has the same hash at every tick as an uninterrupted run of N+M ticks. `internal/checkpoint` tests this through a file on disk.
+The resume guarantee: a world saved after tick N, loaded and stepped M times has the same hash at every tick as an uninterrupted run of N+M ticks. `internal/checkpoint` tests this through a file on disk, and `cmd/simworld` tests it end to end with `-save` and `-resume`, comparing per-sample hashes.
 
 ## 7. Future Distributed Execution
 

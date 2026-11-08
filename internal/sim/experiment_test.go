@@ -197,3 +197,58 @@ func TestNewPopulatedWorldStaggersStartingAges(t *testing.T) {
 		}
 	}
 }
+
+// TestRunWorldResumesOnAbsoluteTicks checks that a trial continued from a
+// checkpoint samples the same ticks, with the same hashes, as one
+// uninterrupted trial.
+func TestRunWorldResumesOnAbsoluteTicks(t *testing.T) {
+	e := smallExperiment()
+	e.SampleEvery = 10
+
+	full, err := e.Run(5)
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	for _, s := range full.Samples {
+		w, _ := e.NewWorld(5)
+		for range s.Tick {
+			if err := w.Step(); err != nil {
+				t.Fatalf("Step: %v", err)
+			}
+		}
+		if s.Hash != w.StateHash() {
+			t.Fatalf("sample hash at tick %d does not match the state", s.Tick)
+		}
+	}
+
+	w, err := e.NewWorld(5)
+	if err != nil {
+		t.Fatalf("NewWorld: %v", err)
+	}
+	if _, err := RunWorld(w, 15, e.SampleEvery); err != nil {
+		t.Fatalf("first half: %v", err)
+	}
+	cp, err := w.Checkpoint()
+	if err != nil {
+		t.Fatalf("Checkpoint: %v", err)
+	}
+	restored, err := Restore(cp)
+	if err != nil {
+		t.Fatalf("Restore: %v", err)
+	}
+	rest, err := RunWorld(restored, 25, e.SampleEvery)
+	if err != nil {
+		t.Fatalf("second half: %v", err)
+	}
+
+	// The resumed trial starts at tick 15, then samples 20, 30 and 40.
+	if rest.Samples[0].Tick != 15 {
+		t.Fatalf("resumed trial starts at tick %d, want 15", rest.Samples[0].Tick)
+	}
+	if want := full.Samples[2:]; !reflect.DeepEqual(rest.Samples[1:], want) {
+		t.Fatalf("resumed samples differ:\n got %+v\nwant %+v", rest.Samples[1:], want)
+	}
+	if rest.Final != full.Final {
+		t.Fatalf("resumed final %+v, want %+v", rest.Final, full.Final)
+	}
+}

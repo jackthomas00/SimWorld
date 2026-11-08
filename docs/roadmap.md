@@ -11,7 +11,7 @@ The ecosystem is a workload, not the goal. Each milestone must leave the simulat
 - Integration tests for rollback, determinism and concurrent access.
 - Ecosystem tuning reached about 70-80% coexistence over 4000 ticks and is **parked**; see [ecosystem-tuning.md](ecosystem-tuning.md).
 
-## 2. Hashing, checkpoints and replay: next
+## 2. Hashing, checkpoints and replay: done
 
 The goal is to prove that two runs are identical, and that a run can stop and resume without changing its outcome.
 
@@ -21,10 +21,11 @@ The goal is to prove that two runs are identical, and that a run can stop and re
    - On load, run `validateState`, recompute the hash, and reject any mismatch.
    - The intent generator is a func, so a checkpoint must store `BehaviorRules` and rebuild the generator from them. Worlds built with `WithBehavior` can be checkpointed. Worlds built with a custom `WithIntentGenerator` are refused.
    - *Exit:* run N ticks, save, load into a fresh `World` and run M more ticks. The hashes must match an uninterrupted N+M run at every tick.
-3. **CLI support.** Print a hash per sample in `-trace`, and add save and resume flags.
+3. **CLI support** (done). `-trace` prints the state hash of every sample. `-save PATH` writes each run's final state to a checkpoint (`{seed}` in the path is replaced by the seed), and `-resume PATH` continues a saved run for `-ticks` more ticks.
+   - Samples fall on absolute ticks, so a resumed run's trace lines match an uninterrupted run's line for line.
 4. **Event log (optional).** The movement, feeding and reproduction resolvers already return outcomes and rejections, and these could become a per-tick event record. Defer this until replay or debugging needs it.
 
-## 3. Control API
+## 3. Control API: next
 
 - A single scheduler goroutine owns the world.
 - HTTP endpoints for create, inspect, step, pause and resume.

@@ -15,7 +15,9 @@ The ecosystem (plants, herbivores, predators on a grid) is the workload. The eng
 go test ./...                     # full suite (about 30s); -short skips the long ecosystem test
 go test -race ./...               # includes concurrent Step/reader tests
 go run ./cmd/simworld -seeds 1-8  # run the default ecosystem across seeds
-go run ./cmd/simworld -seeds 3 -trace -every 50
+go run ./cmd/simworld -seeds 3 -trace -every 50   # census and state hash per sample
+go run ./cmd/simworld -seeds 3 -ticks 1000 -save run.json
+go run ./cmd/simworld -resume run.json -ticks 1000 -trace -every 50
 ```
 
 ## Layout
@@ -24,7 +26,7 @@ go run ./cmd/simworld -seeds 3 -trace -every 50
 | ---- | -------- |
 | `internal/sim` | World state, the tick pipeline (`transition.go`), per-phase resolvers, validation, decision randomness, behavior and experiment harness |
 | `internal/checkpoint` | Versioned JSON checkpoint files: hash-verified load, atomic save |
-| `cmd/simworld` | CLI for running seed sweeps |
+| `cmd/simworld` | CLI for seed sweeps, with checkpoint save and resume |
 
 ## Docs
 

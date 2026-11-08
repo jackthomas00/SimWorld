@@ -1,10 +1,17 @@
 // Command simworld runs population experiments with the default rules and
 // reports how each population fared across seeds.
+//
+// A run can be saved to a checkpoint file with -save and continued later with
+// -resume. Sampling uses absolute ticks and -trace prints the state hash of
+// every sample, so a resumed run can be checked against an uninterrupted one
+// line by line.
 package main
 
 import (
+	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"runtime"
 	"strconv"
@@ -12,84 +19,177 @@ import (
 	"sync"
 	"text/tabwriter"
 
+	"github.com/jackthomas00/simworld/internal/checkpoint"
 	"github.com/jackthomas00/simworld/internal/sim"
 )
 
-func main() {
-	var (
-		width      = flag.Int("width", 80, "world width")
-		height     = flag.Int("height", 80, "world height")
-		plants     = flag.Int("plants", 1200, "initial plants")
-		herbivores = flag.Int("herbivores", 320, "initial herbivores")
-		predators  = flag.Int("predators", 48, "initial predators")
-		seeds      = flag.String("seeds", "1-8", "seeds to run: a list (1,4,9) or a range (1-8)")
-		ticks      = flag.Int("ticks", 2000, "ticks per run")
-		every      = flag.Int("every", 0, "with -trace, print a census every N ticks (default ticks/10)")
-		trace      = flag.Bool("trace", false, "print each run's census samples")
-		parallel   = flag.Int("parallel", runtime.GOMAXPROCS(0), "seeds to run at once")
-	)
-	flag.Parse()
+// seedPlaceholder in a -save path is replaced by each run's seed.
+const seedPlaceholder = "{seed}"
 
-	seedList, err := parseSeeds(*seeds)
-	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		os.Exit(2)
+func main() {
+	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
+}
+
+// run is main without the process exit, so tests can drive it. It returns the
+// exit status: 0 on success, 1 when a run fails, 2 for bad usage.
+func run(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("simworld", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	var (
+		width      = fs.Int("width", 80, "world width")
+		height     = fs.Int("height", 80, "world height")
+		plants     = fs.Int("plants", 1200, "initial plants")
+		herbivores = fs.Int("herbivores", 320, "initial herbivores")
+		predators  = fs.Int("predators", 48, "initial predators")
+		seeds      = fs.String("seeds", "1-8", "seeds to run: a list (1,4,9) or a range (1-8)")
+		ticks      = fs.Int("ticks", 2000, "ticks per run (with -resume, ticks to run after the checkpoint)")
+		every      = fs.Int("every", 0, "with -trace, print a sample every N ticks (default ticks/10)")
+		trace      = fs.Bool("trace", false, "print each run's samples with their state hashes")
+		parallel   = fs.Int("parallel", runtime.GOMAXPROCS(0), "seeds to run at once")
+		save       = fs.String("save", "", "write each run's final state to this checkpoint file; with several seeds the path must contain "+seedPlaceholder)
+		resume     = fs.String("resume", "", "continue the run saved in this checkpoint file instead of starting new worlds")
+	)
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return 0
+		}
+		return 2
 	}
+	usage := func(format string, a ...any) int {
+		fmt.Fprintf(stderr, format+"\n", a...)
+		return 2
+	}
+	if fs.NArg() > 0 {
+		return usage("unexpected arguments: %v", fs.Args())
+	}
+	if *ticks < 0 {
+		return usage("-ticks must be non-negative: %d", *ticks)
+	}
+	if *every < 0 {
+		return usage("-every must be non-negative: %d", *every)
+	}
+
+	// A checkpoint fixes the world's config and seed, so flags that would
+	// set them are refused rather than silently ignored.
+	if *resume != "" {
+		var conflicts []string
+		fs.Visit(func(f *flag.Flag) {
+			switch f.Name {
+			case "width", "height", "plants", "herbivores", "predators", "seeds":
+				conflicts = append(conflicts, "-"+f.Name)
+			}
+		})
+		if len(conflicts) > 0 {
+			return usage("-resume takes the world from the checkpoint; remove %s", strings.Join(conflicts, ", "))
+		}
+	}
+
 	sampleEvery := *every
 	if sampleEvery == 0 {
 		sampleEvery = max(*ticks/10, 1)
 	}
 
-	exp := sim.DefaultExperiment()
-	exp.Config.Width, exp.Config.Height = int32(*width), int32(*height)
-	exp.Config.RegionWidth, exp.Config.RegionHeight = int32(*width), int32(*height)
-	exp.Config.InitialPlants = *plants
-	exp.Config.InitialHerbivores = *herbivores
-	exp.Config.InitialPredators = *predators
-	exp.Ticks = *ticks
-	exp.SampleEvery = sampleEvery
-
-	out := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', tabwriter.AlignRight)
-	defer out.Flush()
-	fmt.Fprintln(out, "seed\tplants\therbivores\tpredators\tresult\t")
+	// Each job yields a world, built lazily so world construction runs in
+	// parallel with the other runs.
+	type job struct {
+		seed  uint64
+		world func() (*sim.World, error)
+	}
+	var jobs []job
+	if *resume != "" {
+		cp, err := checkpoint.Load(*resume)
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		jobs = append(jobs, job{seed: cp.Config.Seed, world: func() (*sim.World, error) { return sim.Restore(cp) }})
+	} else {
+		seedList, err := parseSeeds(*seeds)
+		if err != nil {
+			return usage("%v", err)
+		}
+		exp := sim.DefaultExperiment()
+		exp.Config.Width, exp.Config.Height = int32(*width), int32(*height)
+		exp.Config.RegionWidth, exp.Config.RegionHeight = int32(*width), int32(*height)
+		exp.Config.InitialPlants = *plants
+		exp.Config.InitialHerbivores = *herbivores
+		exp.Config.InitialPredators = *predators
+		for _, seed := range seedList {
+			jobs = append(jobs, job{seed: seed, world: func() (*sim.World, error) { return exp.NewWorld(seed) }})
+		}
+	}
+	if *save != "" && len(jobs) > 1 && !strings.Contains(*save, seedPlaceholder) {
+		return usage("-save path must contain %s when running %d seeds", seedPlaceholder, len(jobs))
+	}
 
 	// Runs are independent and deterministic, so they can execute in any
 	// order; results are printed in seed order.
-	trials := make([]sim.Trial, len(seedList))
-	errs := make([]error, len(seedList))
+	trials := make([]sim.Trial, len(jobs))
+	saved := make([]string, len(jobs))
+	errs := make([]error, len(jobs))
 	var wg sync.WaitGroup
 	slots := make(chan struct{}, max(*parallel, 1))
-	for i, seed := range seedList {
+	for i, j := range jobs {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
 			slots <- struct{}{}
 			defer func() { <-slots }()
-			trials[i], errs[i] = exp.Run(seed)
+			trials[i], saved[i], errs[i] = runJob(j.seed, j.world, *ticks, sampleEvery, *save)
 		}()
 	}
 	wg.Wait()
 
+	out := tabwriter.NewWriter(stdout, 0, 0, 2, ' ', tabwriter.AlignRight)
+	defer out.Flush()
+	fmt.Fprintln(out, "seed\tplants\therbivores\tpredators\tresult\t")
 	coexisted := 0
-	for i, seed := range seedList {
+	for i, j := range jobs {
 		trial, err := trials[i], errs[i]
 		if err != nil {
 			out.Flush()
-			fmt.Fprintln(os.Stderr, err)
-			os.Exit(1)
+			fmt.Fprintln(stderr, err)
+			return 1
 		}
-		if trial.Coexisted() {
+		result := describe(trial)
+		if result == "coexisted" {
 			coexisted++
 		}
 		f := trial.Final
-		fmt.Fprintf(out, "%d\t%d\t%d\t%d\t%s\t\n", seed, f.Plants, f.Herbivores, f.Predators, describe(trial))
+		fmt.Fprintf(out, "%d\t%d\t%d\t%d\t%s\t\n", j.seed, f.Plants, f.Herbivores, f.Predators, result)
 		if *trace {
-			for _, c := range trial.Samples {
-				fmt.Fprintf(out, "  t=%d\t%d\t%d\t%d\t\t\n", c.Tick, c.Plants, c.Herbivores, c.Predators)
+			for _, s := range trial.Samples {
+				fmt.Fprintf(out, "  t=%d\t%d\t%d\t%d\t%s\t\n", s.Tick, s.Plants, s.Herbivores, s.Predators, s.Hash)
 			}
 		}
+		if saved[i] != "" {
+			fmt.Fprintf(stderr, "seed %d: saved tick %d to %s\n", j.seed, f.Tick, saved[i])
+		}
 	}
-	fmt.Fprintf(out, "\t\t\t\t%d/%d coexisted\t\n", coexisted, len(seedList))
+	fmt.Fprintf(out, "\t\t\t\t%d/%d coexisted\t\n", coexisted, len(jobs))
+	return 0
+}
+
+// runJob builds a world, runs it and, if savePattern is set, saves its final
+// state. It returns the trial and the path it saved to.
+func runJob(seed uint64, build func() (*sim.World, error), ticks, sampleEvery int, savePattern string) (sim.Trial, string, error) {
+	w, err := build()
+	if err != nil {
+		return sim.Trial{}, "", fmt.Errorf("seed %d: %w", seed, err)
+	}
+	trial, err := sim.RunWorld(w, ticks, sampleEvery)
+	if err != nil || savePattern == "" {
+		return trial, "", err
+	}
+	cp, err := w.Checkpoint()
+	if err != nil {
+		return trial, "", fmt.Errorf("seed %d: %w", seed, err)
+	}
+	path := strings.ReplaceAll(savePattern, seedPlaceholder, strconv.FormatUint(seed, 10))
+	if err := checkpoint.Save(path, cp); err != nil {
+		return trial, "", fmt.Errorf("seed %d: %w", seed, err)
+	}
+	return trial, path, nil
 }
 
 func describe(t sim.Trial) string {
@@ -102,6 +202,18 @@ func describe(t sim.Trial) string {
 	}
 	if t.PredatorsExtinctAt > 0 {
 		parts = append(parts, fmt.Sprintf("predators extinct @%d", t.PredatorsExtinctAt))
+	}
+	// A population that was already gone when the trial began, such as one
+	// that died out before a checkpoint, is not marked extinct by the trial.
+	start := t.Samples[0]
+	if start.Plants == 0 {
+		parts = append(parts, "no plants")
+	}
+	if start.Herbivores == 0 {
+		parts = append(parts, "no herbivores")
+	}
+	if start.Predators == 0 {
+		parts = append(parts, "no predators")
 	}
 	if len(parts) == 0 {
 		return "coexisted"

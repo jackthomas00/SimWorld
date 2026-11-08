@@ -153,13 +153,26 @@ type Experiment struct {
 	SampleEvery int
 }
 
+// Sample is a census taken during a trial, with the hash of the state it
+// summarizes. Two runs that agree on every sample hash passed through the same
+// states at those ticks.
+type Sample struct {
+	Census
+	Hash StateHash
+}
+
+func sampleOf(state WorldState) Sample {
+	return Sample{Census: CensusOf(state), Hash: state.Hash()}
+}
+
 // Trial is the outcome of one seeded run.
 type Trial struct {
 	Seed    uint64
-	Samples []Census
-	Final   Census
+	Samples []Sample
+	Final   Sample
 	// Extinction ticks are the first tick a population that started above
-	// zero reached zero, or zero if it never did.
+	// zero reached zero, or zero if it never did. "Started" means the state
+	// the trial began from, which for a resumed world is the checkpoint.
 	PlantsExtinctAt     Tick
 	HerbivoresExtinctAt Tick
 	PredatorsExtinctAt  Tick
@@ -186,37 +199,53 @@ func DefaultExperiment() Experiment {
 	}
 }
 
-func (e Experiment) Run(seed uint64) (Trial, error) {
+// NewWorld builds the experiment's starting world for seed.
+func (e Experiment) NewWorld(seed uint64) (*World, error) {
 	if err := e.Behavior.Validate(); err != nil {
-		return Trial{}, err
+		return nil, err
 	}
 	config := e.Config
 	config.Seed = seed
-	w, err := NewPopulatedWorld("experiment", config, e.Initial, WithRules(e.Rules), WithBehavior(e.Behavior))
+	return NewPopulatedWorld("experiment", config, e.Initial, WithRules(e.Rules), WithBehavior(e.Behavior))
+}
+
+// Run builds the world for seed and runs it for e.Ticks ticks.
+func (e Experiment) Run(seed uint64) (Trial, error) {
+	w, err := e.NewWorld(seed)
 	if err != nil {
 		return Trial{}, err
 	}
+	return RunWorld(w, e.Ticks, e.SampleEvery)
+}
 
+// RunWorld steps w ticks times and records a trial; w is left at the final
+// state, so it can be checkpointed afterwards. The first sample is w's
+// starting state and the last is the final state. In between, a sample is
+// taken at every tick that is a multiple of sampleEvery (zero disables them).
+// Sampling uses absolute ticks, so a world resumed from a checkpoint is
+// sampled at the same ticks as an uninterrupted run.
+func RunWorld(w *World, ticks, sampleEvery int) (Trial, error) {
+	start := w.State()
+	seed := w.Config().Seed
 	trial := Trial{Seed: seed}
-	census := CensusOf(w.State())
-	start := census
-	trial.Samples = append(trial.Samples, census)
-	for tick := 1; tick <= e.Ticks; tick++ {
+	sample := sampleOf(start)
+	first := sample.Census
+	trial.Samples = append(trial.Samples, sample)
+	for i := 1; i <= ticks; i++ {
 		if err := w.Step(); err != nil {
-			return trial, fmt.Errorf("seed %d tick %d: %w", seed, tick, err)
+			return trial, fmt.Errorf("seed %d tick %d: %w", seed, start.Tick+Tick(i), err)
 		}
-		census = CensusOf(w.State())
-		markExtinct(&trial.PlantsExtinctAt, start.Plants, census.Plants, census.Tick)
-		markExtinct(&trial.HerbivoresExtinctAt, start.Herbivores, census.Herbivores, census.Tick)
-		markExtinct(&trial.PredatorsExtinctAt, start.Predators, census.Predators, census.Tick)
-		if e.SampleEvery > 0 && tick%e.SampleEvery == 0 && tick != e.Ticks {
-			trial.Samples = append(trial.Samples, census)
+		state := w.State()
+		census := CensusOf(state)
+		markExtinct(&trial.PlantsExtinctAt, first.Plants, census.Plants, census.Tick)
+		markExtinct(&trial.HerbivoresExtinctAt, first.Herbivores, census.Herbivores, census.Tick)
+		markExtinct(&trial.PredatorsExtinctAt, first.Predators, census.Predators, census.Tick)
+		if i == ticks || (sampleEvery > 0 && census.Tick%Tick(sampleEvery) == 0) {
+			sample = Sample{Census: census, Hash: state.Hash()}
+			trial.Samples = append(trial.Samples, sample)
 		}
 	}
-	if e.Ticks > 0 {
-		trial.Samples = append(trial.Samples, census)
-	}
-	trial.Final = census
+	trial.Final = sample
 	return trial, nil
 }
 

@@ -10,7 +10,9 @@ go test -short ./...              # skips the long ecosystem and 1000-tick hash 
 go test -race ./...               # needed for the concurrent Step/reader tests
 go test ./internal/sim -run TestStateHashGolden
 go run ./cmd/simworld -seeds 1-8                # seed sweep with default rules
-go run ./cmd/simworld -seeds 3 -trace -every 50 # census samples for one run
+go run ./cmd/simworld -seeds 3 -trace -every 50 # census and state hash per sample
+go run ./cmd/simworld -seeds 1-4 -ticks 1000 -save 'run-{seed}.json'
+go run ./cmd/simworld -resume run-3.json -ticks 1000 -trace
 ```
 
 No external dependencies; standard library only (`go 1.25`).
@@ -38,7 +40,7 @@ Code:
 | `experiment.go` | `NewPopulatedWorld`, `DefaultExperiment`, trial runner |
 | `rules.go` | `Rules` and `DefaultRules` |
 
-`internal/checkpoint` holds versioned JSON checkpoint files: `Save` is atomic (temp file, fsync, rename, dir fsync), and `Load` validates the state and verifies its hash. `cmd/simworld` is the seed-sweep CLI.
+`internal/checkpoint` holds versioned JSON checkpoint files: `Save` is atomic (temp file, fsync, rename, dir fsync), and `Load` validates the state and verifies its hash. `cmd/simworld` is the seed-sweep CLI; `-save`/`-resume` write and continue checkpoint files, and `sim.RunWorld` samples on absolute ticks so resumed traces line up with uninterrupted ones.
 
 ## Tick pipeline
 
@@ -67,5 +69,5 @@ Code:
 - When behavior changes, update `docs/tick-semantics.md` (the spec and the implementation details) in the same change. Update `docs/roadmap.md` when a milestone item lands.
 - Rules are validated when their phase runs, so invalid rules make `Step` fail rather than panic. `BehaviorRules.Validate` covers the behavior rules.
 - Worlds built with `WithIntentGenerator` cannot be checkpointed. Use `WithBehavior` for anything that must be saved.
-- Don't re-tune ecosystem weights (`DefaultRules`, `DefaultBehaviorRules`) unless asked. The current focus is milestone 2 (hashing, checkpoints, replay; CLI save/resume and per-sample hashes are next).
+- Don't re-tune ecosystem weights (`DefaultRules`, `DefaultBehaviorRules`) unless asked. Milestone 2 (hashing, checkpoints, replay) is done; see the roadmap for what is next.
 - Commit messages: short imperative subject ("Add checkpoint files with hash-verified load and atomic save").
