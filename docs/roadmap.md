@@ -37,6 +37,8 @@ See [control-api.md](control-api.md).
 ## 4. Parallel execution: next
 
 - Profile, then compute intents per region on goroutines and merge them deterministically.
+- Profiling (done): `BenchmarkStep` and `BenchmarkStepPhases` in `internal/sim/bench_test.go` time a tick, and each phase, on worlds of 80² to 640² at default densities. Intent generation took 83-93% of a tick, mostly in map lookups by position.
+- Grid index (done): the behavior generator indexes the snapshot in per-cell arrays instead of maps. With results unchanged, intent generation became 5-7x faster and a full tick 3-5x faster (320²: 401 ms to 117 ms). Intents are now about 50-60% of a tick, so parallelizing them alone has a ceiling of about 2x; the clones, resolvers and validation are the rest.
 - *Exit:* the same state hashes as sequential execution, plus a benchmark of the speedup.
 
 ## 5. Distributed workers

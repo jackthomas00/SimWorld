@@ -1,6 +1,9 @@
 package sim
 
-import "fmt"
+import (
+	"fmt"
+	"slices"
+)
 
 // BehaviorRules configures the herbivore and predator intent generator.
 type BehaviorRules struct {
@@ -92,34 +95,79 @@ func NewBehaviorGenerator(rules BehaviorRules) (IntentGenerator, error) {
 	}, nil
 }
 
-// behavior holds read-only indexes over one snapshot.
+// behavior holds read-only indexes over one snapshot. The indexes are dense
+// grids with one slot per cell, in row-major order (see cell), so the per-cell
+// lookups that dominate intent generation are array reads, not map lookups.
+// Entities outside the world are left out; scans never visit their cells.
 type behavior struct {
-	config     WorldConfig
-	snapshot   WorldState
-	rules      BehaviorRules
-	creatureAt map[Position]EntityID   // living creatures
-	plantsAt   map[Position][]EntityID // living plants, ascending ID
+	config   WorldConfig
+	snapshot WorldState
+	rules    BehaviorRules
+	width    int
+
+	// creatureAt holds the living creature in each cell, or 0, and
+	// creatureKind its kind. Living creatures occupy distinct cells in a valid
+	// state; otherwise the last one in CreatureIDs order wins.
+	creatureAt   []EntityID
+	creatureKind []EntityKind
+
+	// The living plants in cell i are plantIDs[plantStart[i]:plantStart[i+1]],
+	// in ascending ID order.
+	plantStart []int
+	plantIDs   []EntityID
 }
 
 func newBehavior(config WorldConfig, snapshot WorldState, rules BehaviorRules) *behavior {
+	cells := int(config.Width) * int(config.Height)
 	b := &behavior{
-		config:     config,
-		snapshot:   snapshot,
-		rules:      rules,
-		creatureAt: make(map[Position]EntityID, len(snapshot.CreatureIDs)),
-		plantsAt:   make(map[Position][]EntityID, len(snapshot.PlantIDs)),
+		config:       config,
+		snapshot:     snapshot,
+		rules:        rules,
+		width:        int(config.Width),
+		creatureAt:   make([]EntityID, cells),
+		creatureKind: make([]EntityKind, cells),
+		plantStart:   make([]int, cells+1),
 	}
 	for _, id := range snapshot.CreatureIDs {
-		if c, ok := snapshot.Creatures[id]; ok && c.IsAlive() {
-			b.creatureAt[c.Position] = id
+		c, ok := snapshot.Creatures[id]
+		if !ok || !c.IsAlive() || !c.Position.InBounds(config.Width, config.Height) {
+			continue
 		}
+		i := b.cell(c.Position)
+		b.creatureAt[i], b.creatureKind[i] = id, c.Kind
 	}
+
+	// Counting sort by cell. Visiting plants in ascending ID order keeps each
+	// cell's run ascending.
+	type located struct {
+		cell int
+		id   EntityID
+	}
+	plants := make([]located, 0, len(snapshot.PlantIDs))
 	for _, id := range sortedIDs(snapshot.PlantIDs) {
-		if p, ok := snapshot.Plants[id]; ok && p.IsAlive() {
-			b.plantsAt[p.Position] = append(b.plantsAt[p.Position], id)
+		p, ok := snapshot.Plants[id]
+		if !ok || !p.IsAlive() || !p.Position.InBounds(config.Width, config.Height) {
+			continue
 		}
+		i := b.cell(p.Position)
+		plants = append(plants, located{cell: i, id: id})
+		b.plantStart[i+1]++
+	}
+	for i := range cells {
+		b.plantStart[i+1] += b.plantStart[i]
+	}
+	b.plantIDs = make([]EntityID, len(plants))
+	next := slices.Clone(b.plantStart[:cells])
+	for _, p := range plants {
+		b.plantIDs[next[p.cell]] = p.id
+		next[p.cell]++
 	}
 	return b
+}
+
+// cell returns the grid index of an in-bounds position.
+func (b *behavior) cell(p Position) int {
+	return int(p.Y)*b.width + int(p.X)
 }
 
 func (b *behavior) generate() Intents {
@@ -146,7 +194,7 @@ func (b *behavior) generate() Intents {
 
 func (b *behavior) herbivore(c Creature, moveDraw, birthDraw uint32, out *Intents) {
 	predators := b.kindAt(KindPredator)
-	if len(b.within(c.Position, b.rules.FleeRadius, predators)) > 0 {
+	if b.anyWithin(c.Position, b.rules.FleeRadius, predators) {
 		threats := b.within(c.Position, b.rules.SenseRadius, predators)
 		if to, ok := b.flee(c.Position, threats, moveDraw); ok {
 			out.Move = append(out.Move, MoveIntent{ActorID: c.ID, To: to})
@@ -264,7 +312,7 @@ func (b *behavior) freeNeighbors(from Position) []Position {
 		if !p.InBounds(b.config.Width, b.config.Height) {
 			continue
 		}
-		if _, occupied := b.creatureAt[p]; occupied {
+		if b.creatureAt[b.cell(p)] != 0 {
 			continue
 		}
 		free = append(free, p)
@@ -280,13 +328,14 @@ func (b *behavior) nearest(from Position, radius int32, at func(Position) []Enti
 		bestPos  Position
 		bestDist int64 = -1
 	)
-	b.scan(from, radius, func(p Position) {
+	b.scan(from, radius, func(p Position) bool {
 		d := chebyshevDistance(from, p)
 		for _, id := range at(p) {
 			if bestDist < 0 || d < bestDist || (d == bestDist && id < best) {
 				best, bestPos, bestDist = id, p, d
 			}
 		}
+		return true
 	})
 	return best, bestPos, bestDist >= 0
 }
@@ -295,39 +344,57 @@ func (b *behavior) nearest(from Position, radius int32, at func(Position) []Enti
 // returned by at.
 func (b *behavior) within(from Position, radius int32, at func(Position) []EntityID) []Position {
 	var cells []Position
-	b.scan(from, radius, func(p Position) {
+	b.scan(from, radius, func(p Position) bool {
 		if len(at(p)) > 0 {
 			cells = append(cells, p)
 		}
+		return true
 	})
 	return cells
 }
 
-// scan visits every in-bounds cell within radius of from in row-major order.
-func (b *behavior) scan(from Position, radius int32, visit func(Position)) {
+// anyWithin reports whether within would return any cell.
+func (b *behavior) anyWithin(from Position, radius int32, at func(Position) []EntityID) bool {
+	found := false
+	b.scan(from, radius, func(p Position) bool {
+		found = len(at(p)) > 0
+		return !found
+	})
+	return found
+}
+
+// scan visits every in-bounds cell within radius of from in row-major order,
+// stopping early if visit returns false. The square is clipped to the world
+// before the loop, so no out-of-bounds cell is considered.
+func (b *behavior) scan(from Position, radius int32, visit func(Position) bool) {
 	r := int64(radius)
-	for y := int64(from.Y) - r; y <= int64(from.Y)+r; y++ {
-		for x := int64(from.X) - r; x <= int64(from.X)+r; x++ {
-			if x < 0 || y < 0 || x >= int64(b.config.Width) || y >= int64(b.config.Height) {
-				continue
+	minX, maxX := max(int64(from.X)-r, 0), min(int64(from.X)+r, int64(b.config.Width)-1)
+	minY, maxY := max(int64(from.Y)-r, 0), min(int64(from.Y)+r, int64(b.config.Height)-1)
+	for y := minY; y <= maxY; y++ {
+		for x := minX; x <= maxX; x++ {
+			if !visit(Position{X: int32(x), Y: int32(y)}) {
+				return
 			}
-			visit(Position{X: int32(x), Y: int32(y)})
 		}
 	}
 }
 
+// kindAt returns the living creature of kind in a cell, as a slice that
+// shares the grid's storage, so the lookup does not allocate. Callers must
+// not modify it.
 func (b *behavior) kindAt(kind EntityKind) func(Position) []EntityID {
 	return func(p Position) []EntityID {
-		id, ok := b.creatureAt[p]
-		if !ok || b.snapshot.Creatures[id].Kind != kind {
+		i := b.cell(p)
+		if b.creatureAt[i] == 0 || b.creatureKind[i] != kind {
 			return nil
 		}
-		return []EntityID{id}
+		return b.creatureAt[i : i+1 : i+1]
 	}
 }
 
 func (b *behavior) plantsAtCell(p Position) []EntityID {
-	return b.plantsAt[p]
+	i := b.cell(p)
+	return b.plantIDs[b.plantStart[i]:b.plantStart[i+1]:b.plantStart[i+1]]
 }
 
 // bestBy returns the candidates with the highest score, in input order.
