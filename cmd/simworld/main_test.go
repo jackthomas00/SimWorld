@@ -64,6 +64,30 @@ func TestSaveAndResumeMatchUninterruptedTrace(t *testing.T) {
 	}
 }
 
+func TestWorkersDoNotChangeTrace(t *testing.T) {
+	args := append(small, "-seeds", "42", "-ticks", "150", "-every", "25", "-trace")
+	sequential, stderr, code := runCLI(t, args...)
+	if code != 0 {
+		t.Fatalf("sequential run exited %d: %s", code, stderr)
+	}
+	want := traceLines(t, sequential)
+	for _, extra := range [][]string{{"-workers", "4", "-tile", "5"}, {"-workers", "16", "-tile", "1"}} {
+		parallel, stderr, code := runCLI(t, append(args, extra...)...)
+		if code != 0 {
+			t.Fatalf("%v exited %d: %s", extra, code, stderr)
+		}
+		got := traceLines(t, parallel)
+		if len(got) != len(want) {
+			t.Fatalf("%v: %d samples, want %d", extra, len(got), len(want))
+		}
+		for tick, line := range want {
+			if got[tick] != line {
+				t.Errorf("%v %s: %q, sequential %q", extra, tick, got[tick], line)
+			}
+		}
+	}
+}
+
 func TestUsageErrors(t *testing.T) {
 	dir := t.TempDir()
 	cp := filepath.Join(dir, "cp.json")
@@ -78,6 +102,8 @@ func TestUsageErrors(t *testing.T) {
 		"negative ticks":           {"-ticks", "-1"},
 		"bad seeds":                {"-seeds", "a-b"},
 		"extra arguments":          {"extra"},
+		"negative workers":         {"-workers", "-1"},
+		"zero tile":                {"-tile", "0"},
 	} {
 		if _, _, code := runCLI(t, args...); code != 2 {
 			t.Errorf("%s: exit %d, want 2", name, code)

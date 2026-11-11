@@ -169,3 +169,41 @@ func BenchmarkStepPhases(b *testing.B) {
 		}
 	}
 }
+
+// BenchmarkStepParallel measures a full tick, and intent generation alone,
+// for several worker counts and tile sizes. workers=1 is the sequential
+// baseline.
+func BenchmarkStepParallel(b *testing.B) {
+	settings := []Parallelism{
+		{Workers: 1}, {Workers: 2}, {Workers: 4}, {Workers: 8}, {Workers: 16},
+		{Workers: 16, TileSize: 8}, {Workers: 16, TileSize: 16}, {Workers: 16, TileSize: 64},
+	}
+	for _, size := range benchSizes[1:] {
+		for _, p := range settings {
+			name := fmt.Sprintf("size=%d/workers=%d/tile=%d", size, p.Workers, p.tileSize())
+			w, warm := warmBenchWorld(b, size)
+			generate, err := NewParallelBehaviorGenerator(DefaultBehaviorRules(), p)
+			if err != nil {
+				b.Fatal(err)
+			}
+			w.generate, w.parallelism = generate, p
+			b.Run(name+"/step", func(b *testing.B) {
+				for b.Loop() {
+					b.StopTimer()
+					w.state = warm.clone()
+					b.StartTimer()
+					if err := w.Step(); err != nil {
+						b.Fatal(err)
+					}
+				}
+			})
+			b.Run(name+"/intents", func(b *testing.B) {
+				for b.Loop() {
+					if _, err := generate(w.config, warm); err != nil {
+						b.Fatal(err)
+					}
+				}
+			})
+		}
+	}
+}

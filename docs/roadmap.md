@@ -34,12 +34,22 @@ See [control-api.md](control-api.md).
 - *Exit:* worlds driven over HTTP, and through random mixes of steps, runs, pauses and reads, match direct runs hash for hash. Checkpoints downloaded from the API resume identically.
 - Deferred: server-side checkpoint storage, streaming updates, auth.
 
-## 4. Parallel execution: next
+## 4. Parallel execution: done
 
 - Profile, then compute intents per region on goroutines and merge them deterministically.
 - Profiling (done): `BenchmarkStep` and `BenchmarkStepPhases` in `internal/sim/bench_test.go` time a tick, and each phase, on worlds of 80² to 640² at default densities. Intent generation took 83-93% of a tick, mostly in map lookups by position.
 - Grid index (done): the behavior generator indexes the snapshot in per-cell arrays instead of maps. With results unchanged, intent generation became 5-7x faster and a full tick 3-5x faster (320²: 401 ms to 117 ms). Intents are now about 50-60% of a tick, so parallelizing them alone has a ceiling of about 2x; the clones, resolvers and validation are the rest.
-- *Exit:* the same state hashes as sequential execution, plus a benchmark of the speedup.
+- Parallel intents (done): `WithParallelism` / `NewParallelBehaviorGenerator` generate intents per tile on a worker pool and merge them into exactly the sequential output. `TestParallelIntentsMatchSequential` compares intents every tick across worker counts and tile sizes (1x1, sizes that do not divide the world, larger than the world), and the hash and checkpoint tests show parallel runs and runs that switch settings at a checkpoint match sequential ones. The CLI takes `-workers` and `-tile`; the scheduler keeps a world's setting across restore.
+- *Exit:* the same state hashes as sequential execution, plus a benchmark of the speedup. Met. `BenchmarkStepParallel`, 16 workers on a 16-core Threadripper 3960X, against one worker:
+
+  | World | Intents | Full tick |
+  | --- | --- | --- |
+  | 160² | 13.9 → 4.4 ms (3.2x) | 25.7 → 16.8 ms (1.5x) |
+  | 320² | 64 → 17 ms (3.8x) | 119 → 75 ms (1.6x) |
+  | 640² | 386 → 107 ms (3.6x) | 746 → 476 ms (1.6x) |
+
+  Tile sizes from 8 to 64 make little difference. Two limits remain. At 320², about 11 of the 17 ms of parallel intent generation still runs on the calling goroutine (building the index, about 5 ms; merging, about 4 ms; tiling, about 2 ms). And the rest of the tick (two clones, environment, resolvers, validation) is sequential, about 55 ms.
+- Not done: the HTTP API creates worlds with sequential generation; exposing parallelism there is a later option.
 
 ## 5. Distributed workers
 

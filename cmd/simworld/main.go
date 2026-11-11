@@ -12,6 +12,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"runtime"
 	"strconv"
@@ -46,6 +47,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		every      = fs.Int("every", 0, "with -trace, print a sample every N ticks (default ticks/10)")
 		trace      = fs.Bool("trace", false, "print each run's samples with their state hashes")
 		parallel   = fs.Int("parallel", runtime.GOMAXPROCS(0), "seeds to run at once")
+		workers    = fs.Int("workers", 1, "goroutines generating each world's intents (results are identical for any value)")
+		tile       = fs.Int("tile", sim.DefaultTileSize, "with -workers, edge in cells of the tiles that intent work is split into")
 		save       = fs.String("save", "", "write each run's final state to this checkpoint file; with several seeds the path must contain "+seedPlaceholder)
 		resume     = fs.String("resume", "", "continue the run saved in this checkpoint file instead of starting new worlds")
 	)
@@ -67,6 +70,13 @@ func run(args []string, stdout, stderr io.Writer) int {
 	}
 	if *every < 0 {
 		return usage("-every must be non-negative: %d", *every)
+	}
+	if *tile < 1 || *tile > math.MaxInt32 {
+		return usage("-tile must be between 1 and %d: %d", math.MaxInt32, *tile)
+	}
+	parallelism := sim.Parallelism{Workers: *workers, TileSize: int32(*tile)}
+	if err := parallelism.Validate(); err != nil {
+		return usage("-workers: %v", err)
 	}
 
 	// A checkpoint fixes the world's config and seed, so flags that would
@@ -102,7 +112,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintln(stderr, err)
 			return 1
 		}
-		jobs = append(jobs, job{seed: cp.Config.Seed, world: func() (*sim.World, error) { return sim.Restore(cp) }})
+		jobs = append(jobs, job{seed: cp.Config.Seed, world: func() (*sim.World, error) { return sim.Restore(cp, sim.WithParallelism(parallelism)) }})
 	} else {
 		seedList, err := parseSeeds(*seeds)
 		if err != nil {
@@ -114,6 +124,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 		exp.Config.InitialPlants = *plants
 		exp.Config.InitialHerbivores = *herbivores
 		exp.Config.InitialPredators = *predators
+		exp.Parallelism = parallelism
 		for _, seed := range seedList {
 			jobs = append(jobs, job{seed: seed, world: func() (*sim.World, error) { return exp.NewWorld(seed) }})
 		}

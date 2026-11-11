@@ -348,7 +348,9 @@ func (r *Runner) Restore(ctx context.Context, cp sim.Checkpoint) (Status, error)
 			return
 		}
 		cp.ID = l.world.ID()
-		w, err := sim.Restore(cp)
+		// Parallelism is an execution setting that checkpoints leave out, so
+		// the restored world keeps the one it replaces.
+		w, err := sim.Restore(cp, sim.WithParallelism(l.world.Parallelism()))
 		if err != nil {
 			restoreErr = err
 			return

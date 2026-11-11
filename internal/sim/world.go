@@ -49,6 +49,9 @@ type World struct {
 	// it comes from WithIntentGenerator. Checkpoint needs to know which.
 	behavior *BehaviorRules
 	custom   bool
+	// parallelism configures the WithBehavior generator. It never changes
+	// results, so checkpoints leave it out.
+	parallelism Parallelism
 }
 
 // WorldOption customizes a World at construction.
@@ -72,18 +75,27 @@ func WithIntentGenerator(generate IntentGenerator) WorldOption {
 	}
 }
 
-// WithBehavior drives creatures with NewBehaviorGenerator(rules). Invalid rules
-// make every Step fail during intent generation, like other rules, which are
-// validated when their phase runs.
+// WithBehavior drives creatures with NewParallelBehaviorGenerator(rules, p),
+// where p comes from WithParallelism and is sequential by default. Invalid
+// rules or parallelism make every Step fail during intent generation, like
+// other rules, which are validated when their phase runs.
 func WithBehavior(rules BehaviorRules) WorldOption {
 	return func(w *World) {
-		generate, err := NewBehaviorGenerator(rules)
-		if err != nil {
-			generate = func(WorldConfig, WorldState) (Intents, error) { return Intents{}, err }
-		}
-		w.generate = generate
+		w.generate = nil // built by NewWorld once every option has applied
 		w.behavior, w.custom = &rules, false
 	}
+}
+
+// WithParallelism spreads the WithBehavior generator's work over goroutines.
+// Results are identical for every setting. It has no effect on a world
+// without WithBehavior, and may come before or after it.
+func WithParallelism(p Parallelism) WorldOption {
+	return func(w *World) { w.parallelism = p }
+}
+
+// Parallelism returns the world's intent generation setting.
+func (w *World) Parallelism() Parallelism {
+	return w.parallelism
 }
 
 func NewWorld(id string, config WorldConfig, opts ...WorldOption) *World {
@@ -100,6 +112,13 @@ func NewWorld(id string, config WorldConfig, opts ...WorldOption) *World {
 	}
 	for _, opt := range opts {
 		opt(w)
+	}
+	if w.behavior != nil {
+		generate, err := NewParallelBehaviorGenerator(*w.behavior, w.parallelism)
+		if err != nil {
+			generate = func(WorldConfig, WorldState) (Intents, error) { return Intents{}, err }
+		}
+		w.generate = generate
 	}
 	return w
 }

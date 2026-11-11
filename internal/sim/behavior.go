@@ -172,7 +172,14 @@ func (b *behavior) cell(p Position) int {
 
 func (b *behavior) generate() Intents {
 	var out Intents
-	for _, id := range sortedIDs(b.snapshot.CreatureIDs) {
+	b.generateFor(sortedIDs(b.snapshot.CreatureIDs), &out)
+	return out
+}
+
+// generateFor appends the intents of the living creatures in ids, in order.
+// It only reads b, so calls on disjoint ids may run concurrently.
+func (b *behavior) generateFor(ids []EntityID, out *Intents) {
+	for _, id := range ids {
 		c, ok := b.snapshot.Creatures[id]
 		if !ok || !c.IsAlive() {
 			continue
@@ -184,12 +191,11 @@ func (b *behavior) generate() Intents {
 
 		switch c.Kind {
 		case KindHerbivore:
-			b.herbivore(c, moveDraw, birthDraw, &out)
+			b.herbivore(c, moveDraw, birthDraw, out)
 		case KindPredator:
-			b.predator(c, moveDraw, birthDraw, &out)
+			b.predator(c, moveDraw, birthDraw, out)
 		}
 	}
-	return out
 }
 
 func (b *behavior) herbivore(c Creature, moveDraw, birthDraw uint32, out *Intents) {

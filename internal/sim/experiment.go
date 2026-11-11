@@ -151,6 +151,9 @@ type Experiment struct {
 	// SampleEvery records a census every this many ticks. Zero records only
 	// the first and final states.
 	SampleEvery int
+	// Parallelism spreads each world's intent generation over goroutines. It
+	// does not change results.
+	Parallelism Parallelism
 }
 
 // Sample is a census taken during a trial, with the hash of the state it
@@ -206,7 +209,8 @@ func (e Experiment) NewWorld(seed uint64) (*World, error) {
 	}
 	config := e.Config
 	config.Seed = seed
-	return NewPopulatedWorld("experiment", config, e.Initial, WithRules(e.Rules), WithBehavior(e.Behavior))
+	return NewPopulatedWorld("experiment", config, e.Initial,
+		WithRules(e.Rules), WithBehavior(e.Behavior), WithParallelism(e.Parallelism))
 }
 
 // Run builds the world for seed and runs it for e.Ticks ticks.

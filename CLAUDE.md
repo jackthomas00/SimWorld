@@ -5,12 +5,14 @@ SimWorld is a deterministic ecosystem simulator in Go (plants, herbivores, preda
 ## Commands
 
 ```bash
-go test ./...                     # full suite, about 30s
+go test ./...                     # full suite, about 35s
 go test -short ./...              # skips the long ecosystem and 1000-tick hash tests
 go test -race ./...               # needed for the concurrent Step/reader tests
 go test ./internal/sim -run TestStateHashGolden
 go run ./cmd/simworld -seeds 1-8                # seed sweep with default rules
 go run ./cmd/simworld -seeds 3 -trace -every 50 # census and state hash per sample
+go run ./cmd/simworld -seeds 3 -width 320 -height 320 -plants 19200 -herbivores 5120 -predators 768 -workers 16 -ticks 200  # parallel intents
+go test ./internal/sim -run '^$' -bench 'BenchmarkStep'   # tick, phase and parallel benchmarks (several minutes)
 go run ./cmd/simworld -seeds 1-4 -ticks 1000 -save 'run-{seed}.json'
 go run ./cmd/simworld -resume run-3.json -ticks 1000 -trace
 go run ./cmd/simworld-server -addr localhost:8080   # HTTP control API
@@ -41,6 +43,7 @@ Code:
 | `restore.go` | `World.Checkpoint` / `sim.Restore` (in memory) |
 | `experiment.go` | `NewPopulatedWorld`, `DefaultExperiment`, trial runner |
 | `rules.go` | `Rules` and `DefaultRules` |
+| `parallel.go` | `Parallelism`, `NewParallelBehaviorGenerator`: per-tile intent generation merged into the sequential order |
 
 `internal/checkpoint` holds versioned JSON checkpoint files: `Save` is atomic (temp file, fsync, rename, dir fsync), and `Load` validates the state and verifies its hash. `internal/scheduler` runs one goroutine per world that executes every command between ticks; nothing else touches the `World`. `internal/api` is the HTTP layer over it and `cmd/simworld-server` serves it. `cmd/simworld` is the seed-sweep CLI; `-save`/`-resume` write and continue checkpoint files, and `sim.RunWorld` samples on absolute ticks so resumed traces line up with uninterrupted ones.
 
@@ -57,6 +60,7 @@ Code:
 - Rejected births and seedlings do not consume IDs. ID allocation is fully checked before any mutation.
 - Overflow (energy, IDs, tick) is an error that aborts the tick; it must never wrap.
 - `Step` must not call the public getters, because they take the same lock.
+- Intent generation runs on several goroutines when `WithParallelism` is set. `behavior` must stay read-only after `newBehavior`; any cache or scratch buffer must belong to one `generateFor` call, never to the shared index.
 
 ## Tests that guard determinism
 
@@ -72,5 +76,5 @@ Code:
 - When behavior changes, update `docs/tick-semantics.md` (the spec and the implementation details) in the same change. Update `docs/roadmap.md` when a milestone item lands.
 - Rules are validated when their phase runs, so invalid rules make `Step` fail rather than panic. `BehaviorRules.Validate` covers the behavior rules.
 - Worlds built with `WithIntentGenerator` cannot be checkpointed. Use `WithBehavior` for anything that must be saved.
-- Don't re-tune ecosystem weights (`DefaultRules`, `DefaultBehaviorRules`) unless asked. Milestones 2 (hashing, checkpoints, replay) and 3 (control API) are done; see the roadmap for what is next.
+- Don't re-tune ecosystem weights (`DefaultRules`, `DefaultBehaviorRules`) unless asked. Milestones 2 (hashing, checkpoints, replay), 3 (control API) and 4 (parallel intent generation) are done; see the roadmap for what is next.
 - Commit messages: short imperative subject ("Add checkpoint files with hash-verified load and atomic save").

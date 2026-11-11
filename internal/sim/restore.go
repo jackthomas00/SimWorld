@@ -40,17 +40,19 @@ func (w *World) Checkpoint() (Checkpoint, error) {
 
 // Restore rebuilds a world from a checkpoint. The state must pass the same
 // validation as a commit. The world keeps its own copy, so later changes to
-// cp do not reach it.
-func Restore(cp Checkpoint) (*World, error) {
+// cp do not reach it. opts apply after the checkpoint's own settings; they
+// are meant for execution settings such as WithParallelism, which a
+// checkpoint does not record.
+func Restore(cp Checkpoint, opts ...WorldOption) (*World, error) {
 	if err := validateState(cp.Config, cp.State); err != nil {
 		return nil, fmt.Errorf("invalid checkpoint state: %w", err)
 	}
 
-	opts := []WorldOption{WithRules(cp.Rules)}
+	all := []WorldOption{WithRules(cp.Rules)}
 	if cp.Behavior != nil {
-		opts = append(opts, WithBehavior(*cp.Behavior))
+		all = append(all, WithBehavior(*cp.Behavior))
 	}
-	w := NewWorld(cp.ID, cp.Config, opts...)
+	w := NewWorld(cp.ID, cp.Config, append(all, opts...)...)
 	w.state = cp.State.clone()
 	return w, nil
 }
