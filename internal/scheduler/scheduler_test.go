@@ -91,8 +91,10 @@ func TestStartUntilStopsAtTick(t *testing.T) {
 // reads at random and checks that the world passes through exactly the
 // states of an uninterrupted run.
 func TestControlCommandsDoNotChangeOutcome(t *testing.T) {
-	const target = 200
-	want := referenceHashes(t, target)
+	const target, maxStep = 200, 10
+	// A Step that races a run reaching the target goes past it, by at most
+	// maxStep ticks.
+	want := referenceHashes(t, target+maxStep)
 	r := newRunner(t, testWorld(t))
 	ctx := context.Background()
 	rng := rand.New(rand.NewSource(7))
@@ -110,13 +112,25 @@ func TestControlCommandsDoNotChangeOutcome(t *testing.T) {
 		}
 		switch rng.Intn(4) {
 		case 0:
-			n := min(1+rng.Intn(10), target-int(st.Tick))
+			n := min(1+rng.Intn(maxStep), target-int(st.Tick))
 			if !st.Running {
 				if _, err := r.Step(ctx, n); err != nil {
 					t.Fatalf("Step: %v", err)
 				}
-			} else if _, err := r.Step(ctx, n); !errors.Is(err, ErrRunning) {
+				break
+			}
+			// st is already stale: the run may have paused itself at the
+			// target before Step arrived. That is the only way it stops
+			// without a Pause from here, so a Step that succeeds must start
+			// from the target.
+			stepped, err := r.Step(ctx, n)
+			switch {
+			case errors.Is(err, ErrRunning):
+			case err != nil:
 				t.Fatalf("Step while running: got %v, want ErrRunning", err)
+			case stepped.Tick != target+sim.Tick(n) || stepped.Hash != want[stepped.Tick]:
+				t.Fatalf("Step after the run stopped: tick %d hash %s, want tick %d hash %s",
+					stepped.Tick, stepped.Hash, target+n, want[target+n])
 			}
 		case 1:
 			if !st.Running {
