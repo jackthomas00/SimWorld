@@ -5,7 +5,7 @@ SimWorld is a deterministic ecosystem simulator in Go (plants, herbivores, preda
 ## Commands
 
 ```bash
-go test ./...                     # full suite, about 35s
+go test ./...                     # full suite, about 50s
 go test -short ./...              # skips the long ecosystem and 1000-tick hash tests
 go test -race ./...               # needed for the concurrent Step/reader tests
 go test ./internal/sim -run TestStateHashGolden
@@ -44,6 +44,7 @@ Code:
 | `experiment.go` | `NewPopulatedWorld`, `DefaultExperiment`, trial runner |
 | `rules.go` | `Rules` and `DefaultRules` |
 | `parallel.go` | `Parallelism`, `NewParallelBehaviorGenerator`: per-tile intent generation merged into the sequential order |
+| `region.go` | `GridRegions`, `RegionInput`, `HaloWidth`, `GenerateRegion`: intents for one region from its window (region plus halo), the unit of work for distributed workers |
 
 `internal/checkpoint` holds versioned JSON checkpoint files: `Save` is atomic (temp file, fsync, rename, dir fsync), and `Load` validates the state and verifies its hash. `internal/scheduler` runs one goroutine per world that executes every command between ticks; nothing else touches the `World`. `internal/api` is the HTTP layer over it and `cmd/simworld-server` serves it. `cmd/simworld` is the seed-sweep CLI; `-save`/`-resume` write and continue checkpoint files, and `sim.RunWorld` samples on absolute ticks so resumed traces line up with uninterrupted ones.
 

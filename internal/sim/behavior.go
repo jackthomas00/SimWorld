@@ -96,13 +96,21 @@ func NewBehaviorGenerator(rules BehaviorRules) (IntentGenerator, error) {
 }
 
 // behavior holds read-only indexes over one snapshot. The indexes are dense
-// grids with one slot per cell, in row-major order (see cell), so the per-cell
-// lookups that dominate intent generation are array reads, not map lookups.
-// Entities outside the world are left out; scans never visit their cells.
+// grids with one slot per cell of the window, in row-major order (see cell),
+// so the per-cell lookups that dominate intent generation are array reads, not
+// map lookups.
+//
+// The window is the part of the world the generator can see: the whole world
+// for the sequential and parallel generators, or a region and its halo for
+// GenerateRegion. Entities outside the window are left out, scans never visit
+// cells outside it, and a neighbor outside it counts as free. With a halo of
+// HaloWidth cells none of that is reached for a creature inside the region, so
+// the window cannot change its intents.
 type behavior struct {
 	config   WorldConfig
 	snapshot WorldState
 	rules    BehaviorRules
+	window   Rect
 	width    int
 
 	// creatureAt holds the living creature in each cell, or 0, and
@@ -118,19 +126,26 @@ type behavior struct {
 }
 
 func newBehavior(config WorldConfig, snapshot WorldState, rules BehaviorRules) *behavior {
-	cells := int(config.Width) * int(config.Height)
+	return newWindowBehavior(config, snapshot, rules, worldRect(config))
+}
+
+// newWindowBehavior indexes the part of snapshot inside window, which must lie
+// inside the world.
+func newWindowBehavior(config WorldConfig, snapshot WorldState, rules BehaviorRules, window Rect) *behavior {
+	cells := int(window.Width()) * int(window.Height())
 	b := &behavior{
 		config:       config,
 		snapshot:     snapshot,
 		rules:        rules,
-		width:        int(config.Width),
+		window:       window,
+		width:        int(window.Width()),
 		creatureAt:   make([]EntityID, cells),
 		creatureKind: make([]EntityKind, cells),
 		plantStart:   make([]int, cells+1),
 	}
 	for _, id := range snapshot.CreatureIDs {
 		c, ok := snapshot.Creatures[id]
-		if !ok || !c.IsAlive() || !c.Position.InBounds(config.Width, config.Height) {
+		if !ok || !c.IsAlive() || !window.Contains(c.Position) {
 			continue
 		}
 		i := b.cell(c.Position)
@@ -146,7 +161,7 @@ func newBehavior(config WorldConfig, snapshot WorldState, rules BehaviorRules) *
 	plants := make([]located, 0, len(snapshot.PlantIDs))
 	for _, id := range sortedIDs(snapshot.PlantIDs) {
 		p, ok := snapshot.Plants[id]
-		if !ok || !p.IsAlive() || !p.Position.InBounds(config.Width, config.Height) {
+		if !ok || !p.IsAlive() || !window.Contains(p.Position) {
 			continue
 		}
 		i := b.cell(p.Position)
@@ -165,9 +180,9 @@ func newBehavior(config WorldConfig, snapshot WorldState, rules BehaviorRules) *
 	return b
 }
 
-// cell returns the grid index of an in-bounds position.
+// cell returns the grid index of a position inside the window.
 func (b *behavior) cell(p Position) int {
-	return int(p.Y)*b.width + int(p.X)
+	return int(p.Y-b.window.MinY)*b.width + int(p.X-b.window.MinX)
 }
 
 func (b *behavior) generate() Intents {
@@ -310,12 +325,18 @@ func (b *behavior) wander(from Position, draw uint32) (Position, bool) {
 }
 
 // freeNeighbors lists in-bounds neighbors with no living creature, in
-// neighborOffsets order.
+// neighborOffsets order. A neighbor outside the window is unseen and counts
+// as free.
 func (b *behavior) freeNeighbors(from Position) []Position {
 	free := make([]Position, 0, len(neighborOffsets))
 	for _, o := range neighborOffsets {
 		p := Position{X: from.X + o[0], Y: from.Y + o[1]}
-		if !p.InBounds(b.config.Width, b.config.Height) {
+		// The window lies inside the world, so one check covers the common
+		// case of a neighbor inside the window.
+		if !b.window.Contains(p) {
+			if p.InBounds(b.config.Width, b.config.Height) {
+				free = append(free, p)
+			}
 			continue
 		}
 		if b.creatureAt[b.cell(p)] != 0 {
@@ -369,13 +390,14 @@ func (b *behavior) anyWithin(from Position, radius int32, at func(Position) []En
 	return found
 }
 
-// scan visits every in-bounds cell within radius of from in row-major order,
-// stopping early if visit returns false. The square is clipped to the world
-// before the loop, so no out-of-bounds cell is considered.
+// scan visits every cell of the window within radius of from in row-major
+// order, stopping early if visit returns false. The square is clipped to the
+// window, which lies inside the world, before the loop, so no out-of-bounds
+// or unseen cell is considered.
 func (b *behavior) scan(from Position, radius int32, visit func(Position) bool) {
-	r := int64(radius)
-	minX, maxX := max(int64(from.X)-r, 0), min(int64(from.X)+r, int64(b.config.Width)-1)
-	minY, maxY := max(int64(from.Y)-r, 0), min(int64(from.Y)+r, int64(b.config.Height)-1)
+	r, w := int64(radius), b.window
+	minX, maxX := max(int64(from.X)-r, int64(w.MinX)), min(int64(from.X)+r, int64(w.MaxX)-1)
+	minY, maxY := max(int64(from.Y)-r, int64(w.MinY)), min(int64(from.Y)+r, int64(w.MaxY)-1)
 	for y := minY; y <= maxY; y++ {
 		for x := minX; x <= maxX; x++ {
 			if !visit(Position{X: int32(x), Y: int32(y)}) {
