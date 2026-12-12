@@ -2,7 +2,7 @@
 
 SimWorld is a deterministic ecosystem simulator in Go (plants, herbivores, predators on a grid). The ecosystem is only the workload. The real goals are atomic ticks, reproducible runs, checkpoints and replay, and eventually a world partitioned across workers that gives the same results as a single process.
 
-There are two tracks: the **engine** (everything above, tracked in the roadmap) and a **game**, an MMO built on the engine to learn real-time multiplayer system design. The game track is planned in [docs/game.md](docs/game.md) and nothing in it is built yet.
+There are two tracks: the **engine** (everything above, tracked in the roadmap) and a **game**, an MMO built on the engine to learn real-time multiplayer system design. The game track is planned in [docs/game.md](docs/game.md). Its engine side is built (creature controllers, player inputs, an input log with replay), and so is the game server; the client is not yet.
 
 ## Commands
 
@@ -18,9 +18,10 @@ go test ./internal/sim -run '^$' -bench 'BenchmarkStep'   # tick, phase and para
 go run ./cmd/simworld -seeds 1-4 -ticks 1000 -save 'run-{seed}.json'
 go run ./cmd/simworld -resume run-3.json -ticks 1000 -trace
 go run ./cmd/simworld-server -addr localhost:8080   # HTTP control API, viewer at http://localhost:8080/
+go run ./cmd/simworld-game -addr localhost:8090      # game server; records to game-data/<timestamp>/
 ```
 
-No external dependencies; standard library only (`go 1.25`). The engine stays that way. Whether the game layer may take a dependency (for WebSockets) is an open decision in [docs/game.md](docs/game.md).
+No external dependencies; standard library only (`go 1.25`). The engine stays that way. The game layer is stdlib-only too for now: it uses server-sent events and POST rather than WebSockets (see [docs/game.md](docs/game.md#open-decisions)).
 
 ## Where things are
 
@@ -51,11 +52,11 @@ Code:
 | `parallel.go` | `Parallelism`, `NewParallelBehaviorGenerator`: per-tile intent generation merged into the sequential order |
 | `region.go` | `GridRegions`, `RegionInput`, `HaloWidth`, `GenerateRegion`: intents for one region from its window (region plus halo), the unit of work for distributed workers |
 
-`internal/checkpoint` holds versioned JSON checkpoint files: `Save` is atomic (temp file, fsync, rename, dir fsync), and `Load` validates the state and verifies its hash. `internal/inputlog` stores input logs as JSON Lines (a header, then one record per tick); a torn last line is dropped on load, and when to `Sync` is the caller's choice. `internal/scheduler` runs one goroutine per world that executes every command between ticks; nothing else touches the `World`. `internal/api` is the HTTP layer over it and `cmd/simworld-server` serves it. `internal/web` is the browser viewer (one embedded `static/index.html`, canvas with 8x8 pixel-art sprites); it only talks to the API. `cmd/simworld` is the seed-sweep CLI; `-save`/`-resume` write and continue checkpoint files, and `sim.RunWorld` samples on absolute ticks so resumed traces line up with uninterrupted ones.
+`internal/checkpoint` holds versioned JSON checkpoint files: `Save` is atomic (temp file, fsync, rename, dir fsync), and `Load` validates the state and verifies its hash. `internal/inputlog` stores input logs as JSON Lines (a header, then one record per tick); a torn last line is dropped on load, and when to `Sync` is the caller's choice. `internal/scheduler` runs one goroutine per world that executes every command between ticks; nothing else touches the `World`. `internal/api` is the HTTP layer over it and `cmd/simworld-server` serves it. `internal/game` is the game server: sessions, inputs queued until the next tick, SSE pushes, and an input log plus checkpoints for every session; `cmd/simworld-game` runs it. `internal/web` is the browser viewer (one embedded `static/index.html`, canvas with 8x8 pixel-art sprites); it only talks to the API. `cmd/simworld` is the seed-sweep CLI; `-save`/`-resume` write and continue checkpoint files, and `sim.RunWorld` samples on absolute ticks so resumed traces line up with uninterrupted ones.
 
 ## Engine and game
 
-- Game code (planned: `internal/game/...`, `cmd/simworld-game`) imports engine code, never the reverse. No engine package may import `internal/game`.
+- Game code (`internal/game`, `cmd/simworld-game`) imports engine code, never the reverse. No engine package may import `internal/game`.
 - The determinism rules below apply to the engine unchanged. Game-layer choices (input deadlines, dropped inputs, pacing, what each client is sent) live on top of `Step`, never inside it.
 - An engine change the game needs follows the engine's conventions: spec, roadmap, and the hash, checkpoint and rollback tests.
 - Don't make the engine generic ahead of need. The ecosystem is the game world for now, and code moves out of ecosystem-specific types only when the game needs something they cannot express.

@@ -80,11 +80,14 @@ G1 comes before milestone 5 step 2. The two are independent: milestone 5 changes
      - `TestCheckpointPlusLogReplaysRun` does the same through checkpoint and log files on disk.
      - Invalid inputs are covered by `inputs_test.go`.
    - *Exit:* a world with no players produces the same simulation results as before, so only the layout version moves the golden hash. A scripted session (joins, intents, a release, a death and a re-join) replays from checkpoint plus log to the same hash at every tick, including from a checkpoint taken mid-session. Invalid inputs (wrong player, dead creature, two moves in one tick) are rejected and leave the state as if they had not been sent.
-2. **Game server** (`internal/game`, `cmd/simworld-game`). It owns one world through the scheduler and ticks at a fixed pace with an input deadline. It provides:
-   - a join that issues a session token (no real auth yet);
-   - an input endpoint;
-   - pushed state, initially the whole world;
-   - a per-session log on disk next to periodic checkpoints.
+2. **Game server** (`internal/game`, `cmd/simworld-game`). Done. One goroutine owns the world and ticks at a fixed pace (`-hz`, 5 by default). It does not use the scheduler: the scheduler has no inputs, and the game server needs nothing else from it. It provides:
+   - `POST /game/join`, which issues a session token (no real auth yet). The player has no creature until the next tick, when the server sends a join input; after their creature dies it sends one every tick until a herbivore is free.
+   - `POST /game/input` (bearer token) with an optional move, feed and reproduce. The input deadline is the tick itself: what arrives before a tick runs goes into it, a later input into the next one. A newer input of a kind replaces a queued one, so the last move sent before the tick wins.
+   - `POST /game/leave`, which releases the creature at the next tick and ends the session.
+   - `GET /game/events?token=`: server-sent events. After every tick, a `tick` event with the whole world and a `you` event with the player's creature and the results of their inputs. A new stream starts with the latest tick. A slow reader never holds up the tick: it skips to the newest event.
+   - `GET /game/state`, the latest tick as JSON.
+   - On disk, in `-dir`: the input log (`inputs.jsonl`, synced every `-sync-every` ticks) and a checkpoint at the start and every `-checkpoint-every` ticks. A failed tick stops the server, since it would fail again every tick.
+   - *Exit met:* `internal/game` tests cover join, input, leave, re-join after death, the event stream and a race-checked run with concurrent clients. `TestSessionReplaysFromServerFiles` replays the server's own log from each of its checkpoints to the live world's hash. A live run of `cmd/simworld-game` driven with curl replayed 739 ticks from its files with every hash matching.
 3. **Client.** A separate page served by the game server. It may borrow sprites and drawing code from [internal/web](../internal/web), but the viewer stays an engine tool that only talks to the control API.
    - *Exit:* two browser tabs each control a creature and see the other move. A tab that reloads gets its session back. The recorded session replays offline (`cmd/simworld -resume` plus the log) to the same hashes as the live run.
 
@@ -100,5 +103,5 @@ G1 comes before milestone 5 step 2. The two are independent: milestone 5 changes
 
 ## Open decisions
 
-- **Transport.** The standard library has no WebSocket package. The options are to stay stdlib-only, with server-sent events for state and POST for input, or to allow a dependency in the game layer only. The engine stays dependency-free either way.
+- **Transport.** Decided for G1: standard library only, server-sent events for state and POST for input. One request per input costs more than a WebSocket frame, and SSE is one-way, but neither matters at G1's tick rates. Revisit with numbers from the bot load tests; a WebSocket dependency would still be confined to the game layer.
 - **What the game is, in detail.** The direction is set in [Vision and cap](#vision-and-cap). The mechanics within rung 1 (quest shapes, where progression lives, whether combat comes first) are decided after G1 playtests.

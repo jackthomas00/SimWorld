@@ -1,0 +1,219 @@
+package game
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
+
+	"github.com/jackthomas00/simworld/internal/sim"
+)
+
+// Wire types. Positions and IDs use the engine's values; everything else is
+// shaped for the client.
+
+type tickJSON struct {
+	Tick      sim.Tick       `json:"tick"`
+	Hash      string         `json:"hash"`
+	Width     int32          `json:"width"`
+	Height    int32          `json:"height"`
+	Creatures []creatureJSON `json:"creatures"`
+	Plants    []plantJSON    `json:"plants"`
+}
+
+type creatureJSON struct {
+	ID         sim.EntityID   `json:"id"`
+	Kind       sim.EntityKind `json:"kind"`
+	X          int32          `json:"x"`
+	Y          int32          `json:"y"`
+	Energy     int64          `json:"energy"`
+	Controller sim.PlayerID   `json:"controller,omitempty"`
+}
+
+type plantJSON struct {
+	ID     sim.EntityID `json:"id"`
+	X      int32        `json:"x"`
+	Y      int32        `json:"y"`
+	Energy int64        `json:"energy"`
+}
+
+type youJSON struct {
+	Tick     sim.Tick      `json:"tick"`
+	Player   sim.PlayerID  `json:"player"`
+	Creature sim.EntityID  `json:"creature,omitempty"`
+	Outcomes []outcomeJSON `json:"outcomes,omitempty"`
+}
+
+type outcomeJSON struct {
+	Input    string `json:"input"`
+	Result   string `json:"result"`
+	Accepted bool   `json:"accepted"`
+}
+
+type joinJSON struct {
+	Token  string       `json:"token"`
+	Player sim.PlayerID `json:"player"`
+}
+
+type feedRequest struct {
+	Target sim.EntityID `json:"target"`
+	Amount int64        `json:"amount"`
+}
+
+// inputRequest is one POST /game/input. Each field is optional; a field
+// replaces any earlier input of the same kind queued for the next tick.
+type inputRequest struct {
+	Move      *sim.Position `json:"move"`
+	Feed      *feedRequest  `json:"feed"`
+	Reproduce *sim.Position `json:"reproduce"`
+}
+
+const maxInputBytes = 4 << 10
+
+// Handler serves the game API:
+//
+//	POST /game/join      start a session; returns {"token", "player"}
+//	POST /game/input     queue inputs for the next tick (bearer token)
+//	POST /game/leave     release the creature and end the session (bearer token)
+//	GET  /game/events    server-sent events: "tick" (the world) and "you"
+//	                     (this player) after every tick (?token=, because
+//	                     EventSource cannot send headers)
+//	GET  /game/state     the latest tick, as JSON
+func (s *Server) Handler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /game/join", s.handleJoin)
+	mux.HandleFunc("POST /game/input", s.handleInput)
+	mux.HandleFunc("POST /game/leave", s.handleLeave)
+	mux.HandleFunc("GET /game/events", s.handleEvents)
+	mux.HandleFunc("GET /game/state", s.handleState)
+	return mux
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	json.NewEncoder(w).Encode(v)
+}
+
+func writeError(w http.ResponseWriter, status int, err error) {
+	writeJSON(w, status, map[string]string{"error": err.Error()})
+}
+
+func bearer(r *http.Request) string {
+	token, _ := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	return token
+}
+
+func (s *Server) handleJoin(w http.ResponseWriter, r *http.Request) {
+	ses, err := s.join()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, joinJSON{Token: ses.token, Player: ses.player})
+}
+
+func (s *Server) handleInput(w http.ResponseWriter, r *http.Request) {
+	var req inputRequest
+	dec := json.NewDecoder(io.LimitReader(r.Body, maxInputBytes))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, fmt.Errorf("decode input: %w", err))
+		return
+	}
+	if req.Move == nil && req.Feed == nil && req.Reproduce == nil {
+		writeError(w, http.StatusBadRequest, errors.New("input has no move, feed or reproduce"))
+		return
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	ses, ok := s.session(bearer(r))
+	if !ok {
+		writeError(w, http.StatusUnauthorized, errNoSession)
+		return
+	}
+	if ses.creature == 0 {
+		writeError(w, http.StatusConflict, errors.New("no creature yet: the player joins at the next tick a herbivore is free"))
+		return
+	}
+	if req.Move != nil {
+		ses.move = req.Move
+	}
+	if req.Feed != nil {
+		ses.feed = req.Feed
+	}
+	if req.Reproduce != nil {
+		ses.reproduce = req.Reproduce
+	}
+	w.WriteHeader(http.StatusAccepted)
+}
+
+func (s *Server) handleLeave(w http.ResponseWriter, r *http.Request) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	ses, ok := s.session(bearer(r))
+	if !ok {
+		writeError(w, http.StatusUnauthorized, errNoSession)
+		return
+	}
+	ses.leaving = true
+	w.WriteHeader(http.StatusAccepted)
+}
+
+func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
+	s.mu.Lock()
+	frame := s.frame
+	s.mu.Unlock()
+	// The frame is a whole SSE event; its data line is the JSON.
+	_, data, _ := strings.Cut(string(frame), "data: ")
+	w.Header().Set("Content-Type", "application/json")
+	io.WriteString(w, strings.TrimSpace(data))
+}
+
+func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		writeError(w, http.StatusInternalServerError, errors.New("streaming unsupported"))
+		return
+	}
+
+	s.mu.Lock()
+	ses, ok := s.session(r.URL.Query().Get("token"))
+	if !ok {
+		s.mu.Unlock()
+		writeError(w, http.StatusUnauthorized, errNoSession)
+		return
+	}
+	sub := &subscriber{s: ses, ch: make(chan []byte, 1)}
+	// Start with the latest tick, so a reloaded page has the world at once.
+	sub.ch <- append(append([]byte(nil), s.frame...), youEvent(ses, s.frameTick)...)
+	s.subs[sub] = struct{}{}
+	s.mu.Unlock()
+
+	defer func() {
+		s.mu.Lock()
+		delete(s.subs, sub)
+		s.mu.Unlock()
+	}()
+
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusOK)
+	for {
+		select {
+		case <-r.Context().Done():
+			return
+		case b, open := <-sub.ch:
+			if !open {
+				return // the session ended
+			}
+			if _, err := w.Write(b); err != nil {
+				return
+			}
+			flusher.Flush()
+		}
+	}
+}

@@ -1,0 +1,424 @@
+package game
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jackthomas00/simworld/internal/checkpoint"
+	"github.com/jackthomas00/simworld/internal/inputlog"
+	"github.com/jackthomas00/simworld/internal/sim"
+)
+
+// testWorld is a 24x24 default ecosystem. herbivoreLifespan, when non-zero,
+// shortens herbivore lives so a player's creature dies during a test.
+func testWorld(t *testing.T, herbivoreLifespan uint32) *sim.World {
+	t.Helper()
+	e := sim.DefaultExperiment()
+	config := e.Config
+	scale := func(n int) int { return n * 24 * 24 / int(config.Width*config.Height) }
+	config.InitialPlants = scale(config.InitialPlants)
+	config.InitialHerbivores = scale(config.InitialHerbivores)
+	config.InitialPredators = scale(config.InitialPredators)
+	config.Width, config.Height, config.RegionWidth, config.RegionHeight = 24, 24, 24, 24
+	config.Seed = 5
+	rules := e.Rules
+	if herbivoreLifespan > 0 {
+		rules.Aging.Herbivore = herbivoreLifespan
+	}
+	w, err := sim.NewPopulatedWorld("game-test", config, e.Initial, sim.WithRules(rules), sim.WithBehavior(e.Behavior))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return w
+}
+
+type harness struct {
+	t   *testing.T
+	s   *Server
+	dir string
+	url string
+}
+
+func newHarness(t *testing.T, w *sim.World, opts Options) *harness {
+	t.Helper()
+	if opts.Dir == "" {
+		opts.Dir = t.TempDir()
+	}
+	s, err := New(w, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer(s.Handler())
+	t.Cleanup(func() {
+		ts.Close()
+		s.Close()
+	})
+	return &harness{t: t, s: s, dir: opts.Dir, url: ts.URL}
+}
+
+func (h *harness) tick(n int) {
+	h.t.Helper()
+	for range n {
+		if err := h.s.Tick(); err != nil {
+			h.t.Fatal(err)
+		}
+	}
+}
+
+func (h *harness) post(path, token, body string) *http.Response {
+	h.t.Helper()
+	req, err := http.NewRequest(http.MethodPost, h.url+path, strings.NewReader(body))
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	res.Body.Close()
+	return res
+}
+
+func (h *harness) join() joinJSON {
+	h.t.Helper()
+	res, err := http.Post(h.url+"/game/join", "application/json", nil)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusCreated {
+		h.t.Fatalf("join: status %d", res.StatusCode)
+	}
+	var j joinJSON
+	if err := json.NewDecoder(res.Body).Decode(&j); err != nil {
+		h.t.Fatal(err)
+	}
+	return j
+}
+
+// creatureOf is the session's creature, as the server tracks it.
+func (h *harness) creatureOf(token string) sim.EntityID {
+	h.s.mu.Lock()
+	defer h.s.mu.Unlock()
+	if ses, ok := h.s.sessions[token]; ok {
+		return ses.creature
+	}
+	return 0
+}
+
+// freeNeighbor is a cell next to the creature with no living creature in it.
+func freeNeighbor(t *testing.T, w *sim.World, id sim.EntityID) sim.Position {
+	t.Helper()
+	state := w.State()
+	c := state.Creatures[id]
+	taken := map[sim.Position]bool{}
+	for _, other := range state.Creatures {
+		taken[other.Position] = true
+	}
+	cfg := w.Config()
+	for dy := int32(-1); dy <= 1; dy++ {
+		for dx := int32(-1); dx <= 1; dx++ {
+			p := sim.Position{X: c.Position.X + dx, Y: c.Position.Y + dy}
+			if (dx != 0 || dy != 0) && p.X >= 0 && p.Y >= 0 && p.X < cfg.Width && p.Y < cfg.Height && !taken[p] {
+				return p
+			}
+		}
+	}
+	t.Fatalf("creature %d is boxed in", id)
+	return sim.Position{}
+}
+
+func TestJoinGetsCreatureAtNextTick(t *testing.T) {
+	w := testWorld(t, 0)
+	h := newHarness(t, w, Options{})
+	a, b := h.join(), h.join()
+	if a.Player == b.Player || a.Token == b.Token {
+		t.Fatalf("sessions share a player or token: %+v %+v", a, b)
+	}
+	if h.creatureOf(a.Token) != 0 {
+		t.Fatal("creature assigned before any tick")
+	}
+
+	h.tick(1)
+	ca, cb := h.creatureOf(a.Token), h.creatureOf(b.Token)
+	if ca == 0 || cb == 0 || ca == cb {
+		t.Fatalf("creatures after one tick: %d and %d", ca, cb)
+	}
+	if c, _ := w.Creature(ca); c.Controller != a.Player || c.Kind != sim.KindHerbivore {
+		t.Fatalf("player %d's creature: %+v", a.Player, c)
+	}
+}
+
+func TestInputDrivesCreatureAndLastInputWins(t *testing.T) {
+	w := testWorld(t, 0)
+	h := newHarness(t, w, Options{})
+	j := h.join()
+	if res := h.post("/game/input", j.Token, `{"move":{"x":0,"y":0}}`); res.StatusCode != http.StatusConflict {
+		t.Fatalf("input before the creature exists: status %d, want 409", res.StatusCode)
+	}
+	h.tick(1)
+	id := h.creatureOf(j.Token)
+	to := freeNeighbor(t, w, id)
+
+	// Two moves before a tick: only the second is submitted.
+	first, _ := json.Marshal(map[string]sim.Position{"move": {X: to.X + 5, Y: to.Y}})
+	second, _ := json.Marshal(map[string]sim.Position{"move": to})
+	for _, body := range [][]byte{first, second} {
+		if res := h.post("/game/input", j.Token, string(body)); res.StatusCode != http.StatusAccepted {
+			t.Fatalf("input: status %d", res.StatusCode)
+		}
+	}
+	h.tick(1)
+
+	log := loadLog(t, h.dir)
+	last := log.Records[len(log.Records)-1]
+	want := []sim.PlayerMove{{Player: j.Player, Intent: sim.MoveIntent{ActorID: id, To: to}}}
+	if len(last.Inputs.Move) != 1 || last.Inputs.Move[0] != want[0] {
+		t.Fatalf("recorded moves = %+v, want %+v", last.Inputs.Move, want)
+	}
+}
+
+func TestInputRequiresSessionAndValidBody(t *testing.T) {
+	h := newHarness(t, testWorld(t, 0), Options{})
+	j := h.join()
+	h.tick(1)
+	for _, tt := range []struct {
+		token, body string
+		want        int
+	}{
+		{"", `{"move":{"x":1,"y":1}}`, http.StatusUnauthorized},
+		{"not-a-token", `{"move":{"x":1,"y":1}}`, http.StatusUnauthorized},
+		{j.Token, `{}`, http.StatusBadRequest},
+		{j.Token, `{"teleport":{"x":1,"y":1}}`, http.StatusBadRequest},
+		{j.Token, `{"move":`, http.StatusBadRequest},
+	} {
+		if res := h.post("/game/input", tt.token, tt.body); res.StatusCode != tt.want {
+			t.Errorf("token %q body %s: status %d, want %d", tt.token, tt.body, res.StatusCode, tt.want)
+		}
+	}
+}
+
+func TestLeaveReleasesCreatureAndEndsSession(t *testing.T) {
+	w := testWorld(t, 0)
+	h := newHarness(t, w, Options{})
+	j := h.join()
+	h.tick(1)
+	id := h.creatureOf(j.Token)
+
+	if res := h.post("/game/leave", j.Token, ""); res.StatusCode != http.StatusAccepted {
+		t.Fatalf("leave: status %d", res.StatusCode)
+	}
+	h.tick(1)
+	if c, ok := w.Creature(id); ok && c.Controller != sim.NoPlayer {
+		t.Fatalf("creature %d still controlled by %d after leave", id, c.Controller)
+	}
+	if res := h.post("/game/input", j.Token, `{"move":{"x":1,"y":1}}`); res.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("input after leave: status %d, want 401", res.StatusCode)
+	}
+}
+
+// When a player's creature dies, the player joins again with another one.
+func TestPlayerRejoinsAfterDeath(t *testing.T) {
+	w := testWorld(t, 8)
+	h := newHarness(t, w, Options{})
+	j := h.join()
+	h.tick(1)
+	first := h.creatureOf(j.Token)
+
+	for range 20 {
+		h.tick(1)
+		if id := h.creatureOf(j.Token); id != 0 && id != first {
+			if _, alive := w.Creature(first); alive {
+				t.Fatalf("player moved to creature %d while %d lives", id, first)
+			}
+			return
+		}
+	}
+	t.Fatalf("player never got a new creature after %d died", first)
+}
+
+func loadLog(t *testing.T, dir string) inputlog.Log {
+	t.Helper()
+	log, err := inputlog.Load(filepath.Join(dir, LogFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return log
+}
+
+// The server's own files replay a session: every checkpoint it wrote, plus
+// its input log, reaches the live world's hash.
+func TestSessionReplaysFromServerFiles(t *testing.T) {
+	w := testWorld(t, 15)
+	h := newHarness(t, w, Options{CheckpointEvery: 10})
+	a, b := h.join(), h.join()
+	for i := range 35 {
+		if i == 20 {
+			h.post("/game/leave", b.Token, "")
+		}
+		for _, j := range []joinJSON{a, b} {
+			if id := h.creatureOf(j.Token); id != 0 {
+				to := freeNeighbor(t, w, id)
+				body, _ := json.Marshal(map[string]any{"move": to, "feed": feedRequest{Target: 1, Amount: 3}})
+				h.post("/game/input", j.Token, string(body))
+			}
+		}
+		h.tick(1)
+	}
+	if err := h.s.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	log := loadLog(t, h.dir)
+	if len(log.Records) != 35 || log.Torn {
+		t.Fatalf("log has %d records, torn %v", len(log.Records), log.Torn)
+	}
+	for _, tick := range []sim.Tick{0, 10, 20, 30} {
+		cp, err := checkpoint.Load(filepath.Join(h.dir, CheckpointFile(tick)))
+		if err != nil {
+			t.Fatalf("checkpoint at tick %d: %v", tick, err)
+		}
+		replay, err := sim.Restore(cp)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := sim.Replay(replay, log.Records); err != nil {
+			t.Fatalf("replay from tick %d: %v", tick, err)
+		}
+		if replay.StateHash() != w.StateHash() {
+			t.Fatalf("replay from tick %d ends at a different state", tick)
+		}
+	}
+}
+
+func TestNewRefusesExistingLog(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, LogFile), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := New(testWorld(t, 0), Options{Dir: dir}); err == nil {
+		t.Fatal("New reused a directory that already holds an input log")
+	}
+}
+
+type event struct {
+	name string
+	data string
+}
+
+func readEvent(t *testing.T, r *bufio.Reader) event {
+	t.Helper()
+	var e event
+	for {
+		line, err := r.ReadString('\n')
+		if err != nil {
+			t.Fatalf("read event: %v", err)
+		}
+		line = strings.TrimRight(line, "\n")
+		switch {
+		case line == "":
+			return e
+		case strings.HasPrefix(line, "event: "):
+			e.name = strings.TrimPrefix(line, "event: ")
+		case strings.HasPrefix(line, "data: "):
+			e.data = strings.TrimPrefix(line, "data: ")
+		}
+	}
+}
+
+// A subscriber gets the current world at once, then a tick and a you event
+// after every tick.
+func TestEventsStreamTicks(t *testing.T) {
+	w := testWorld(t, 0)
+	h := newHarness(t, w, Options{})
+	j := h.join()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, h.url+"/game/events?token="+j.Token, nil)
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	if ct := res.Header.Get("Content-Type"); ct != "text/event-stream" {
+		t.Fatalf("content type %q", ct)
+	}
+	r := bufio.NewReader(res.Body)
+
+	if e := readEvent(t, r); e.name != "tick" || !strings.Contains(e.data, `"tick":0`) {
+		t.Fatalf("first event = %s %.60s", e.name, e.data)
+	}
+	if e := readEvent(t, r); e.name != "you" {
+		t.Fatalf("second event = %s", e.name)
+	}
+
+	h.tick(1)
+	tick := readEvent(t, r)
+	var tj tickJSON
+	if err := json.Unmarshal([]byte(tick.data), &tj); err != nil || tick.name != "tick" {
+		t.Fatalf("tick event %s: %v", tick.name, err)
+	}
+	if tj.Tick != 1 || tj.Hash != w.StateHash().String() || tj.Width != 24 {
+		t.Fatalf("tick event: tick %d, width %d, hash match %v", tj.Tick, tj.Width, tj.Hash == w.StateHash().String())
+	}
+	you := readEvent(t, r)
+	var yj youJSON
+	if err := json.Unmarshal([]byte(you.data), &yj); err != nil || you.name != "you" {
+		t.Fatalf("you event %s: %v", you.name, err)
+	}
+	if yj.Player != j.Player || yj.Creature == 0 || len(yj.Outcomes) != 1 || !yj.Outcomes[0].Accepted {
+		t.Fatalf("you event = %+v, want the accepted join", yj)
+	}
+	controlled := 0
+	for _, c := range tj.Creatures {
+		if c.Controller == j.Player {
+			controlled++
+		}
+	}
+	if controlled != 1 {
+		t.Fatalf("tick event shows %d creatures controlled by the player", controlled)
+	}
+
+	if res, _ := http.Get(h.url + "/game/events?token=nope"); res.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("events with a bad token: status %d", res.StatusCode)
+	}
+}
+
+// Run ticks on its own while clients act concurrently; with -race this checks
+// that handlers and the tick never share unguarded state.
+func TestRunWithConcurrentClients(t *testing.T) {
+	w := testWorld(t, 10)
+	h := newHarness(t, w, Options{})
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- h.s.Run(ctx, 2*time.Millisecond) }()
+
+	j := h.join()
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) && w.Tick() < 50 {
+		h.post("/game/input", j.Token, `{"move":{"x":1,"y":1}}`)
+		res, err := http.Get(h.url + "/game/state")
+		if err == nil {
+			res.Body.Close()
+		}
+	}
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if w.Tick() == 0 {
+		t.Fatal("Run never ticked")
+	}
+}
