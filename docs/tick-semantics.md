@@ -62,7 +62,9 @@ Occupancy and resource availability are released at the points defined by the ph
 
 ### External Inputs
 
-**Status: specified for game slice G1 ([game.md](game.md)), not implemented.** Until this lands, a tick takes no external inputs. Everything in this section describes planned behavior, and it has no implementation details yet.
+**Status: specified for game slice G1 ([game.md](game.md)), partly implemented.**
+- **Implemented:** [Controllers](#controllers), the generator skip under [Intent generation and merge](#intent-generation-and-merge), the [Layout change](#layout-change), and the movement adjacency rule.
+- **Planned:** a tick does not yet take external inputs, so nothing can set a controller except code that builds a state directly, such as tests. Joins, releases, player intents, rejections and the input log describe planned behavior.
 
 External inputs let players act in the world. A tick is a pure function of the config, the rules, the behavior rules, S_t and the tick's inputs. A tick with no inputs, in a world where no creature is controlled, produces the same result as a tick before this feature, apart from the new field in the state layout.
 
@@ -74,6 +76,8 @@ External inputs let players act in the world. A tick is a pure function of the c
 - New invariant: no two living creatures share a nonzero controller.
 - Newborns start with controller `0`, whatever their parent's controller.
 - A controlled creature that dies is removed at cleanup as usual. From the next state on, its player controls nothing.
+
+Implementation details: `Creature.Controller` is a `PlayerID`, and `NoPlayer` is `0` (`internal/sim/entity.go`). `validateState` rejects two living creatures that share a nonzero controller. A dead creature awaiting cleanup is not checked, because control belongs to the living. `clone` copies creatures by value, so it needs no change. In checkpoint JSON and API responses, the field is `controller`.
 
 #### Inputs
 
@@ -128,6 +132,7 @@ Control changes are checked in canonical order:
   - Streams are keyed by actor, so the draws of every other creature are unchanged.
   - Controlled creatures are still visible to other creatures: predators hunt them like any herbivore.
   - Region inputs carry the field, so `GenerateRegion` skips controlled creatures in the same way.
+  - Implemented in `generateFor` (`internal/sim/behavior.go`), which the sequential, parallel and region generators all use. `TestGeneratorsSkipControlledCreatures` checks that, for all three, controlling a herbivore and a predator removes exactly their intents and leaves every other creature's intents unchanged.
 - Accepted player intents and generated intents are concatenated per kind and sorted by actor ID. The two actor sets are disjoint, because the generator skips controlled creatures and player intents require control. The merged intents are therefore the same whichever generator runs: sequential, parallel or distributed.
 
 #### Rejections and failed ticks
@@ -149,9 +154,12 @@ Control changes are checked in canonical order:
 
 #### Layout change
 
-- The hash domain tag becomes `simworld/state/v2`, and checkpoint `Format` becomes `2`.
-- A version 1 checkpoint is rejected with `ErrFormat` and not migrated. Loading it would require keeping the version 1 encoding just to verify old files, and the project has no saved runs worth that.
-- The golden hash changes because the layout changes, not because the rules do. The commit that changes the layout must change nothing else.
+Implemented.
+
+- The hash domain tag is `simworld/state/v2`. Each creature encodes `Controller` as a u64 after its position.
+- Checkpoint `Format` is `2`. A version 1 checkpoint is rejected with `ErrFormat` and not migrated. Loading it would require keeping the version 1 encoding just to verify old files, and the project has no saved runs worth that.
+- The golden hash changed because the layout did, not the rules. This was checked when the change landed: the golden run's final state, encoded with the version 1 layout, still produced the old golden hash, so every field of every entity was unchanged.
+- The generator skip landed in the same change. It does nothing while every controller is `0`.
 
 ### Movement
 

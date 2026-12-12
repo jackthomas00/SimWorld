@@ -17,10 +17,20 @@ var (
 	ErrOutOfBounds       = errors.New("position is outside world bounds")
 )
 
+// PlayerID identifies a player. The game layer assigns them; the engine only
+// compares them. NoPlayer means a creature is driven by the intent generator.
+type PlayerID uint64
+
+const NoPlayer PlayerID = 0
+
 type Creature struct {
 	ID       EntityID   `json:"id"`
 	Kind     EntityKind `json:"kind"`
 	Position Position   `json:"position"`
+
+	// Controller is the player controlling this creature, or NoPlayer. The
+	// generator produces no intents for a controlled creature.
+	Controller PlayerID `json:"controller"`
 
 	Energy int64  `json:"energy"`
 	Age    uint32 `json:"age"`

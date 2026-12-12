@@ -48,6 +48,7 @@ func validateCreatures(
 	creaturePositions map[Position]EntityID,
 ) error {
 	creatureIDs := make(map[EntityID]struct{}, len(state.CreatureIDs))
+	controlled := make(map[PlayerID]EntityID)
 	for index, id := range state.CreatureIDs {
 		if id == 0 {
 			return fmt.Errorf("creature ID slice contains zero ID at index %d", index)
@@ -87,6 +88,13 @@ func validateCreatures(
 				return fmt.Errorf("living creatures %d and %d occupy position (%d,%d)", occupant, id, creature.Position.X, creature.Position.Y)
 			}
 			creaturePositions[creature.Position] = id
+
+			if creature.Controller != NoPlayer {
+				if other, taken := controlled[creature.Controller]; taken {
+					return fmt.Errorf("living creatures %d and %d share controller %d", min(other, id), max(other, id), creature.Controller)
+				}
+				controlled[creature.Controller] = id
+			}
 		}
 	}
 

@@ -191,12 +191,15 @@ func (b *behavior) generate() Intents {
 	return out
 }
 
-// generateFor appends the intents of the living creatures in ids, in order.
-// It only reads b, so calls on disjoint ids may run concurrently.
+// generateFor appends the intents of the living, uncontrolled creatures in
+// ids, in order. A controlled creature gets no intents and draws nothing, and
+// streams are keyed by actor, so skipping it leaves every other creature's
+// draws unchanged. It only reads b, so calls on disjoint ids may run
+// concurrently.
 func (b *behavior) generateFor(ids []EntityID, out *Intents) {
 	for _, id := range ids {
 		c, ok := b.snapshot.Creatures[id]
-		if !ok || !c.IsAlive() {
+		if !ok || !c.IsAlive() || c.Controller != NoPlayer {
 			continue
 		}
 

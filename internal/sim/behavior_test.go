@@ -2,6 +2,7 @@ package sim
 
 import (
 	"reflect"
+	"slices"
 	"testing"
 )
 
@@ -412,5 +413,102 @@ func TestBehaviorHungryPredatorHuntsWhenSatiationEnabled(t *testing.T) {
 
 	if got := feedsOf(intents, 1); len(got) != 1 || got[0].TargetID != 2 {
 		t.Fatalf("feeds = %+v, want hunt of herbivore 2", got)
+	}
+}
+
+// withoutActors returns intents minus every intent of the given actors.
+func withoutActors(in Intents, actors map[EntityID]bool) Intents {
+	var out Intents
+	for _, m := range in.Move {
+		if !actors[m.ActorID] {
+			out.Move = append(out.Move, m)
+		}
+	}
+	for _, f := range in.Feed {
+		if !actors[f.ActorID] {
+			out.Feed = append(out.Feed, f)
+		}
+	}
+	for _, r := range in.Reproduce {
+		if !actors[r.ParentID] {
+			out.Reproduce = append(out.Reproduce, r)
+		}
+	}
+	return out
+}
+
+func equalIntents(a, b Intents) bool {
+	return slices.Equal(a.Move, b.Move) && slices.Equal(a.Feed, b.Feed) && slices.Equal(a.Reproduce, b.Reproduce)
+}
+
+// A controlled creature gets no intents from any generator, and every other
+// creature's intents are exactly what they were: skipping a creature draws
+// nothing, and streams are keyed by actor.
+func TestGeneratorsSkipControlledCreatures(t *testing.T) {
+	// Predators start sated and rest; by tick 60 some of them hunt.
+	w := hashedWorld(t, 48, 42)
+	for range 60 {
+		if err := w.Step(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	config, state, rules := w.Config(), w.State(), DefaultBehaviorRules()
+	base := generateForTest(t, config, state, rules)
+
+	// Control the first herbivore and the first predator that act this tick.
+	controlled := map[EntityID]bool{}
+	var player PlayerID
+	var actors []EntityID
+	for _, m := range base.Move {
+		actors = append(actors, m.ActorID)
+	}
+	for _, f := range base.Feed {
+		actors = append(actors, f.ActorID)
+	}
+	for _, r := range base.Reproduce {
+		actors = append(actors, r.ParentID)
+	}
+	for _, kind := range []EntityKind{KindHerbivore, KindPredator} {
+		for _, id := range actors {
+			if state.Creatures[id].Kind == kind {
+				player++
+				c := state.Creatures[id]
+				c.Controller = player
+				state.Creatures[id] = c
+				controlled[id] = true
+				break
+			}
+		}
+	}
+	if len(controlled) != 2 {
+		t.Fatalf("expected an acting herbivore and predator at tick %d, controlled %d", state.Tick, len(controlled))
+	}
+	if err := validateState(config, state); err != nil {
+		t.Fatal(err)
+	}
+	want := withoutActors(base, controlled)
+	if equalIntents(want, base) {
+		t.Fatal("controlled creatures had no intents to remove")
+	}
+
+	sequential := generateForTest(t, config, state, rules)
+	parallelGen, err := NewParallelBehaviorGenerator(rules, Parallelism{Workers: 4, TileSize: 5})
+	if err != nil {
+		t.Fatal(err)
+	}
+	parallel, err := parallelGen(config, state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	regions, err := GridRegions(config.Width, config.Height, 7, 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	region := regionIntents(t, config, rules, state, regions, HaloWidth(rules), true)
+
+	for name, got := range map[string]Intents{"sequential": sequential, "parallel": parallel, "region": region} {
+		if !equalIntents(got, want) {
+			t.Errorf("%s generator: intents differ from the uncontrolled run minus the controlled actors", name)
+		}
 	}
 }

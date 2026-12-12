@@ -94,6 +94,38 @@ func TestValidateStateRejectsLivingCreatureCollision(t *testing.T) {
 	}
 }
 
+func TestValidateStateRejectsSharedController(t *testing.T) {
+	state := validValidationState()
+	var living []EntityID
+	for _, id := range state.CreatureIDs {
+		if state.Creatures[id].IsAlive() {
+			living = append(living, id)
+		}
+	}
+	if len(living) < 2 {
+		t.Fatalf("validation fixture needs two living creatures, has %d", len(living))
+	}
+	for _, id := range living[:2] {
+		c := state.Creatures[id]
+		c.Controller = 7
+		state.Creatures[id] = c
+	}
+
+	err := validateState(validValidationConfig(), state)
+	if err == nil || !strings.Contains(err.Error(), "share controller 7") {
+		t.Fatalf("expected shared controller error, got %v", err)
+	}
+
+	// Only living creatures hold control: a dead creature awaiting cleanup
+	// may still name the player who now controls another creature.
+	dead := state.Creatures[living[1]]
+	dead.Energy, dead.Health = 0, 0
+	state.Creatures[living[1]] = dead
+	if err := validateState(validValidationConfig(), state); err != nil {
+		t.Fatalf("dead creature sharing a controller rejected: %v", err)
+	}
+}
+
 func TestValidateStateRejectsInvalidNextEntity(t *testing.T) {
 	state := validValidationState()
 	state.NextEntity = state.CreatureIDs[0]

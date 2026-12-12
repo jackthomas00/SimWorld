@@ -112,6 +112,31 @@ func TestLoadPreservesCheckpoint(t *testing.T) {
 	}
 }
 
+func TestEncodePreservesController(t *testing.T) {
+	w := testWorld(t)
+	step(t, w, 5)
+	cp := checkpointOf(t, w)
+	id := cp.State.CreatureIDs[0]
+	c := cp.State.Creatures[id]
+	c.Controller = 42
+	cp.State.Creatures[id] = c
+
+	var buf bytes.Buffer
+	if err := Encode(&buf, cp); err != nil {
+		t.Fatalf("Encode: %v", err)
+	}
+	got, err := Decode(&buf)
+	if err != nil {
+		t.Fatalf("Decode: %v", err)
+	}
+	if ctl := got.State.Creatures[id].Controller; ctl != 42 {
+		t.Fatalf("controller = %d after round trip, want 42", ctl)
+	}
+	if got.State.Hash() != cp.State.Hash() {
+		t.Fatal("state hash changed across encoding")
+	}
+}
+
 func TestLoadWithoutBehavior(t *testing.T) {
 	config := sim.WorldConfig{Width: 4, Height: 4, RegionWidth: 4, RegionHeight: 4}
 	cp := checkpointOf(t, sim.NewWorld("empty", config))
@@ -161,7 +186,10 @@ func TestDecodeRejectsCorruptFiles(t *testing.T) {
 		{"tampered energy", encoded(t, func(f *file) { f.Creatures[0].Energy++ }), ErrHashMismatch.Error()},
 		{"tampered tick", encoded(t, func(f *file) { f.Tick++ }), ErrHashMismatch.Error()},
 		{"reordered plants", encoded(t, func(f *file) { f.Plants[0], f.Plants[1] = f.Plants[1], f.Plants[0] }), ErrHashMismatch.Error()},
+		{"tampered controller", encoded(t, func(f *file) { f.Creatures[0].Controller++ }), ErrHashMismatch.Error()},
 		{"future format", encoded(t, func(f *file) { f.Format = Format + 1 }), ErrFormat.Error()},
+		// Format 1 predates Controller and its hash layout; it is not migrated.
+		{"format 1", encoded(t, func(f *file) { f.Format = 1 }), ErrFormat.Error()},
 		{"unknown field", append(bytes.TrimSuffix(encoded(t, func(*file) {}), []byte("}")), []byte(`,"extra":1}`)...), "unknown field"},
 		{"trailing data", append(encoded(t, func(*file) {}), []byte(` {}`)...), "unexpected data"},
 		{"truncated", encoded(t, func(*file) {})[:100], "decode checkpoint"},

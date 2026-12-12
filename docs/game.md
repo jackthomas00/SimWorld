@@ -71,7 +71,7 @@ G1 comes before milestone 5 step 2. The two are independent: milestone 5 changes
 
 1. **Engine: controlled creatures, external inputs and the input log**, as described above and specified in [tick-semantics.md](tick-semantics.md#external-inputs). The work lands in this order, one commit each:
    1. The movement adjacency rule. Done: the golden hash did not change.
-   2. The `Controller` field, a state layout change with no rule changes.
+   2. The `Controller` field, a state layout change with no rule changes. Done: hash layout v2, checkpoint format 2, and the generator skips controlled creatures. The golden run's state is unchanged.
    3. Ticks that take inputs, with joins, releases, input checks and the rejection report.
    4. The input log and replay.
    - *Exit:* a world with no players produces the same simulation results as before, so only the layout version moves the golden hash. A scripted session (joins, intents, a release, a death and a re-join) replays from checkpoint plus log to the same hash at every tick, including from a checkpoint taken mid-session. Invalid inputs (wrong player, dead creature, two moves in one tick) are rejected and leave the state as if they had not been sent.
