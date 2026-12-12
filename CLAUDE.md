@@ -2,6 +2,8 @@
 
 SimWorld is a deterministic ecosystem simulator in Go (plants, herbivores, predators on a grid). The ecosystem is only the workload. The real goals are atomic ticks, reproducible runs, checkpoints and replay, and eventually a world partitioned across workers that gives the same results as a single process.
 
+There are two tracks: the **engine** (everything above, tracked in the roadmap) and a **game**, an MMO built on the engine to learn real-time multiplayer system design. The game track is planned in [docs/game.md](docs/game.md) and nothing in it is built yet.
+
 ## Commands
 
 ```bash
@@ -18,7 +20,7 @@ go run ./cmd/simworld -resume run-3.json -ticks 1000 -trace
 go run ./cmd/simworld-server -addr localhost:8080   # HTTP control API
 ```
 
-No external dependencies; standard library only (`go 1.25`).
+No external dependencies; standard library only (`go 1.25`). The engine stays that way. Whether the game layer may take a dependency (for WebSockets) is an open decision in [docs/game.md](docs/game.md).
 
 ## Where things are
 
@@ -27,6 +29,7 @@ No external dependencies; standard library only (`go 1.25`).
 - [docs/control-api.md](docs/control-api.md): HTTP endpoints and the scheduler's concurrency model.
 - [docs/ecosystem-tuning.md](docs/ecosystem-tuning.md): how the default rules were chosen. Tuning is parked.
 - [docs/design.md](docs/design.md): long-range design (distributed protocol, partitioning). This is reference material, not what is built today.
+- [docs/game.md](docs/game.md): the game track. Boundaries with the engine, how player input becomes intents, the first slice (G1), and open decisions.
 
 Code:
 
@@ -47,6 +50,13 @@ Code:
 | `region.go` | `GridRegions`, `RegionInput`, `HaloWidth`, `GenerateRegion`: intents for one region from its window (region plus halo), the unit of work for distributed workers |
 
 `internal/checkpoint` holds versioned JSON checkpoint files: `Save` is atomic (temp file, fsync, rename, dir fsync), and `Load` validates the state and verifies its hash. `internal/scheduler` runs one goroutine per world that executes every command between ticks; nothing else touches the `World`. `internal/api` is the HTTP layer over it and `cmd/simworld-server` serves it. `cmd/simworld` is the seed-sweep CLI; `-save`/`-resume` write and continue checkpoint files, and `sim.RunWorld` samples on absolute ticks so resumed traces line up with uninterrupted ones.
+
+## Engine and game
+
+- Game code (planned: `internal/game/...`, `cmd/simworld-game`) imports engine code, never the reverse. No engine package may import `internal/game`.
+- The determinism rules below apply to the engine unchanged. Game-layer choices (input deadlines, dropped inputs, pacing, what each client is sent) live on top of `Step`, never inside it.
+- An engine change the game needs follows the engine's conventions: spec, roadmap, and the hash, checkpoint and rollback tests.
+- Don't make the engine generic ahead of need. The ecosystem is the game world for now, and code moves out of ecosystem-specific types only when the game needs something they cannot express.
 
 ## Tick pipeline
 
@@ -74,7 +84,7 @@ Code:
 
 ## Conventions
 
-- When behavior changes, update `docs/tick-semantics.md` (the spec and the implementation details) in the same change. Update `docs/roadmap.md` when a milestone item lands.
+- When behavior changes, update `docs/tick-semantics.md` (the spec and the implementation details) in the same change. Update `docs/roadmap.md` when a milestone item lands, and `docs/game.md` when a game-track item lands or an open decision there is made.
 - Rules are validated when their phase runs, so invalid rules make `Step` fail rather than panic. `BehaviorRules.Validate` covers the behavior rules.
 - Worlds built with `WithIntentGenerator` cannot be checkpointed. Use `WithBehavior` for anything that must be saved.
 - Don't re-tune ecosystem weights (`DefaultRules`, `DefaultBehaviorRules`) unless asked. Milestones 2 (hashing, checkpoints, replay), 3 (control API) and 4 (parallel intent generation) are done; see the roadmap for what is next.

@@ -1,0 +1,94 @@
+# Game track
+
+SimWorld has two tracks. The **engine** is everything [roadmap.md](roadmap.md) describes: atomic ticks, reproducible runs, checkpoints and replay, and a world partitioned across workers that matches a single process. The **game** is an MMO built on that engine. Its purpose is to learn the system design tradeoffs real-time multiplayer forces on you, such as latency against consistency, what each player gets sent, and how much progress a crash may lose.
+
+The direction is set (see [Vision and cap](#vision-and-cap)), but the detailed mechanics are not. The first version is picked to exercise the infrastructure: each player controls one creature in the live ecosystem. Nothing in this track is built yet.
+
+## Vision and cap
+
+The long-range goal is a sandbox where players can do almost anything: survive in the ecosystem, build, settle together and govern. Games like this get there through a few deep systems that combine, not through many separate features, so players invent the activities themselves. The ecosystem already works that way. **The cap is on the number of systems, not on the number of activities.**
+
+The systems form a ladder. Each rung has to be fun in playtests before work on the next one starts.
+
+1. **Survive.** A player is a creature in the ecosystem (G1).
+   - Quests are generated from world state, such as a predator boom, a collapsing grassland or a species near extinction. They live in the game layer and cost the engine nothing.
+   - Progression could live on the player's account (game layer), on the creature (engine state, so death matters), or in a lineage where offspring inherit traits through the existing reproduction phase. That choice is open.
+2. **Shape the land.** Gather, build and plant: walls that block predators, farms that feed herds.
+   - Structures are a new entity kind that occupies cells and blocks movement. This is the first substantial engine change, and the point at which entity storage probably becomes generic.
+   - Structures outlive sessions, so world persistence starts to matter to players.
+3. **Settle together.** Shared ownership of structures and territory.
+4. **Govern.** Players set rules for a territory, such as "no hunting in this valley" or "only members may build here".
+   - A law is a filter on which intents are accepted in a region. That is the same validation that player inputs already need, so governance can be mostly game-layer data that drives intent validation, not a new simulation system.
+
+**The cap.** Rungs 1-2 are the game being built. Rungs 3-4 are the direction it is headed. Nothing is built for rungs 3-4 until players are building things on rung 2.
+
+### AI-controlled NPCs
+
+- **Now:** the rule-based creatures are the NPCs. Deepening them (needs, memory, simple goals) is cheap and stays deterministic.
+- **Not in any early build:** NPCs driven by a language model, even a local one. Model output is not bit-reproducible across GPUs, drivers or batch sizes, so rerunning the model during replay would break the hashes.
+- **If they come later:** an LLM NPC is treated as a player that is a program. Its decisions arrive as external inputs and go into the input log, and replay reads the log instead of calling the model, so the design for players already covers it. A model takes seconds per decision and a tick takes 100-500 ms. The model would therefore make slow, high-level decisions (goals, plans, dialogue, a governance vote), and the rule-based generator would make the per-tick actions.
+
+## Boundaries
+
+- **Dependency direction.** Game code imports engine code, never the reverse. No engine package may import anything under `internal/game`.
+- **Layout.** Game code lives in `internal/game/...`, with the server in `cmd/simworld-game`. Everything stays in one Go module until something forces a split. Packages stay under `internal/` until a second module needs to import them.
+- **The engine's guarantees do not weaken.** The determinism rules in CLAUDE.md and the spec in [tick-semantics.md](tick-semantics.md) apply unchanged. Looser choices made for the game, such as input deadlines, dropped inputs or pacing, live in the game layer, on top of `Step`, never inside it.
+- **Engine changes the game needs go through the engine's process:** spec and implementation details updated in the same change, a roadmap entry, and the hash, checkpoint and rollback tests.
+- **The engine does not become generic in advance.** The ecosystem is the game world for now. A piece moves out of ecosystem-specific code only when the game needs something the ecosystem cannot express.
+
+## Where the tracks meet: player intents
+
+Players are another source of intents. A player's command becomes a `MoveIntent`, `FeedIntent` or `ReproductionIntent` for their creature and goes through the same resolvers as the AI's. One rule does not carry over as is. "Lowest actor ID wins" is fine for AI creatures, but between players it means the same player wins every tie forever. Contested outcomes that involve players need a fairer deterministic rule: resolve them together where that makes sense (both attacks land), or break the tie with a random draw keyed by tick. That is an open decision for the first player-against-player mechanic. G1 keeps the existing rule for two players who contest the same cell or plant, and accepts that unfairness for now.
+
+This works the same way as milestone 5's distributed intent generation. Workers there are untrusted producers of intents that may be late, duplicated or wrong, and the coordinator checks every result before it uses it. Player clients are the same thing with a human behind them.
+
+What the engine needs to support this:
+
+- **Player-controlled creatures.** A new creature field records which player, if any, controls the creature. The behavior generator skips controlled creatures. Random streams are keyed by actor, so skipping one creature does not shift the draws of any other.
+  - This is a state layout change. It needs the `hash.go` encoding plus a domain-tag version bump, `clone`, `validateState` and the checkpoint JSON. The golden hash changes because the layout changes, not the rules, and the commit should say so.
+- **External intents per tick.** The caller supplies player intents for tick T as data. The engine merges them with the generator's intents in actor-ID order and validates them before any phase runs: the actor exists, is alive, is controlled by the submitting player, and has at most one intent of each kind. An invalid intent is rejected, and the rejection is recorded. It does not fail the tick.
+- **Claims as inputs.** Joining claims an existing living herbivore, and leaving releases it back to the AI. Claims are inputs applied at a tick boundary, just like intents. This avoids spawning in the first version, so the game never allocates entity IDs. When a player's creature dies, the player claims another.
+- **An input log.** Every tick's accepted external inputs (claims, releases, intents) are recorded. A checkpoint plus the log from its tick onward must replay to the same hash at every tick. Unlike a `WithIntentGenerator` func, these inputs are plain data, so worlds with players can still be checkpointed.
+
+Late input is a game-layer decision. The game server collects inputs for tick T until a deadline, then calls the engine with whatever has arrived. A missing input means "no action". The engine never waits on a player.
+
+## Tradeoffs to explore
+
+| Concern | Engine | Game | What to measure |
+| --- | --- | --- | --- |
+| Late participant | The tick fails and rolls back | The tick proceeds and the input counts as "no action" | Inputs that miss the deadline, by network delay |
+| Correctness | Identical hash to a single process | Responsive first | Desyncs a client sees, prediction errors |
+| What is sent | A region plus its halo, every tick | Only what a player can see, as changes since the last update | Bytes per player per tick, full state against deltas |
+| Persistence | A checkpoint every K ticks, replay on recovery | How much player progress a crash may lose | Recovery time, checkpoint cost against interval |
+| Tick rate | As fast as it computes | A fixed pace, which sets the floor on input latency | End-to-end input latency at 2, 5 and 10 Hz |
+| Scale | Regions on stateless workers | Players crossing region boundaries, one world against shards | Players per process, cost of a boundary crossing |
+
+## G1: two players in one world
+
+The first slice. Nothing in it is optimized. It exists to prove that player input fits the determinism model.
+
+1. **Engine: controlled creatures, external inputs and the input log**, as described above.
+   - *Exit:* a world with no players produces the same simulation results as before, so only the layout version moves the golden hash. A scripted session (claims, intents, a release, a death and a re-claim) replays from checkpoint plus log to the same hash at every tick, including from a checkpoint taken mid-session. Invalid inputs (wrong player, dead creature, two moves in one tick) are rejected and leave the state as if they had not been sent.
+2. **Game server** (`internal/game`, `cmd/simworld-game`). It owns one world through the scheduler and ticks at a fixed pace with an input deadline. It provides:
+   - a join that issues a session token (no real auth yet);
+   - an input endpoint;
+   - pushed state, initially the whole world;
+   - a per-session log on disk next to periodic checkpoints.
+3. **Client.** A separate page served by the game server. It may borrow sprites and drawing code from [internal/web](../internal/web), but the viewer stays an engine tool that only talks to the control API.
+   - *Exit:* two browser tabs each control a creature and see the other move. A tab that reloads reclaims its session. The recorded session replays offline (`cmd/simworld -resume` plus the log) to the same hashes as the live run.
+
+## Later, roughly in order
+
+- **Interest management.** Send each player only the window around their creature, as deltas against what they already have.
+- **Bot clients and load tests.** Many simulated players with injected latency, to put numbers in the tradeoffs table.
+- **Persistence of player data** outside world snapshots: accounts, and which creature or progress belongs to whom.
+- **Auth and rate limiting** on the game server.
+- **Region crossings** once milestone 5 distributes intent generation: a player's creature moving between workers mid-session.
+- **Client prediction and reconciliation**, if the tick rate makes input latency noticeable.
+- **One world against shards**, and what moving a player between them costs.
+
+## Open decisions
+
+- **Transport.** The standard library has no WebSocket package. The options are to stay stdlib-only, with server-sent events for state and POST for input, or to allow a dependency in the game layer only. The engine stays dependency-free either way.
+- **Order against milestone 5.** The proposed order is milestone 5 step 2 (work protocol and local executor) first, because external intents plug into the same seam, then G1, then milestone 5 steps 3-6.
+- **What the game is, in detail.** The direction is set in [Vision and cap](#vision-and-cap). The mechanics within rung 1 (quest shapes, where progression lives, whether combat comes first) are decided after G1 playtests.

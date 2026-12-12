@@ -82,3 +82,7 @@ The goal is to move intent generation into separate worker processes and prove t
 ### Not in this milestone
 
 Distributed resolvers or environment, stateful workers or halo deltas, dynamic repartitioning or load balancing, more than one coordinator per world, PostgreSQL, gRPC, auth or TLS between coordinator and workers, and exposing distribution through the HTTP control API. These follow, in roughly that order of likelihood, once the steps above show the protocol is correct.
+
+## Game track
+
+A separate track builds an MMO on the engine; see [game.md](game.md). Its first slice, G1 (two players in one world), comes after milestone 5 step 2, because player inputs plug into the same seam as the work protocol. Milestone 5 steps 3-6 follow G1.
