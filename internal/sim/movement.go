@@ -24,6 +24,7 @@ const (
 	MoveRejectedLostConflict
 	MoveRejectedBlocked
 	MoveRejectedCycle
+	MoveRejectedNotAdjacent
 )
 
 func (r MoveRejection) String() string {
@@ -46,6 +47,8 @@ func (r MoveRejection) String() string {
 		return "blocked by occupant that does not vacate"
 	case MoveRejectedCycle:
 		return "movement cycle"
+	case MoveRejectedNotAdjacent:
+		return "destination is not adjacent"
 	default:
 		return fmt.Sprintf("MoveRejection(%d)", uint8(r))
 	}
@@ -202,6 +205,12 @@ func validateMoveIntent(
 	}
 	if c.intent.To == creature.Position {
 		return MoveRejectedNoop
+	}
+	// A move is one step to one of the eight neighbors. The generator only
+	// produces such moves; the check stops any other intent source (players,
+	// distributed workers) from moving a creature farther.
+	if !withinReach(creature.Position, c.intent.To) {
+		return MoveRejectedNotAdjacent
 	}
 	return MoveAccepted
 }

@@ -25,13 +25,14 @@ These rules define the initial single-process implementation. Distributed execut
 Each tick executes the following phases in order:
 
 1. **Snapshot:** Capture the immutable committed state S_t. No changes are visible to readers during the transition.
-2. **Environment:** Apply scheduled environmental changes, such as plant growth, to the private working state.
-3. **Intent generation:** Each eligible entity chooses its action using the immutable snapshot S_t, not the post-environment working state. Intent generation must not mutate the world.
-4. **Movement:** Resolve movement intents. Moves outside the world bounds are rejected. Conflicting moves are resolved deterministically.
-5. **Feeding:** Resolve feeding intents against the post-movement working state.
-6. **Reproduction:** Resolve reproduction intents against the working state. New entities receive unique IDs in deterministic order.
-7. **Cleanup:** Physically remove dead or depleted entities from entity stores. Enforce entity and world invariants.
-8. **Commit:** Publish the completed state and advance `World.Tick` by one.
+2. **Inputs** (planned, see [External Inputs](#external-inputs)): Validate the tick's external inputs against S_t and apply accepted control changes to the working state.
+3. **Environment:** Apply scheduled environmental changes, such as plant growth, to the private working state.
+4. **Intent generation:** Each eligible entity chooses its action using the immutable snapshot S_t, not the post-environment working state. Intent generation must not mutate the world. Accepted player intents are merged with the generated ones.
+5. **Movement:** Resolve movement intents. Moves outside the world bounds are rejected. Conflicting moves are resolved deterministically.
+6. **Feeding:** Resolve feeding intents against the post-movement working state.
+7. **Reproduction:** Resolve reproduction intents against the working state. New entities receive unique IDs in deterministic order.
+8. **Cleanup:** Physically remove dead or depleted entities from entity stores. Enforce entity and world invariants.
+9. **Commit:** Publish the completed state and advance `World.Tick` by one.
 
 If a phase fails, abort the tick and retain the previously committed state.
 
@@ -59,6 +60,99 @@ Occupancy and resource availability are released at the points defined by the ph
 
 
 
+### External Inputs
+
+**Status: specified for game slice G1 ([game.md](game.md)), not implemented.** Until this lands, a tick takes no external inputs. Everything in this section describes planned behavior, and it has no implementation details yet.
+
+External inputs let players act in the world. A tick is a pure function of the config, the rules, the behavior rules, S_t and the tick's inputs. A tick with no inputs, in a world where no creature is controlled, produces the same result as a tick before this feature, apart from the new field in the state layout.
+
+#### Controllers
+
+- Each creature has a `Controller`, a `PlayerID` (unsigned 64-bit). `0` means the creature is driven by the intent generator.
+- Player IDs are assigned by the game layer. The engine only compares them.
+- `Controller` is part of the state. It is hashed, cloned, validated and checkpointed.
+- New invariant: no two living creatures share a nonzero controller.
+- Newborns start with controller `0`, whatever their parent's controller.
+- A controlled creature that dies is removed at cleanup as usual. From the next state on, its player controls nothing.
+
+#### Inputs
+
+| Input | Fields | Effect |
+| --- | --- | --- |
+| Join | player | The engine assigns the player a free herbivore, controlled from S_{t+1} on. |
+| Release | player | The player's creature returns to the generator from S_{t+1} on. |
+| Intent | player, and one move, feed or reproduction intent | An action for the player's creature in this tick. |
+
+**Every input is validated against S_t, and control changes take effect in S_{t+1}.**
+- A creature assigned by a join in tick t is still driven by the generator during tick t. Its player's intents are accepted from tick t+1 on.
+- A release works the same way in reverse.
+
+Because of this, intent generation and input validation read the same immutable S_t, and joining costs one tick of latency.
+
+**Canonical order.** Inputs are sorted before validation, so submission order never matters:
+- joins by player ID;
+- releases by player ID;
+- intents by kind (move, feed, reproduction), then actor ID, then the fields the kind's resolver sorts by, then player ID.
+
+Rejections are reported in this order, and the input log stores inputs in this order.
+
+#### Control changes
+
+Control changes are checked in canonical order:
+
+- A player may submit at most one control change (a join or a release) per tick. If a player submits more, all of that player's control changes are rejected. This guards against a caller that sends contradictory inputs. It is not a rule for contention between players.
+- A join is valid if the player ID is nonzero and the player controls no creature in S_t.
+- **A join names no creature, so players never contend for one.** The engine assigns each valid join a creature:
+  - The eligible creatures are the living herbivores in S_t with controller `0`, in `CreatureIDs` order. Herbivores are the only kind players control in G1.
+  - Valid joins are assigned in canonical order (ascending player ID). Each join draws exactly one value from its join-assignment stream: world seed, S_t's tick, actor `0`, decision kind `7`, and as ordinal the join's index among all of the tick's joins in canonical order, counting from `0`.
+  - The join takes the eligible creature at index `draw mod remaining`, and that creature leaves the eligible list. Two joins in one tick therefore always get different creatures.
+  - The draw is taken even when no eligible creature remains, so a join's stream never depends on the others. A join that finds none left is rejected as "no creature available".
+- **Scarcity is the only case where ID order matters.** When there are more valid joins than free herbivores, the joins with lower player IDs are served first. Admission under scarcity, such as a queue or a population cap, is a game-layer decision, and the game server can avoid sending more joins than there are free herbivores.
+- A release is valid if the player controls a creature in S_t.
+- Accepted control changes are applied to the working state before the environment phase. Each one sets `Controller` and increments the creature's `Version`. They do not change that tick's intent generation, which reads S_t.
+
+#### Player intents
+
+- A player intent is accepted for the merge if all of these hold:
+  - the player ID is nonzero;
+  - the actor exists and is alive in S_t;
+  - the actor's controller in S_t is the player.
+- A plant-feeding intent must request no more than `BehaviorRules.HerbivoreBite`, so a player cannot out-eat an AI herbivore.
+- These checks decide who may act. Whether an action succeeds is decided by the resolvers, exactly as for generated intents: bounds, reach, energy, conflicts, and the rule that all of an actor's duplicate intents of one kind are rejected. A creature that dies in metabolism after its intent was accepted is rejected by the resolvers, as today.
+- **Movement has an adjacency rule for every actor** (implemented; see [Movement](#movement)). The destination must be within Chebyshev distance 1 of the actor's current cell. This stops a player from moving a creature more than one cell per tick. The generator already moved only to neighbors, and the golden hash did not change when the rule landed.
+- Resolver tie-breaks are unchanged in G1. When two players' creatures contest a cell or a plant, the lower creature ID still wins. G1 accepts this. A fairer rule is an open decision for the first mechanic in which players fight each other ([game.md](game.md)).
+
+#### Intent generation and merge
+
+- The generator skips every creature whose controller in S_t is nonzero. It produces no intents for such a creature and draws no random values for it.
+  - Streams are keyed by actor, so the draws of every other creature are unchanged.
+  - Controlled creatures are still visible to other creatures: predators hunt them like any herbivore.
+  - Region inputs carry the field, so `GenerateRegion` skips controlled creatures in the same way.
+- Accepted player intents and generated intents are concatenated per kind and sorted by actor ID. The two actor sets are disjoint, because the generator skips controlled creatures and player intents require control. The merged intents are therefore the same whichever generator runs: sequential, parallel or distributed.
+
+#### Rejections and failed ticks
+
+- Each rejected input is reported to the caller, in canonical order, with a reason.
+- A rejection does not fail the tick, and rejections are not part of the state or its hash.
+- A failure, such as an invariant violation or an overflow, still aborts the tick and leaves the committed state unchanged. The inputs of an aborted tick are not applied and not logged. The caller may submit inputs again for the retried tick.
+
+#### Input log and replay
+
+- Each committed tick appends one record to the log:
+  - S_t's tick;
+  - every submitted input in canonical order, rejected ones included, so that replay derives the same rejections;
+  - the hash of S_{t+1}.
+- Ticks without inputs get a record too. A gap in the log is then always detectable, and every record checks one state hash.
+- Replay from a checkpoint at tick N requires records that start at tick N and are contiguous. After each replayed tick the resulting hash must equal the record's. A mismatch stops the replay at that tick with an error.
+- **The replay guarantee:** a checkpoint taken at tick N, plus the log from tick N on, reproduces the live run's hash at every tick.
+- The log's file format and how often it is synced are decided at implementation. The format is versioned like checkpoints.
+
+#### Layout change
+
+- The hash domain tag becomes `simworld/state/v2`, and checkpoint `Format` becomes `2`.
+- A version 1 checkpoint is rejected with `ErrFormat` and not migrated. Loading it would require keeping the version 1 encoding just to verify old files, and the project has no saved runs worth that.
+- The golden hash changes because the layout changes, not because the rules do. The commit that changes the layout must change nothing else.
+
 ### Movement
 
 At commit, multiple living creatures must not occupy the same cell. Movement resolution uses deterministic dependency resolution, not literal sequential mutation:
@@ -74,6 +168,7 @@ At commit, multiple living creatures must not occupy the same cell. Movement res
 | Situation                                | Initial rule                                                                               |
 | ---------------------------------------- | ------------------------------------------------------------------------------------------ |
 | Move into an empty cell                  | Allowed                                                                                    |
+| Move to a cell that is not a neighbor    | Rejected                                                                                   |
 | Move into an occupied cell               | Allowed only when the occupant is part of an accepted movement chain that vacates the cell |
 | Two creatures target the same empty cell | Lowest actor ID wins                                                                       |
 | Two creatures swap cells                 | Rejected                                                                                   |
@@ -88,7 +183,14 @@ If an accepted move causes the actor to die, the move still resolves as part of 
 Implementation details (`resolveMovement` in `internal/sim/movement.go`):
 
 - Intents are sorted by actor ID, then destination X, then destination Y, so the result never depends on submission order.
-- An intent is rejected before conflict resolution if its actor submitted more than one movement intent (all of that actor's intents are rejected), the actor is unknown or already dead, the destination is out of bounds, or the destination equals the actor's current cell.
+- An intent is rejected before conflict resolution if any of these hold:
+  - its actor submitted more than one movement intent (all of that actor's intents are rejected);
+  - the actor is unknown or already dead;
+  - the destination is out of bounds;
+  - the destination equals the actor's current cell;
+  - the destination is not one of the actor's eight neighbors (Chebyshev distance greater than 1).
+- A rejected intent never takes part in conflict resolution, so a far move cannot win or block a cell.
+- The generator only produces moves to neighbors. The adjacency check exists for other intent sources, such as players or distributed workers.
 - Only living creatures occupy cells in the starting occupancy. Creatures that were already dead do not block movement.
 - Every winning move depends on at most one other winning move: the one belonging to the occupant of its destination. Each chain is followed until it reaches an empty cell (all moves accepted), an occupant without a winning move (all moves rejected as blocked), or a cycle (all moves in the cycle rejected). Positions are not mutated until every intent has a verdict.
 - Every cell in a cycle is claimed by a member of that cycle. A move from outside the cycle into one of its cells therefore loses the destination conflict.
@@ -163,8 +265,9 @@ Decision-kind IDs are stable:
 | Plant seeding       | `4` |
 | Plant sprouting     | `5` |
 | Initial placement   | `6` |
+| Join assignment (planned, see [External Inputs](#external-inputs)) | `7` |
 
-Sprouting and initial placement are not per-entity decisions. They use actor ID `0`, which is never a valid entity ID, as the world's own actor.
+Sprouting, initial placement and join assignment are not per-entity decisions. They use actor ID `0`, which is never a valid entity ID, as the world's own actor.
 
 
 The decision ordinal is a zero-based unsigned 64-bit integer. If an entity can make only one decision of a given kind during a tick, the ordinal is `0`. If an entity can make multiple same-kind decisions in one tick, the ordinal must be assigned by an explicit deterministic rule for that decision kind.
@@ -312,6 +415,8 @@ Randomness is counter-based, so there is no generator state to save.
 - `sim.Restore` validates the state as a commit would, and the restored world keeps its own copy.
 - `internal/checkpoint` stores checkpoints as versioned JSON, with entities as lists in ID-slice order. `Load` rejects any file whose state does not match its stored hash.
 - `Save` is atomic: it writes a temporary file, syncs it, renames it over the target and syncs the directory.
+
+Once external inputs land, a world with players resumes from a checkpoint plus the input log from the checkpoint's tick on (see [External Inputs](#external-inputs)). Without the log, the guarantee below holds only for runs with no inputs.
 
 The resume guarantee: a world saved after tick N, loaded and stepped M times has the same hash at every tick as an uninterrupted run of N+M ticks. `internal/checkpoint` tests this through a file on disk, and `cmd/simworld` tests it end to end with `-save` and `-resume`, comparing per-sample hashes.
 

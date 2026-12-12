@@ -46,9 +46,9 @@ What the engine needs to support this:
 
 - **Player-controlled creatures.** A new creature field records which player, if any, controls the creature. The behavior generator skips controlled creatures. Random streams are keyed by actor, so skipping one creature does not shift the draws of any other.
   - This is a state layout change. It needs the `hash.go` encoding plus a domain-tag version bump, `clone`, `validateState` and the checkpoint JSON. The golden hash changes because the layout changes, not the rules, and the commit should say so.
-- **External intents per tick.** The caller supplies player intents for tick T as data. The engine merges them with the generator's intents in actor-ID order and validates them before any phase runs: the actor exists, is alive, is controlled by the submitting player, and has at most one intent of each kind. An invalid intent is rejected, and the rejection is recorded. It does not fail the tick.
-- **Claims as inputs.** Joining claims an existing living herbivore, and leaving releases it back to the AI. Claims are inputs applied at a tick boundary, just like intents. This avoids spawning in the first version, so the game never allocates entity IDs. When a player's creature dies, the player claims another.
-- **An input log.** Every tick's accepted external inputs (claims, releases, intents) are recorded. A checkpoint plus the log from its tick onward must replay to the same hash at every tick. Unlike a `WithIntentGenerator` func, these inputs are plain data, so worlds with players can still be checkpointed.
+- **External intents per tick.** The caller supplies player intents for tick T as data. Before any phase runs, the engine checks that each intent's actor exists, is alive and is controlled by the submitting player. It then merges the player intents with the generator's intents in actor-ID order. Duplicate intents and failed actions are then rejected by the resolvers, exactly as for AI intents. A rejected input is reported to the caller and does not fail the tick.
+- **Joins as inputs.** A join names no creature. The engine assigns the player a free herbivore by a seeded draw, so two players joining at once never contend for one. Leaving releases the creature back to the AI. Joins and releases are inputs applied at a tick boundary, just like intents. Taking over existing herbivores avoids spawning in the first version, so the game never allocates entity IDs. When a player's creature dies, the player joins again.
+- **An input log.** Every tick's submitted external inputs (joins, releases, intents) are recorded, rejected ones included. A checkpoint plus the log from its tick onward must replay to the same hash at every tick. Unlike a `WithIntentGenerator` func, these inputs are plain data, so worlds with players can still be checkpointed.
 
 Late input is a game-layer decision. The game server collects inputs for tick T until a deadline, then calls the engine with whatever has arrived. A missing input means "no action". The engine never waits on a player.
 
@@ -67,15 +67,21 @@ Late input is a game-layer decision. The game server collects inputs for tick T 
 
 The first slice. Nothing in it is optimized. It exists to prove that player input fits the determinism model.
 
-1. **Engine: controlled creatures, external inputs and the input log**, as described above.
-   - *Exit:* a world with no players produces the same simulation results as before, so only the layout version moves the golden hash. A scripted session (claims, intents, a release, a death and a re-claim) replays from checkpoint plus log to the same hash at every tick, including from a checkpoint taken mid-session. Invalid inputs (wrong player, dead creature, two moves in one tick) are rejected and leave the state as if they had not been sent.
+G1 comes before milestone 5 step 2. The two are independent: milestone 5 changes where the AI's intents come from, and G1 adds player intents next to whatever generator is in use.
+
+1. **Engine: controlled creatures, external inputs and the input log**, as described above and specified in [tick-semantics.md](tick-semantics.md#external-inputs). The work lands in this order, one commit each:
+   1. The movement adjacency rule. Done: the golden hash did not change.
+   2. The `Controller` field, a state layout change with no rule changes.
+   3. Ticks that take inputs, with joins, releases, input checks and the rejection report.
+   4. The input log and replay.
+   - *Exit:* a world with no players produces the same simulation results as before, so only the layout version moves the golden hash. A scripted session (joins, intents, a release, a death and a re-join) replays from checkpoint plus log to the same hash at every tick, including from a checkpoint taken mid-session. Invalid inputs (wrong player, dead creature, two moves in one tick) are rejected and leave the state as if they had not been sent.
 2. **Game server** (`internal/game`, `cmd/simworld-game`). It owns one world through the scheduler and ticks at a fixed pace with an input deadline. It provides:
    - a join that issues a session token (no real auth yet);
    - an input endpoint;
    - pushed state, initially the whole world;
    - a per-session log on disk next to periodic checkpoints.
 3. **Client.** A separate page served by the game server. It may borrow sprites and drawing code from [internal/web](../internal/web), but the viewer stays an engine tool that only talks to the control API.
-   - *Exit:* two browser tabs each control a creature and see the other move. A tab that reloads reclaims its session. The recorded session replays offline (`cmd/simworld -resume` plus the log) to the same hashes as the live run.
+   - *Exit:* two browser tabs each control a creature and see the other move. A tab that reloads gets its session back. The recorded session replays offline (`cmd/simworld -resume` plus the log) to the same hashes as the live run.
 
 ## Later, roughly in order
 
@@ -90,5 +96,4 @@ The first slice. Nothing in it is optimized. It exists to prove that player inpu
 ## Open decisions
 
 - **Transport.** The standard library has no WebSocket package. The options are to stay stdlib-only, with server-sent events for state and POST for input, or to allow a dependency in the game layer only. The engine stays dependency-free either way.
-- **Order against milestone 5.** The proposed order is milestone 5 step 2 (work protocol and local executor) first, because external intents plug into the same seam, then G1, then milestone 5 steps 3-6.
 - **What the game is, in detail.** The direction is set in [Vision and cap](#vision-and-cap). The mechanics within rung 1 (quest shapes, where progression lives, whether combat comes first) are decided after G1 playtests.

@@ -234,6 +234,57 @@ func TestMovementRejectsInvalidIntents(t *testing.T) {
 	assertPosition(t, state, 1, pos(0, 0))
 }
 
+// A move must reach one of the eight neighbors. Farther destinations are
+// rejected, free, and never block or win a cell, so a player or a faulty
+// worker cannot teleport a creature.
+func TestMovementRejectsNonAdjacentDestination(t *testing.T) {
+	state := movementState(10, map[EntityID]Position{1: pos(2, 2), 2: pos(0, 0), 3: pos(4, 0), 4: pos(4, 4)})
+
+	result := resolveForTest(t, &state, MovementRules{EnergyCost: 1},
+		MoveIntent{ActorID: 1, To: pos(3, 3)}, // diagonal neighbor
+		MoveIntent{ActorID: 2, To: pos(2, 0)}, // two cells along a row
+		MoveIntent{ActorID: 3, To: pos(3, 2)}, // two cells along a column, one across
+		MoveIntent{ActorID: 4, To: pos(3, 3)}, // adjacent, but loses (3,3) to actor 1
+	)
+
+	want := map[EntityID]MoveRejection{
+		1: MoveAccepted,
+		2: MoveRejectedNotAdjacent,
+		3: MoveRejectedNotAdjacent,
+		4: MoveRejectedLostConflict,
+	}
+	for id, w := range want {
+		if got := outcomeFor(t, result, id); got != w {
+			t.Fatalf("actor %d: got %v, want %v", id, got, w)
+		}
+	}
+	assertPosition(t, state, 1, pos(3, 3))
+	assertPosition(t, state, 2, pos(0, 0))
+	assertPosition(t, state, 3, pos(4, 0))
+	if got := state.Creatures[2].Energy; got != 10 {
+		t.Fatalf("rejected move charged energy: %d, want 10", got)
+	}
+}
+
+// A rejected far move must not claim its destination: a lower-ID actor
+// jumping into a cell must not beat a higher-ID actor stepping into it.
+func TestNonAdjacentMoveDoesNotWinConflict(t *testing.T) {
+	state := movementState(10, map[EntityID]Position{1: pos(0, 0), 2: pos(3, 1)})
+
+	result := resolveForTest(t, &state, MovementRules{},
+		MoveIntent{ActorID: 1, To: pos(2, 1)},
+		MoveIntent{ActorID: 2, To: pos(2, 1)},
+	)
+
+	if got := outcomeFor(t, result, 1); got != MoveRejectedNotAdjacent {
+		t.Fatalf("actor 1: got %v, want %v", got, MoveRejectedNotAdjacent)
+	}
+	if got := outcomeFor(t, result, 2); got != MoveAccepted {
+		t.Fatalf("actor 2: got %v, want accepted", got)
+	}
+	assertPosition(t, state, 2, pos(2, 1))
+}
+
 func TestMovementIntoDeadCreatureCellSucceeds(t *testing.T) {
 	state := movementState(10, map[EntityID]Position{1: pos(0, 0), 2: pos(1, 0)})
 	dead := state.Creatures[2]
