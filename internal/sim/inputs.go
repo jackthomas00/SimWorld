@@ -12,39 +12,39 @@ import (
 
 // Join asks the engine to assign the player a free herbivore.
 type Join struct {
-	Player PlayerID
+	Player PlayerID `json:"player"`
 }
 
 // Release returns the player's creature to the intent generator.
 type Release struct {
-	Player PlayerID
+	Player PlayerID `json:"player"`
 }
 
 // PlayerMove, PlayerFeed and PlayerReproduce are intents a player submits for
 // the creature they control.
 type PlayerMove struct {
-	Player PlayerID
-	Intent MoveIntent
+	Player PlayerID   `json:"player"`
+	Intent MoveIntent `json:"intent"`
 }
 
 type PlayerFeed struct {
-	Player PlayerID
-	Intent FeedIntent
+	Player PlayerID   `json:"player"`
+	Intent FeedIntent `json:"intent"`
 }
 
 type PlayerReproduce struct {
-	Player PlayerID
-	Intent ReproductionIntent
+	Player PlayerID           `json:"player"`
+	Intent ReproductionIntent `json:"intent"`
 }
 
 // TickInputs holds every external input for one tick. Order within each list
 // does not matter: inputs are sorted into canonical order before checking.
 type TickInputs struct {
-	Joins     []Join
-	Releases  []Release
-	Move      []PlayerMove
-	Feed      []PlayerFeed
-	Reproduce []PlayerReproduce
+	Joins     []Join            `json:"joins,omitempty"`
+	Releases  []Release         `json:"releases,omitempty"`
+	Move      []PlayerMove      `json:"move,omitempty"`
+	Feed      []PlayerFeed      `json:"feed,omitempty"`
+	Reproduce []PlayerReproduce `json:"reproduce,omitempty"`
 }
 
 func (in TickInputs) empty() bool {
@@ -119,8 +119,9 @@ type TickReport struct {
 	Reproduce []InputOutcome[PlayerReproduce]
 }
 
-// canonical returns a sorted copy of in. The caller's slices are untouched.
-func (in TickInputs) canonical() TickInputs {
+// Canonical returns a sorted copy of in, the order inputs are checked in and
+// stored in the input log. The caller's slices are untouched.
+func (in TickInputs) Canonical() TickInputs {
 	out := TickInputs{
 		Joins:     slices.Clone(in.Joins),
 		Releases:  slices.Clone(in.Releases),
@@ -188,7 +189,7 @@ func applyInputs(
 	behavior *BehaviorRules,
 	inputs TickInputs,
 ) (TickReport, Intents) {
-	in := inputs.canonical()
+	in := inputs.Canonical()
 	controlledBy := controllers(snapshot)
 	var report TickReport
 

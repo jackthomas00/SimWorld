@@ -41,6 +41,11 @@ func (w *World) StepWith(inputs TickInputs) (TickReport, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 
+	return w.step(inputs)
+}
+
+// step runs one tick. The caller holds the write lock.
+func (w *World) step(inputs TickInputs) (TickReport, error) {
 	if w.state.Tick == math.MaxUint64 {
 		return TickReport{}, ErrTickOverflow
 	}

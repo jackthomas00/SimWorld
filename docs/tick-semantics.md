@@ -62,9 +62,7 @@ Occupancy and resource availability are released at the points defined by the ph
 
 ### External Inputs
 
-**Status: specified for game slice G1 ([game.md](game.md)), partly implemented.**
-- **Implemented:** everything except the input log: [Controllers](#controllers), inputs, [Control changes](#control-changes), [Player intents](#player-intents), [Intent generation and merge](#intent-generation-and-merge), [Rejections and failed ticks](#rejections-and-failed-ticks), the [Layout change](#layout-change), and the movement adjacency rule.
-- **Planned:** the [Input log and replay](#input-log-and-replay). Until it lands, a world with players cannot be replayed from a checkpoint.
+**Status: specified for game slice G1 ([game.md](game.md)) and implemented.** The scheduler and the HTTP API do not take inputs yet. That comes with the game server.
 
 Implementation details (`internal/sim/inputs.go`, `World.StepWith` in `internal/sim/transition.go`):
 - `StepWith(TickInputs)` runs a tick with inputs and returns a `TickReport`. `Step()` is `StepWith` with no inputs.
@@ -155,9 +153,20 @@ Control changes are checked in canonical order:
   - every submitted input in canonical order, rejected ones included, so that replay derives the same rejections;
   - the hash of S_{t+1}.
 - Ticks without inputs get a record too. A gap in the log is then always detectable, and every record checks one state hash.
-- Replay from a checkpoint at tick N requires records that start at tick N and are contiguous. After each replayed tick the resulting hash must equal the record's. A mismatch stops the replay at that tick with an error.
+- Replay from a checkpoint at tick N skips records for ticks before N, so one log serves every checkpoint taken during it. The remaining records must start at tick N and be consecutive.
+- After each replayed tick, the resulting hash must equal the record's. A mismatch stops the replay with an error naming that tick. The replaying world has already committed the diverged tick and should be discarded.
 - **The replay guarantee:** a checkpoint taken at tick N, plus the log from tick N on, reproduces the live run's hash at every tick.
-- The log's file format and how often it is synced are decided at implementation. The format is versioned like checkpoints.
+
+Implementation details:
+- **Recording and replay** (`internal/sim/replay.go`):
+  - `World.StepRecorded(inputs)` runs a tick like `StepWith` and returns its `TickRecord` (S_t's tick, the canonical inputs, the hash of S_{t+1}). The record is built under the same lock as the tick. A failed tick returns no record.
+  - `sim.Replay(world, records)` returns the number of ticks that matched. It fails with `ErrLogGap` when the records do not continue from the world's tick, and with `ErrReplayDiverged` on a hash mismatch.
+- **The log file** (`internal/inputlog`):
+  - JSON Lines, format version `1`: a header line with the format and world ID, then one line per record with its tick, hex hash and inputs.
+  - `Create` refuses an existing path and syncs the header and the directory entry. `Append` writes each record as one write ending in a newline and refuses a tick that does not follow the previous one. Records are durable only after `Sync`.
+  - **How often to sync is left to the caller,** because it decides how many ticks a crash may lose. That is a game-layer decision.
+  - `Load` rejects an unknown format, malformed lines, bad hashes and non-consecutive records. A final line without a newline is a write the crash interrupted: `Load` drops it and sets `Log.Torn`, because that tick was never durable.
+- **Not built yet:** reopening an existing log to keep appending after a restart, and replay from the CLI. Both come with the game server.
 
 #### Layout change
 
@@ -431,7 +440,7 @@ Randomness is counter-based, so there is no generator state to save.
 - `internal/checkpoint` stores checkpoints as versioned JSON, with entities as lists in ID-slice order. `Load` rejects any file whose state does not match its stored hash.
 - `Save` is atomic: it writes a temporary file, syncs it, renames it over the target and syncs the directory.
 
-Once external inputs land, a world with players resumes from a checkpoint plus the input log from the checkpoint's tick on (see [External Inputs](#external-inputs)). Without the log, the guarantee below holds only for runs with no inputs.
+A world with players resumes from a checkpoint plus the input log from the checkpoint's tick on (see [Input log and replay](#input-log-and-replay)). Without the log, the guarantee below holds only for runs with no inputs.
 
 The resume guarantee: a world saved after tick N, loaded and stepped M times has the same hash at every tick as an uninterrupted run of N+M ticks. `internal/checkpoint` tests this through a file on disk, and `cmd/simworld` tests it end to end with `-save` and `-resume`, comparing per-sample hashes.
 

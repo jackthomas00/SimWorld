@@ -86,3 +86,5 @@ Distributed resolvers or environment, stateful workers or halo deltas, dynamic r
 ## Game track
 
 A separate track builds an MMO on the engine; see [game.md](game.md). Its first slice, G1 (two players in one world), comes next, ahead of milestone 5 step 2. The two do not depend on each other: milestone 5 changes where the AI's intents come from, and G1 adds player intents next to whatever generator is in use. They share an idea (never trust an intent's source), and whichever lands second reuses the first one's validation. The rules for player inputs are specified in [tick-semantics.md](tick-semantics.md#external-inputs).
+
+G1 step 1, the engine side, is done: creature controllers, ticks that take player inputs, and an input log that replays to the same hash at every tick. Next is G1 step 2, the game server.

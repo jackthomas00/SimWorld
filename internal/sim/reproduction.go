@@ -10,8 +10,8 @@ import (
 // ReproductionIntent asks the parent to place one offspring at To, which must
 // be the parent's cell or one of its eight neighbors.
 type ReproductionIntent struct {
-	ParentID EntityID
-	To       Position
+	ParentID EntityID `json:"parent"`
+	To       Position `json:"to"`
 }
 
 // ReproductionRejection explains why a reproduction intent was not applied.

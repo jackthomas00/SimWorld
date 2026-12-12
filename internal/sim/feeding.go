@@ -11,11 +11,11 @@ import (
 // IDs are unique across creature and plant stores, so the target's kind is
 // determined by which store holds it.
 type FeedIntent struct {
-	ActorID  EntityID
-	TargetID EntityID
+	ActorID  EntityID `json:"actor"`
+	TargetID EntityID `json:"target"`
 	// Amount is the energy requested from a plant. It must be positive for
 	// plant targets and is ignored for prey, which is consumed whole.
-	Amount int64
+	Amount int64 `json:"amount"`
 }
 
 // FeedRejection explains why a feeding intent was not applied.

@@ -7,8 +7,8 @@ import (
 )
 
 type MoveIntent struct {
-	ActorID EntityID
-	To      Position
+	ActorID EntityID `json:"actor"`
+	To      Position `json:"to"`
 }
 
 // MoveRejection explains why a movement intent was not applied.

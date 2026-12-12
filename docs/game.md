@@ -73,7 +73,12 @@ G1 comes before milestone 5 step 2. The two are independent: milestone 5 changes
    1. The movement adjacency rule. Done: the golden hash did not change.
    2. The `Controller` field, a state layout change with no rule changes. Done: hash layout v2, checkpoint format 2, and the generator skips controlled creatures. The golden run's state is unchanged.
    3. Ticks that take inputs, with joins, releases, input checks and the rejection report. Done: `World.StepWith` and `TickReport`. The scheduler and HTTP API do not take inputs yet; that comes with the game server.
-   4. The input log and replay.
+   4. The input log and replay. Done: `World.StepRecorded`, `sim.Replay` and the `internal/inputlog` file format.
+   - *Exit met:*
+     - `TestStateHashGolden` did not move except for the layout version.
+     - `TestReplayReproducesSession` replays a scripted session (joins, player moves and feeds, releases, deaths, re-joins and invalid inputs) to the same hash at every tick, from the start and from a checkpoint taken at tick 60.
+     - `TestCheckpointPlusLogReplaysRun` does the same through checkpoint and log files on disk.
+     - Invalid inputs are covered by `inputs_test.go`.
    - *Exit:* a world with no players produces the same simulation results as before, so only the layout version moves the golden hash. A scripted session (joins, intents, a release, a death and a re-join) replays from checkpoint plus log to the same hash at every tick, including from a checkpoint taken mid-session. Invalid inputs (wrong player, dead creature, two moves in one tick) are rejected and leave the state as if they had not been sent.
 2. **Game server** (`internal/game`, `cmd/simworld-game`). It owns one world through the scheduler and ticks at a fixed pace with an input deadline. It provides:
    - a join that issues a session token (no real auth yet);

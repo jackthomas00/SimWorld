@@ -37,6 +37,7 @@ Code:
 | --- | --- |
 | `world.go` | `World` (mutex-guarded), `WorldState`, options (`WithRules`, `WithBehavior`, `WithIntentGenerator`), `clone` |
 | `transition.go` | `World.Step` / `World.StepWith`: the tick pipeline and commit |
+| `replay.go` | `TickRecord`, `World.StepRecorded`, `Replay`: a checkpoint plus the record of every tick's inputs reproduces a run with players |
 | `inputs.go` | external (player) inputs: joins, releases, player intents, their checks against S_t, `TickReport`, and the merge with generated intents |
 | `environment.go` | aging, plant growth, seeding and sprouting, metabolism |
 | `movement.go`, `feeding.go`, `reproduction.go` | per-phase resolvers; each returns outcomes and rejections |
@@ -50,7 +51,7 @@ Code:
 | `parallel.go` | `Parallelism`, `NewParallelBehaviorGenerator`: per-tile intent generation merged into the sequential order |
 | `region.go` | `GridRegions`, `RegionInput`, `HaloWidth`, `GenerateRegion`: intents for one region from its window (region plus halo), the unit of work for distributed workers |
 
-`internal/checkpoint` holds versioned JSON checkpoint files: `Save` is atomic (temp file, fsync, rename, dir fsync), and `Load` validates the state and verifies its hash. `internal/scheduler` runs one goroutine per world that executes every command between ticks; nothing else touches the `World`. `internal/api` is the HTTP layer over it and `cmd/simworld-server` serves it. `cmd/simworld` is the seed-sweep CLI; `-save`/`-resume` write and continue checkpoint files, and `sim.RunWorld` samples on absolute ticks so resumed traces line up with uninterrupted ones.
+`internal/checkpoint` holds versioned JSON checkpoint files: `Save` is atomic (temp file, fsync, rename, dir fsync), and `Load` validates the state and verifies its hash. `internal/inputlog` stores input logs as JSON Lines (a header, then one record per tick); a torn last line is dropped on load, and when to `Sync` is the caller's choice. `internal/scheduler` runs one goroutine per world that executes every command between ticks; nothing else touches the `World`. `internal/api` is the HTTP layer over it and `cmd/simworld-server` serves it. `cmd/simworld` is the seed-sweep CLI; `-save`/`-resume` write and continue checkpoint files, and `sim.RunWorld` samples on absolute ticks so resumed traces line up with uninterrupted ones.
 
 ## Engine and game
 
@@ -80,6 +81,7 @@ Code:
 - `TestStateHashCoversEveryField`: a new field on `Creature`/`Plant`/`WorldState` must be added to the encoding in `hash.go`, and the hash domain tag's version must be bumped when the layout changes. New state fields also need to be handled in `clone`, `validateState` and the checkpoint JSON in `internal/checkpoint`.
 - `TestDefaultEcosystemCoexists` pins seeds 1-4 coexisting with the default rules.
 - Checkpoint resume tests: save after N ticks, load, run M more; the hashes must equal an uninterrupted N+M run.
+- Replay tests (`replay_test.go`, `internal/inputlog`): a session with players replays from a checkpoint plus its input log to the same hash at every tick, and tampered, missing or repeated records are detected.
 - Rollback tests compare the full committed state, not just the tick.
 - `TestControlCommandsDoNotChangeOutcome` (`internal/scheduler`) and the `internal/api` tests check that worlds driven through the scheduler or HTTP match direct runs hash for hash.
 
