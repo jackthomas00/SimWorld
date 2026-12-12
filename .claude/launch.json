@@ -6,6 +6,12 @@
       "runtimeExecutable": "go",
       "runtimeArgs": ["run", "./cmd/simworld-server", "-addr", "localhost:8080"],
       "port": 8080
+    },
+    {
+      "name": "simworld-game",
+      "runtimeExecutable": "go",
+      "runtimeArgs": ["run", "./cmd/simworld-game", "-addr", "localhost:8090"],
+      "port": 8090
     }
   ]
 }

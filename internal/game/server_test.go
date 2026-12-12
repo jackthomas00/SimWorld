@@ -422,3 +422,157 @@ func TestRunWithConcurrentClients(t *testing.T) {
 		t.Fatal("Run never ticked")
 	}
 }
+
+func (h *harness) get(path, token string) *http.Response {
+	h.t.Helper()
+	req, _ := http.NewRequest(http.MethodGet, h.url+path, nil)
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	return res
+}
+
+// A session with no event stream and no input for IdleTicks ticks ends and
+// releases its creature; one with an open stream stays however long it idles.
+func TestIdleSessionLeaves(t *testing.T) {
+	w := testWorld(t, 0)
+	h := newHarness(t, w, Options{IdleTicks: 5})
+	idle, watching := h.join(), h.join()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, h.url+"/game/events?token="+watching.Token, nil)
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+
+	h.tick(1)
+	id := h.creatureOf(idle.Token)
+	if id == 0 || h.creatureOf(watching.Token) == 0 {
+		t.Fatal("players did not get creatures")
+	}
+	h.tick(3)
+	if res := h.get("/game/session", idle.Token); res.StatusCode != http.StatusOK {
+		t.Fatalf("session ended after 4 idle ticks: status %d", res.StatusCode)
+	}
+	h.tick(3)
+	if res := h.get("/game/session", idle.Token); res.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("idle session still open: status %d", res.StatusCode)
+	}
+	if c, ok := w.Creature(id); ok && c.Controller != sim.NoPlayer {
+		t.Fatalf("idle player's creature %d is still controlled", id)
+	}
+	h.tick(10)
+	if res := h.get("/game/session", watching.Token); res.StatusCode != http.StatusOK {
+		t.Fatalf("session with an open stream ended: status %d", res.StatusCode)
+	}
+}
+
+func TestSessionEndpointReportsCreature(t *testing.T) {
+	h := newHarness(t, testWorld(t, 0), Options{})
+	j := h.join()
+	h.tick(1)
+	res := h.get("/game/session", j.Token)
+	defer res.Body.Close()
+	var y youJSON
+	if err := json.NewDecoder(res.Body).Decode(&y); err != nil || res.StatusCode != http.StatusOK {
+		t.Fatalf("session: status %d, %v", res.StatusCode, err)
+	}
+	if y.Player != j.Player || y.Creature != h.creatureOf(j.Token) || y.Tick != 1 {
+		t.Fatalf("session = %+v", y)
+	}
+	if res := h.get("/game/session", "nope"); res.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("bad token: status %d", res.StatusCode)
+	}
+}
+
+func TestServesClient(t *testing.T) {
+	h := newHarness(t, testWorld(t, 0), Options{})
+	res := h.get("/", "")
+	defer res.Body.Close()
+	var b strings.Builder
+	if _, err := bufio.NewReader(res.Body).WriteTo(&b); err != nil || res.StatusCode != http.StatusOK {
+		t.Fatalf("GET /: status %d, %v", res.StatusCode, err)
+	}
+	if !strings.Contains(b.String(), "<title>SimWorld</title>") || !strings.Contains(b.String(), "/game/events") {
+		t.Fatal("client page not served")
+	}
+}
+
+// A move that passes the input checks but loses in the movement phase is
+// reported to the player as blocked; one that happens is not.
+func TestBlockedMoveIsReported(t *testing.T) {
+	w := testWorld(t, 0)
+	h := newHarness(t, w, Options{})
+	j := h.join()
+	h.tick(1)
+
+	// findMove dry-runs every neighbor move on a copy of the world and
+	// returns one that ends blocked (or not), ticking on until one exists.
+	findMove := func(wantBlocked bool) (sim.EntityID, sim.Position) {
+		for range 200 {
+			id := h.creatureOf(j.Token)
+			cp, err := w.Checkpoint()
+			if err != nil {
+				t.Fatal(err)
+			}
+			here := cp.State.Creatures[id].Position
+			for dy := int32(-1); dy <= 1; dy++ {
+				for dx := int32(-1); dx <= 1; dx++ {
+					to := sim.Position{X: here.X + dx, Y: here.Y + dy}
+					if (dx == 0 && dy == 0) || !to.InBounds(24, 24) {
+						continue
+					}
+					trial, err := sim.Restore(cp)
+					if err != nil {
+						t.Fatal(err)
+					}
+					in := sim.TickInputs{Move: []sim.PlayerMove{{Player: j.Player, Intent: sim.MoveIntent{ActorID: id, To: to}}}}
+					if _, _, err := trial.StepRecorded(in); err != nil {
+						t.Fatal(err)
+					}
+					if c, _ := trial.Creature(id); (c.Position != to) == wantBlocked {
+						return id, to
+					}
+				}
+			}
+			h.tick(1)
+		}
+		t.Fatalf("no move with blocked=%v in 200 ticks", wantBlocked)
+		return 0, sim.Position{}
+	}
+	send := func(to sim.Position) []outcomeJSON {
+		body, _ := json.Marshal(map[string]sim.Position{"move": to})
+		if res := h.post("/game/input", j.Token, string(body)); res.StatusCode != http.StatusAccepted {
+			t.Fatalf("input: status %d", res.StatusCode)
+		}
+		h.tick(1)
+		h.s.mu.Lock()
+		defer h.s.mu.Unlock()
+		return h.s.sessions[j.Token].outcomes
+	}
+
+	id, to := findMove(true)
+	got := send(to)
+	if c, _ := w.Creature(id); c.Position == to {
+		t.Fatalf("dry run said blocked, but the creature reached %v", to)
+	}
+	if len(got) != 2 || !got[0].Accepted || got[1] != (outcomeJSON{Input: "move", Result: moveBlocked}) {
+		t.Fatalf("blocked move: outcomes %+v", got)
+	}
+
+	id, to = findMove(false)
+	got = send(to)
+	if c, _ := w.Creature(id); c.Position != to {
+		t.Fatalf("dry run said open, but the creature is at %v, not %v", c.Position, to)
+	}
+	if len(got) != 1 || !got[0].Accepted {
+		t.Fatalf("move that happened: outcomes %+v", got)
+	}
+}

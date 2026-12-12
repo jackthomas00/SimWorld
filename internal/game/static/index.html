@@ -1,0 +1,468 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SimWorld</title>
+<style>
+  :root {
+    --bg: #f4f1ea;
+    --panel: #fffdf8;
+    --ink: #2b2a26;
+    --muted: #7a766c;
+    --line: #e2ddd1;
+    --accent: #3d7a4a;
+    --me: #1f6feb;
+    --other: #a347d1;
+    --bad: #c0483b;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #1b1c1a;
+      --panel: #242522;
+      --ink: #ecebe6;
+      --muted: #9b998f;
+      --line: #36372f;
+      --accent: #7cc28a;
+      --me: #58a6ff;
+      --other: #d08af0;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--ink);
+    font: 14px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif;
+    display: grid; grid-template-columns: 280px 1fr; height: 100vh;
+  }
+  aside {
+    background: var(--panel); border-right: 1px solid var(--line);
+    padding: 16px; overflow-y: auto; display: flex; flex-direction: column; gap: 18px;
+  }
+  h1 { font-size: 16px; margin: 0; }
+  h2 { font-size: 11px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); margin: 0 0 8px; }
+  button {
+    padding: 6px 10px; border: 1px solid var(--line); border-radius: 6px;
+    background: var(--bg); color: var(--ink); font: inherit; cursor: pointer;
+  }
+  button:hover { border-color: var(--muted); }
+  .big { font-size: 22px; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .muted { color: var(--muted); font-size: 12px; }
+  .bar { height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; margin-top: 4px; }
+  .bar div { height: 100%; background: var(--accent); width: 0; transition: width .15s; }
+  .bar.low div { background: var(--bad); }
+  kbd {
+    display: inline-block; min-width: 22px; padding: 1px 5px; text-align: center;
+    border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 4px;
+    font: 11px ui-monospace, SFMono-Regular, Menlo, monospace; background: var(--bg);
+  }
+  .keys { display: grid; grid-template-columns: auto 1fr; gap: 6px 10px; align-items: center; font-size: 13px; }
+  #log { list-style: none; margin: 0; padding: 0; font-size: 12px; display: flex; flex-direction: column; gap: 2px; }
+  #log li.bad { color: var(--bad); }
+  #log li .t { color: var(--muted); font-variant-numeric: tabular-nums; margin-right: 6px; }
+  .players span { display: inline-block; margin: 0 6px 4px 0; padding: 1px 6px; border-radius: 10px; font-size: 12px; color: #fff; background: var(--other); }
+  .players span.me { background: var(--me); }
+  main { position: relative; overflow: auto; display: flex; padding: 16px; }
+  #grid { margin: auto; flex: none; image-rendering: pixelated; box-shadow: 0 2px 12px rgba(0,0,0,.15); border-radius: 4px; }
+  #banner {
+    position: absolute; left: 50%; top: 24px; transform: translateX(-50%);
+    background: var(--panel); border: 1px solid var(--line); border-radius: 8px;
+    padding: 8px 14px; box-shadow: 0 2px 8px rgba(0,0,0,.15); display: none;
+  }
+  @media (max-width: 700px) {
+    body { grid-template-columns: 1fr; grid-template-rows: auto 1fr; height: auto; }
+    aside { border-right: 0; border-bottom: 1px solid var(--line); }
+  }
+</style>
+</head>
+<body>
+<aside>
+  <div>
+    <h1>SimWorld</h1>
+    <div class="muted" id="who">connecting…</div>
+  </div>
+
+  <section>
+    <h2>Your herbivore</h2>
+    <div class="big" id="energy">–</div>
+    <div class="bar" id="energyBar"><div></div></div>
+    <div class="muted" id="where" style="margin-top:6px">&nbsp;</div>
+  </section>
+
+  <section>
+    <h2>Controls</h2>
+    <div class="keys">
+      <span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></span><span>move one cell; hold two for a diagonal (arrows work too)</span>
+      <span><kbd>Space</kbd></span><span>eat the best plant within reach</span>
+      <span><kbd>R</kbd></span><span>give birth next to you (costs 10 energy)</span>
+    </div>
+    <p class="muted" style="margin:8px 0 0">The world ticks a few times a second. Whatever you press before a tick goes into it, and the last move before the tick wins. Moving costs 1 energy.</p>
+  </section>
+
+  <section>
+    <h2>Players · tick <span id="tick">–</span></h2>
+    <div class="players" id="players"></div>
+  </section>
+
+  <section>
+    <h2>What happened</h2>
+    <ul id="log"></ul>
+  </section>
+
+  <section>
+    <button id="leave">Leave</button>
+  </section>
+</aside>
+
+<main><canvas id="grid"></canvas><div id="banner"></div></main>
+
+<script>
+"use strict";
+
+// ---------- Sprites (borrowed from the engine viewer, internal/web) ----------
+const PALETTE = {
+  S: "#5b7a2e", g: "#7cc25a", G: "#3f8f3a", F: "#f3d34a", f: "#e98ab0",
+  B: "#d9a441", b: "#b57f2a", W: "#fff6e0", K: "#2b2a26",
+  P: "#c0483b", p: "#8e2f27", Y: "#ffd23f", T: "#ffffff",
+};
+const SPRITES = {
+  plantSmall: ["........", "........", "........", "..g..g..", "..gGGg..", "...GS...", "....S...", "........"],
+  plantMid:   ["........", "...gg...", ".g.gG.g.", ".gGgGGg.", "..gGGg..", "...SS...", "....S...", "........"],
+  plantBig:   ["...FF...", "..FffF..", "..gFFg..", ".gGgGGg.", "gGGgGgGg", ".gGGGGg.", "...SS...", "...SS..."],
+  herbivore:  [".b....b.", ".Bb..bB.", ".BBBBBB.", "BBKBBBKB", "BBBBBBBB", "BWWWKWWB", ".BWWWWB.", ".b....b."],
+  predator:   ["p......p", "Pp....pP", "PPPPPPPP", "PYKPPYKP", "PPPPPPPP", "pPTpTpPp", ".pPPPPp.", ".p....p."],
+};
+function buildSprite(rows, flip) {
+  const c = document.createElement("canvas");
+  c.width = 8; c.height = 8;
+  const g = c.getContext("2d");
+  rows.forEach((row, y) => [...row].forEach((ch, x) => {
+    if (ch === ".") return;
+    g.fillStyle = PALETTE[ch];
+    g.fillRect(flip ? 7 - x : x, y, 1, 1);
+  }));
+  return c;
+}
+const SPR = {};
+for (const [name, rows] of Object.entries(SPRITES)) {
+  SPR[name] = buildSprite(rows, false);
+  SPR[name + "Flip"] = buildSprite(rows, true);
+}
+const plantSprite = (p) => p.energy >= 17 ? SPR.plantBig : p.energy >= 10 ? SPR.plantMid : SPR.plantSmall;
+
+// ---------- Game API ----------
+const KIND_PREDATOR = 3; // sim.EntityKind
+const BITE = 3;          // sim.DefaultBehaviorRules().HerbivoreBite: the largest bite a player may take
+const BIRTH_COST = 10;   // sim.DefaultRules() herbivore birth cost
+const TOKEN_KEY = "simworld-game-token"; // sessionStorage: one session per tab, kept across reloads
+
+let token = sessionStorage.getItem(TOKEN_KEY);
+let me = { player: 0, creature: 0 };
+let world = null;              // the latest tick event
+let creatures = new Map();     // id -> creature
+let facing = new Map();        // id -> {x, flip}
+let queuedMove = null;         // where we asked to move this tick
+let es = null;
+let hadCreature = false;
+
+const $ = (id) => document.getElementById(id);
+const grid = $("grid"), gctx = grid.getContext("2d");
+
+async function call(method, path, body) {
+  const res = await fetch(path, {
+    method,
+    headers: {
+      ...(token ? { Authorization: "Bearer " + token } : {}),
+      ...(body ? { "Content-Type": "application/json" } : {}),
+    },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const data = res.status === 202 || res.status === 204 ? null : await res.json().catch(() => null);
+  return { status: res.status, data };
+}
+
+// A reloaded tab keeps its session if the server still has it; otherwise it
+// joins as a new player.
+async function ensureSession() {
+  if (token) {
+    const { status, data } = await call("GET", "/game/session");
+    if (status === 200) { me = data; return; }
+  }
+  token = null;
+  const { status, data } = await call("POST", "/game/join");
+  if (status !== 201) throw new Error("join failed: " + status);
+  token = data.token;
+  me = { player: data.player, creature: 0 };
+  sessionStorage.setItem(TOKEN_KEY, token);
+  note(`Joined as player ${me.player}. You get a herbivore at the next tick.`);
+}
+
+async function connect() {
+  try {
+    await ensureSession();
+  } catch (e) {
+    banner("Can't reach the game server. Retrying…");
+    setTimeout(connect, 2000);
+    return;
+  }
+  banner("");
+  $("who").textContent = `You are player ${me.player}`;
+  es = new EventSource("/game/events?token=" + encodeURIComponent(token));
+  es.addEventListener("tick", (ev) => onTick(JSON.parse(ev.data)));
+  es.addEventListener("you", (ev) => onYou(JSON.parse(ev.data)));
+  es.onerror = () => {
+    // CONNECTING: the browser retries by itself. CLOSED: the server refused
+    // the stream, usually because the session ended.
+    if (es.readyState === EventSource.CLOSED) {
+      es = null;
+      banner("Reconnecting…");
+      setTimeout(connect, 1000);
+    }
+  };
+}
+
+function onTick(t) {
+  world = t;
+  const next = new Map(), nextFacing = new Map();
+  for (const c of t.creatures) {
+    next.set(c.id, c);
+    const prev = facing.get(c.id);
+    let flip = prev ? prev.flip : c.id % 2 === 0;
+    if (prev && c.x !== prev.x) flip = c.x < prev.x;
+    nextFacing.set(c.id, { x: c.x, flip });
+  }
+  creatures = next;
+  facing = nextFacing;
+  queuedMove = null;
+  render();
+  updatePanel();
+}
+
+const PLAIN = {
+  "accepted": "",
+  "blocked": "blocked: the cell was taken, or a creature with a lower ID moved in first",
+  "destination is not adjacent": "you can only move one cell",
+};
+function onYou(y) {
+  me.player = y.player;
+  me.creature = y.creature || 0;
+  if (me.creature) hadCreature = true;
+  for (const o of y.outcomes || []) {
+    if (o.input === "join" && o.accepted) note(`You control herbivore #${me.creature}.`);
+    else if (o.input === "release" && o.accepted) note("You let go of your herbivore.");
+    else if (!o.accepted) note(`${o.input}: ${PLAIN[o.result] || o.result}`, true, y.tick);
+  }
+  updatePanel();
+}
+
+// ---------- Actions ----------
+const myCreature = () => (me.creature ? creatures.get(me.creature) : null);
+const inWorld = (x, y) => world && x >= 0 && y >= 0 && x < world.width && y < world.height;
+
+function send(input) {
+  if (!myCreature()) return;
+  call("POST", "/game/input", input).then(({ status, data }) => {
+    if (status === 401) { sessionStorage.removeItem(TOKEN_KEY); if (es) es.close(); es = null; connect(); }
+    else if (status >= 400 && status !== 409) note((data && data.error) || "input refused: " + status, true);
+  });
+}
+
+function move(dx, dy) {
+  const c = myCreature();
+  if (!c || (!dx && !dy)) return;
+  const x = c.x + dx, y = c.y + dy;
+  if (!inWorld(x, y)) return;
+  queuedMove = { x, y };
+  send({ move: queuedMove });
+  render();
+}
+
+// Feeding is checked after movement, so reach is measured from where the
+// creature will be once any queued move lands.
+function eat() {
+  const c = myCreature();
+  if (!c) return;
+  const from = queuedMove || c;
+  let best = null;
+  for (const p of world.plants) {
+    if (Math.abs(p.x - from.x) <= 1 && Math.abs(p.y - from.y) <= 1 && p.energy > 0 && (!best || p.energy > best.energy)) best = p;
+  }
+  if (!best) { note("Nothing to eat within reach.", true); return; }
+  send({ feed: { target: best.id, amount: Math.min(BITE, best.energy) } });
+}
+
+function reproduce() {
+  const c = myCreature();
+  if (!c) return;
+  if (c.energy <= BIRTH_COST) { note(`Not enough energy to give birth (needs more than ${BIRTH_COST}).`, true); return; }
+  const taken = new Set([...creatures.values()].map((o) => o.x + "," + o.y));
+  if (queuedMove) taken.add(queuedMove.x + "," + queuedMove.y);
+  for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, 1], [1, -1], [-1, -1]]) {
+    const x = c.x + dx, y = c.y + dy;
+    if (inWorld(x, y) && !taken.has(x + "," + y)) { send({ reproduce: { x, y } }); return; }
+  }
+  note("No free cell next to you.", true);
+}
+
+const held = new Set();
+const DIRS = {
+  ArrowUp: [0, -1], w: [0, -1], ArrowDown: [0, 1], s: [0, 1],
+  ArrowLeft: [-1, 0], a: [-1, 0], ArrowRight: [1, 0], d: [1, 0],
+};
+window.addEventListener("keydown", (ev) => {
+  if (ev.metaKey || ev.ctrlKey || ev.altKey) return;
+  const key = ev.key.length === 1 ? ev.key.toLowerCase() : ev.key;
+  if (DIRS[key]) {
+    ev.preventDefault();
+    held.add(key);
+    let dx = 0, dy = 0;
+    for (const k of held) { dx += DIRS[k][0]; dy += DIRS[k][1]; }
+    move(Math.sign(dx), Math.sign(dy));
+  } else if (key === " ") { ev.preventDefault(); if (!ev.repeat) eat(); }
+  else if (key === "r") { if (!ev.repeat) reproduce(); }
+});
+window.addEventListener("keyup", (ev) => held.delete(ev.key.length === 1 ? ev.key.toLowerCase() : ev.key));
+window.addEventListener("blur", () => held.clear());
+
+$("leave").onclick = async () => {
+  if (!token) { connect(); return; }
+  if ($("leave").textContent === "Join again") {
+    $("leave").textContent = "Leave";
+    token = null;
+    sessionStorage.removeItem(TOKEN_KEY);
+    hadCreature = false;
+    connect();
+    return;
+  }
+  await call("POST", "/game/leave");
+  if (es) es.close();
+  es = null;
+  sessionStorage.removeItem(TOKEN_KEY);
+  me = { player: 0, creature: 0 };
+  note("You left the world.");
+  $("who").textContent = "Not playing";
+  $("leave").textContent = "Join again";
+  updatePanel();
+};
+
+// ---------- Rendering ----------
+let cell = 0, background = null;
+
+function buildBackground(w, h) {
+  const c = document.createElement("canvas");
+  c.width = w; c.height = h;
+  const g = c.getContext("2d");
+  const img = g.createImageData(w, h);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    let hsh = (x * 374761393 + y * 668265263) >>> 0;
+    hsh = ((hsh ^ (hsh >>> 13)) * 1274126177) >>> 0;
+    const n = (hsh & 255) / 255, base = (x + y) % 2 ? 0 : 6, i = (y * w + x) * 4;
+    img.data[i] = 196 + base + n * 10;
+    img.data[i + 1] = 182 + base + n * 8;
+    img.data[i + 2] = 140 + base + n * 6;
+    img.data[i + 3] = 255;
+  }
+  g.putImageData(img, 0, 0);
+  return c;
+}
+
+function render() {
+  if (!world) return;
+  const { width, height } = world;
+  const main = document.querySelector("main");
+  cell = Math.max(4, Math.floor(Math.min((main.clientWidth - 32) / width, (main.clientHeight - 32) / height)));
+  const dpr = window.devicePixelRatio || 1, pw = width * cell, ph = height * cell;
+  if (grid.width !== pw * dpr || grid.height !== ph * dpr) {
+    grid.width = pw * dpr; grid.height = ph * dpr;
+    grid.style.width = pw + "px"; grid.style.height = ph + "px";
+  }
+  gctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  gctx.imageSmoothingEnabled = false;
+  if (!background || background.width !== width) background = buildBackground(width, height);
+  gctx.drawImage(background, 0, 0, pw, ph);
+
+  const pad = cell >= 8 ? Math.round(cell / 10) : 0, size = cell - pad * 2;
+  for (const p of world.plants) gctx.drawImage(plantSprite(p), p.x * cell + pad, p.y * cell + pad, size, size);
+
+  const styles = getComputedStyle(document.documentElement);
+  const meColor = styles.getPropertyValue("--me").trim(), otherColor = styles.getPropertyValue("--other").trim();
+  const mine = myCreature();
+
+  // Reach: the cells you can eat from once your queued move lands.
+  if (mine) {
+    const r = queuedMove || mine;
+    gctx.fillStyle = meColor + "22";
+    gctx.fillRect((r.x - 1) * cell, (r.y - 1) * cell, cell * 3, cell * 3);
+  }
+  for (const c of world.creatures) {
+    const f = facing.get(c.id), base = c.kind === KIND_PREDATOR ? "predator" : "herbivore";
+    gctx.globalAlpha = c.energy < 5 ? 0.55 : 1;
+    gctx.drawImage(SPR[f && f.flip ? base + "Flip" : base], c.x * cell + pad, c.y * cell + pad, size, size);
+    gctx.globalAlpha = 1;
+    if (c.controller) {
+      const isMe = c.id === me.creature;
+      gctx.strokeStyle = isMe ? meColor : otherColor;
+      gctx.lineWidth = Math.max(2, cell / 8);
+      gctx.strokeRect(c.x * cell + 1, c.y * cell + 1, cell - 2, cell - 2);
+      if (cell >= 12) {
+        gctx.fillStyle = isMe ? meColor : otherColor;
+        gctx.font = `600 ${Math.max(9, Math.round(cell / 2.2))}px system-ui, sans-serif`;
+        gctx.textAlign = "center";
+        gctx.fillText(isMe ? "you" : "P" + c.controller, c.x * cell + cell / 2, c.y * cell - 3);
+      }
+    }
+  }
+  if (mine && queuedMove) {
+    gctx.setLineDash([3, 3]);
+    gctx.strokeStyle = meColor;
+    gctx.lineWidth = 2;
+    gctx.strokeRect(queuedMove.x * cell + 2, queuedMove.y * cell + 2, cell - 4, cell - 4);
+    gctx.setLineDash([]);
+  }
+}
+window.addEventListener("resize", render);
+
+// ---------- Panel ----------
+let maxEnergySeen = 40;
+function updatePanel() {
+  if (!world) return;
+  $("tick").textContent = world.tick;
+  const c = myCreature();
+  if (c) {
+    maxEnergySeen = Math.max(maxEnergySeen, c.energy);
+    $("energy").textContent = `${c.energy} energy`;
+    $("energyBar").firstElementChild.style.width = Math.min(100, (100 * c.energy) / maxEnergySeen) + "%";
+    $("energyBar").classList.toggle("low", c.energy < 8);
+    $("where").textContent = `herbivore #${c.id} at (${c.x}, ${c.y})`;
+    banner("");
+  } else {
+    $("energy").textContent = "–";
+    $("energyBar").firstElementChild.style.width = "0";
+    $("where").innerHTML = "&nbsp;";
+    if (token && es) banner(hadCreature ? "Your herbivore died. Waiting for a free one…" : "Waiting for a free herbivore…");
+  }
+  const players = world.creatures.filter((x) => x.controller).sort((a, b) => a.controller - b.controller);
+  $("players").innerHTML = players.length
+    ? players.map((x) => `<span class="${x.controller === me.player ? "me" : ""}">P${x.controller} · ${x.energy}</span>`).join("")
+    : '<span class="muted" style="background:none;color:var(--muted);padding:0">nobody yet</span>';
+}
+
+function banner(text) {
+  $("banner").textContent = text;
+  $("banner").style.display = text ? "block" : "none";
+}
+
+function note(text, bad, tick) {
+  const li = document.createElement("li");
+  if (bad) li.className = "bad";
+  const t = document.createElement("span");
+  t.className = "t";
+  t.textContent = tick ?? (world ? world.tick : "");
+  li.append(t, text);
+  $("log").prepend(li);
+  while ($("log").children.length > 12) $("log").lastChild.remove();
+}
+
+connect();
+</script>
+</body>
+</html>

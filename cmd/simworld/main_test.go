@@ -2,9 +2,14 @@ package main
 
 import (
 	"bytes"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/jackthomas00/simworld/internal/checkpoint"
+	"github.com/jackthomas00/simworld/internal/inputlog"
+	"github.com/jackthomas00/simworld/internal/sim"
 )
 
 // small keeps CLI runs fast: a 24x24 world at the default densities.
@@ -111,5 +116,109 @@ func TestUsageErrors(t *testing.T) {
 	}
 	if _, _, code := runCLI(t, "-resume", filepath.Join(dir, "missing.json")); code != 1 {
 		t.Errorf("missing checkpoint: exit %d, want 1", code)
+	}
+}
+
+// recordSession writes what cmd/simworld-game would: a checkpoint at tick 0
+// and an input log of a session in which two players join and move.
+func recordSession(t *testing.T, dir string, ticks int) (cpPath, logPath string, final sim.StateHash) {
+	t.Helper()
+	exp := sim.DefaultExperiment()
+	exp.Config.Width, exp.Config.Height, exp.Config.RegionWidth, exp.Config.RegionHeight = 24, 24, 24, 24
+	exp.Config.InitialPlants, exp.Config.InitialHerbivores, exp.Config.InitialPredators = 108, 28, 4
+	w, err := exp.NewWorld(9)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cp, err := w.Checkpoint()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cpPath, logPath = filepath.Join(dir, "checkpoint.json"), filepath.Join(dir, "inputs.jsonl")
+	if err := checkpoint.Save(cpPath, cp); err != nil {
+		t.Fatal(err)
+	}
+	log, err := inputlog.Create(logPath, w.ID())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer log.Close()
+	for i := range ticks {
+		var in sim.TickInputs
+		if i == 0 {
+			in.Joins = []sim.Join{{Player: 1}, {Player: 2}}
+		}
+		state := w.State()
+		for _, id := range state.CreatureIDs {
+			if c := state.Creatures[id]; c.Controller != sim.NoPlayer && c.IsAlive() && c.Position.X > 0 {
+				to := sim.Position{X: c.Position.X - 1, Y: c.Position.Y}
+				in.Move = append(in.Move, sim.PlayerMove{Player: c.Controller, Intent: sim.MoveIntent{ActorID: id, To: to}})
+			}
+		}
+		rec, _, err := w.StepRecorded(in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := log.Append(rec); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return cpPath, logPath, w.StateHash()
+}
+
+func TestResumeReplaysInputLog(t *testing.T) {
+	dir := t.TempDir()
+	cpPath, logPath, final := recordSession(t, dir, 40)
+
+	stdout, stderr, code := runCLI(t, "-resume", cpPath, "-log", logPath, "-ticks", "0", "-trace")
+	if code != 0 {
+		t.Fatalf("exited %d: %s", code, stderr)
+	}
+	if !strings.Contains(stderr, "replayed ticks 0 to 40") {
+		t.Fatalf("replay not reported: %q", stderr)
+	}
+	if got := traceLines(t, stdout)["t=40"]; !strings.HasSuffix(got, final.String()) {
+		t.Fatalf("t=40 sample %q does not end with the live hash %s", got, final)
+	}
+
+	// A tampered record diverges and fails the run.
+	data, err := os.ReadFile(logPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(string(data), "\n")
+	rec := lines[21] // line 0 is the header, so this is tick 20
+	if !strings.HasPrefix(rec, `{"tick":20,"hash":"`) {
+		t.Fatalf("unexpected record line %q", rec)
+	}
+	at := len(`{"tick":20,"hash":"`)
+	flipped := "0"
+	if rec[at] == '0' {
+		flipped = "1"
+	}
+	lines[21] = rec[:at] + flipped + rec[at+1:]
+	if err := os.WriteFile(logPath, []byte(strings.Join(lines, "\n")), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, stderr, code := runCLI(t, "-resume", cpPath, "-log", logPath, "-ticks", "0"); code != 1 || !strings.Contains(stderr, "tick 20") {
+		t.Fatalf("tampered log: exit %d, %q", code, stderr)
+	}
+}
+
+func TestLogNeedsMatchingCheckpoint(t *testing.T) {
+	dir := t.TempDir()
+	cpPath, logPath, _ := recordSession(t, dir, 5)
+	if _, stderr, code := runCLI(t, "-log", logPath, "-ticks", "0"); code != 2 || !strings.Contains(stderr, "-log needs -resume") {
+		t.Fatalf("-log without -resume: exit %d, %q", code, stderr)
+	}
+
+	other := filepath.Join(dir, "other.jsonl")
+	log, err := inputlog.Create(other, "some-other-world")
+	if err != nil {
+		t.Fatal(err)
+	}
+	log.Close()
+	if _, stderr, code := runCLI(t, "-resume", cpPath, "-log", other, "-ticks", "0"); code != 1 || !strings.Contains(stderr, "is for world") {
+		t.Fatalf("log of another world: exit %d, %q", code, stderr)
 	}
 }

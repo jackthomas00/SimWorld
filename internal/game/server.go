@@ -47,6 +47,11 @@ type Options struct {
 	// SyncEvery is the number of ticks between log syncs, which bounds how
 	// many ticks a crash can lose. Zero means every tick.
 	SyncEvery int
+	// IdleTicks ends a session that has had no open event stream and sent
+	// no input for this many ticks, releasing its creature. Without it a
+	// closed tab would hold a creature, and re-join after every death,
+	// forever. Zero means 150 (30 seconds at 5 ticks a second).
+	IdleTicks int
 }
 
 // Server runs one world for its players.
@@ -71,6 +76,8 @@ type session struct {
 	player   sim.PlayerID
 	creature sim.EntityID // zero while the player has no creature
 	leaving  bool
+	streams  int      // open event streams
+	lastSeen sim.Tick // the latest tick at which the player was active
 
 	// What the player asked for since the last tick. A newer input of the
 	// same kind replaces an older one: a player gets one move, one feed and
@@ -78,6 +85,7 @@ type session struct {
 	move      *sim.Position
 	feed      *feedRequest
 	reproduce *sim.Position
+	sentMove  *sim.Position // the move submitted to the tick being run
 
 	outcomes []outcomeJSON // results of this player's inputs in the last tick
 }
@@ -95,6 +103,9 @@ func New(w *sim.World, opts Options) (*Server, error) {
 	}
 	if opts.SyncEvery <= 0 {
 		opts.SyncEvery = 1
+	}
+	if opts.IdleTicks <= 0 {
+		opts.IdleTicks = 150
 	}
 	if err := os.MkdirAll(opts.Dir, 0o755); err != nil {
 		return nil, fmt.Errorf("game: %w", err)
@@ -203,10 +214,13 @@ func (s *Server) Tick() error {
 // collectInputs turns every session's queue into this tick's inputs and
 // clears the queues. A player without a creature joins, and keeps joining
 // every tick until a herbivore is free, including after their creature
-// dies. The caller holds s.mu.
+// dies. Idle sessions leave. The caller holds s.mu.
 func (s *Server) collectInputs() sim.TickInputs {
 	var in sim.TickInputs
 	for _, ses := range s.sessions {
+		if ses.streams == 0 && int(s.frameTick-ses.lastSeen) >= s.opts.IdleTicks {
+			ses.leaving = true
+		}
 		switch {
 		case ses.leaving:
 			if ses.creature != 0 {
@@ -224,6 +238,10 @@ func (s *Server) collectInputs() sim.TickInputs {
 			if ses.reproduce != nil {
 				in.Reproduce = append(in.Reproduce, sim.PlayerReproduce{Player: ses.player, Intent: sim.ReproductionIntent{ParentID: ses.creature, To: *ses.reproduce}})
 			}
+		}
+		ses.sentMove = nil
+		if ses.creature != 0 && !ses.leaving {
+			ses.sentMove = ses.move
 		}
 		ses.move, ses.feed, ses.reproduce = nil, nil, nil
 	}
@@ -262,6 +280,15 @@ func (s *Server) applyReport(report sim.TickReport, state sim.WorldState) {
 	}
 	for _, o := range report.Move {
 		note(o.Input.Player, "move", o.Result)
+		if ses := byPlayer[o.Input.Player]; ses != nil && o.Accepted() && ses.sentMove != nil {
+			// The report covers only the input checks. A move that passed
+			// them can still lose in the movement phase: the cell was taken,
+			// or a lower ID moved into it first. The creature not being
+			// where it asked to go is how the game layer finds out.
+			if c, ok := state.Creatures[o.Input.Intent.ActorID]; ok && c.IsAlive() && c.Position != *ses.sentMove {
+				ses.outcomes = append(ses.outcomes, outcomeJSON{Input: "move", Result: moveBlocked})
+			}
+		}
 	}
 	for _, o := range report.Feed {
 		note(o.Input.Player, "feed", o.Result)
@@ -303,6 +330,10 @@ func (sub *subscriber) send(b []byte) {
 	sub.ch <- b
 }
 
+// moveBlocked is the outcome of a move that passed the input checks but did
+// not happen.
+const moveBlocked = "blocked"
+
 var errNoSession = errors.New("unknown or expired session")
 
 // join creates a session. Its player joins the world at the next tick.
@@ -314,7 +345,7 @@ func (s *Server) join() (*session, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.nextPlayer++
-	ses := &session{token: hex.EncodeToString(b), player: s.nextPlayer}
+	ses := &session{token: hex.EncodeToString(b), player: s.nextPlayer, lastSeen: s.frameTick}
 	s.sessions[ses.token] = ses
 	return ses, nil
 }

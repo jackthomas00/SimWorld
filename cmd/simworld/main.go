@@ -5,6 +5,10 @@
 // -resume. Sampling uses absolute ticks and -trace prints the state hash of
 // every sample, so a resumed run can be checked against an uninterrupted one
 // line by line.
+//
+// A game session (see cmd/simworld-game) replays with -resume on one of its
+// checkpoints plus -log on its input log: every logged tick is replayed and
+// its hash checked before any further -ticks run.
 package main
 
 import (
@@ -21,6 +25,7 @@ import (
 	"text/tabwriter"
 
 	"github.com/jackthomas00/simworld/internal/checkpoint"
+	"github.com/jackthomas00/simworld/internal/inputlog"
 	"github.com/jackthomas00/simworld/internal/sim"
 )
 
@@ -51,6 +56,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 		tile       = fs.Int("tile", sim.DefaultTileSize, "with -workers, edge in cells of the tiles that intent work is split into")
 		save       = fs.String("save", "", "write each run's final state to this checkpoint file; with several seeds the path must contain "+seedPlaceholder)
 		resume     = fs.String("resume", "", "continue the run saved in this checkpoint file instead of starting new worlds")
+		logPath    = fs.String("log", "", "with -resume, replay this input log (from cmd/simworld-game) after the checkpoint, checking every tick's hash, before running -ticks more")
 	)
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -94,6 +100,10 @@ func run(args []string, stdout, stderr io.Writer) int {
 		}
 	}
 
+	if *logPath != "" && *resume == "" {
+		return usage("-log needs -resume with a checkpoint of the same session")
+	}
+
 	sampleEvery := *every
 	if sampleEvery == 0 {
 		sampleEvery = max(*ticks/10, 1)
@@ -112,7 +122,35 @@ func run(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintln(stderr, err)
 			return 1
 		}
-		jobs = append(jobs, job{seed: cp.Config.Seed, world: func() (*sim.World, error) { return sim.Restore(cp, sim.WithParallelism(parallelism)) }})
+		var records []sim.TickRecord
+		if *logPath != "" {
+			log, err := inputlog.Load(*logPath)
+			if err != nil {
+				fmt.Fprintln(stderr, err)
+				return 1
+			}
+			if log.WorldID != cp.ID {
+				fmt.Fprintf(stderr, "input log is for world %q, checkpoint for %q\n", log.WorldID, cp.ID)
+				return 1
+			}
+			if log.Torn {
+				fmt.Fprintln(stderr, "input log: dropped a torn last line")
+			}
+			records = log.Records
+		}
+		jobs = append(jobs, job{seed: cp.Config.Seed, world: func() (*sim.World, error) {
+			w, err := sim.Restore(cp, sim.WithParallelism(parallelism))
+			if err != nil || records == nil {
+				return w, err
+			}
+			from := w.Tick()
+			n, err := sim.Replay(w, records)
+			if err != nil {
+				return nil, fmt.Errorf("replay %s: %w", *logPath, err)
+			}
+			fmt.Fprintf(stderr, "replayed ticks %d to %d from %s: every hash matched\n", from, from+sim.Tick(n), *logPath)
+			return w, nil
+		}})
 	} else {
 		seedList, err := parseSeeds(*seeds)
 		if err != nil {

@@ -80,9 +80,14 @@ const maxInputBytes = 4 << 10
 //	GET  /game/events    server-sent events: "tick" (the world) and "you"
 //	                     (this player) after every tick (?token=, because
 //	                     EventSource cannot send headers)
+//	GET  /game/session   this session's player and creature (bearer token),
+//	                     or 401 once it has ended
 //	GET  /game/state     the latest tick, as JSON
+//	GET  /               the browser client
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
+	mux.Handle("GET /", clientHandler())
+	mux.HandleFunc("GET /game/session", s.handleSession)
 	mux.HandleFunc("POST /game/join", s.handleJoin)
 	mux.HandleFunc("POST /game/input", s.handleInput)
 	mux.HandleFunc("POST /game/leave", s.handleLeave)
@@ -148,6 +153,7 @@ func (s *Server) handleInput(w http.ResponseWriter, r *http.Request) {
 	if req.Reproduce != nil {
 		ses.reproduce = req.Reproduce
 	}
+	ses.lastSeen = s.frameTick
 	w.WriteHeader(http.StatusAccepted)
 }
 
@@ -161,6 +167,17 @@ func (s *Server) handleLeave(w http.ResponseWriter, r *http.Request) {
 	}
 	ses.leaving = true
 	w.WriteHeader(http.StatusAccepted)
+}
+
+func (s *Server) handleSession(w http.ResponseWriter, r *http.Request) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	ses, ok := s.session(bearer(r))
+	if !ok {
+		writeError(w, http.StatusUnauthorized, errNoSession)
+		return
+	}
+	writeJSON(w, http.StatusOK, youJSON{Tick: s.frameTick, Player: ses.player, Creature: ses.creature})
 }
 
 func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
@@ -191,11 +208,14 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 	// Start with the latest tick, so a reloaded page has the world at once.
 	sub.ch <- append(append([]byte(nil), s.frame...), youEvent(ses, s.frameTick)...)
 	s.subs[sub] = struct{}{}
+	ses.streams++
 	s.mu.Unlock()
 
 	defer func() {
 		s.mu.Lock()
 		delete(s.subs, sub)
+		ses.streams--
+		ses.lastSeen = s.frameTick // the idle clock starts when the last stream closes
 		s.mu.Unlock()
 	}()
 
