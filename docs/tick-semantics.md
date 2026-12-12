@@ -25,7 +25,7 @@ These rules define the initial single-process implementation. Distributed execut
 Each tick executes the following phases in order:
 
 1. **Snapshot:** Capture the immutable committed state S_t. No changes are visible to readers during the transition.
-2. **Inputs** (planned, see [External Inputs](#external-inputs)): Validate the tick's external inputs against S_t and apply accepted control changes to the working state.
+2. **Inputs** (see [External Inputs](#external-inputs)): Validate the tick's external inputs against S_t and apply accepted control changes to the working state.
 3. **Environment:** Apply scheduled environmental changes, such as plant growth, to the private working state.
 4. **Intent generation:** Each eligible entity chooses its action using the immutable snapshot S_t, not the post-environment working state. Intent generation must not mutate the world. Accepted player intents are merged with the generated ones.
 5. **Movement:** Resolve movement intents. Moves outside the world bounds are rejected. Conflicting moves are resolved deterministically.
@@ -63,8 +63,13 @@ Occupancy and resource availability are released at the points defined by the ph
 ### External Inputs
 
 **Status: specified for game slice G1 ([game.md](game.md)), partly implemented.**
-- **Implemented:** [Controllers](#controllers), the generator skip under [Intent generation and merge](#intent-generation-and-merge), the [Layout change](#layout-change), and the movement adjacency rule.
-- **Planned:** a tick does not yet take external inputs, so nothing can set a controller except code that builds a state directly, such as tests. Joins, releases, player intents, rejections and the input log describe planned behavior.
+- **Implemented:** everything except the input log: [Controllers](#controllers), inputs, [Control changes](#control-changes), [Player intents](#player-intents), [Intent generation and merge](#intent-generation-and-merge), [Rejections and failed ticks](#rejections-and-failed-ticks), the [Layout change](#layout-change), and the movement adjacency rule.
+- **Planned:** the [Input log and replay](#input-log-and-replay). Until it lands, a world with players cannot be replayed from a checkpoint.
+
+Implementation details (`internal/sim/inputs.go`, `World.StepWith` in `internal/sim/transition.go`):
+- `StepWith(TickInputs)` runs a tick with inputs and returns a `TickReport`. `Step()` is `StepWith` with no inputs.
+- A tick with no inputs, in a world with no controlled creature, skips input checks and the merge entirely, so it costs nothing extra.
+- `applyInputs` runs right after the two copies of S_t are made, before aging. It sorts a copy of the inputs, so the caller's slices are untouched.
 
 External inputs let players act in the world. A tick is a pure function of the config, the rules, the behavior rules, S_t and the tick's inputs. A tick with no inputs, in a world where no creature is controlled, produces the same result as a tick before this feature, apart from the new field in the state layout.
 
@@ -121,7 +126,7 @@ Control changes are checked in canonical order:
   - the player ID is nonzero;
   - the actor exists and is alive in S_t;
   - the actor's controller in S_t is the player.
-- A plant-feeding intent must request no more than `BehaviorRules.HerbivoreBite`, so a player cannot out-eat an AI herbivore.
+- A plant-feeding intent (its target is a plant in S_t) must request no more than `BehaviorRules.HerbivoreBite`, so a player cannot out-eat an AI herbivore. The cap applies only in a world built with behavior rules (`WithBehavior`). A world with a custom generator has no `HerbivoreBite`, and there the amount is left to the feeding resolver.
 - These checks decide who may act. Whether an action succeeds is decided by the resolvers, exactly as for generated intents: bounds, reach, energy, conflicts, and the rule that all of an actor's duplicate intents of one kind are rejected. A creature that dies in metabolism after its intent was accepted is rejected by the resolvers, as today.
 - **Movement has an adjacency rule for every actor** (implemented; see [Movement](#movement)). The destination must be within Chebyshev distance 1 of the actor's current cell. This stops a player from moving a creature more than one cell per tick. The generator already moved only to neighbors, and the golden hash did not change when the rule landed.
 - Resolver tie-breaks are unchanged in G1. When two players' creatures contest a cell or a plant, the lower creature ID still wins. G1 accepts this. A fairer rule is an open decision for the first mechanic in which players fight each other ([game.md](game.md)).
@@ -133,12 +138,14 @@ Control changes are checked in canonical order:
   - Controlled creatures are still visible to other creatures: predators hunt them like any herbivore.
   - Region inputs carry the field, so `GenerateRegion` skips controlled creatures in the same way.
   - Implemented in `generateFor` (`internal/sim/behavior.go`), which the sequential, parallel and region generators all use. `TestGeneratorsSkipControlledCreatures` checks that, for all three, controlling a herbivore and a predator removes exactly their intents and leaves every other creature's intents unchanged.
-- Accepted player intents and generated intents are concatenated per kind and sorted by actor ID. The two actor sets are disjoint, because the generator skips controlled creatures and player intents require control. The merged intents are therefore the same whichever generator runs: sequential, parallel or distributed.
+- **A generated intent whose actor is controlled in S_t is dropped** before the merge. The behavior generator never produces one, but a custom generator or a faulty distributed worker might, and a player's creature must act only on its player's intents.
+- Accepted player intents and the remaining generated intents are concatenated per kind and sorted by actor ID. The two actor sets are disjoint, because generated intents for controlled creatures are dropped and player intents require control. The merged intents are therefore the same whichever generator runs: sequential, parallel or distributed.
 
 #### Rejections and failed ticks
 
-- Each rejected input is reported to the caller, in canonical order, with a reason.
-- A rejection does not fail the tick, and rejections are not part of the state or its hash.
+- Every input gets an outcome in the `TickReport`, in canonical order: accepted, or rejected with a reason. An accepted join also reports the creature it was assigned, and an accepted release reports the creature it gave up.
+- The report covers only the checks on who may act. An accepted intent can still fail in its resolver (a lost cell, a plant out of reach), exactly like a generated one, and that shows only in the next state.
+- A rejection does not fail the tick, and reports are not part of the state or its hash.
 - A failure, such as an invariant violation or an overflow, still aborts the tick and leaves the committed state unchanged. The inputs of an aborted tick are not applied and not logged. The caller may submit inputs again for the retried tick.
 
 #### Input log and replay
@@ -273,7 +280,7 @@ Decision-kind IDs are stable:
 | Plant seeding       | `4` |
 | Plant sprouting     | `5` |
 | Initial placement   | `6` |
-| Join assignment (planned, see [External Inputs](#external-inputs)) | `7` |
+| Join assignment (see [External Inputs](#external-inputs)) | `7` |
 
 Sprouting, initial placement and join assignment are not per-entity decisions. They use actor ID `0`, which is never a valid entity ID, as the world's own actor.
 

@@ -27,13 +27,22 @@ func NoIntents(WorldConfig, WorldState) (Intents, error) {
 	return Intents{}, nil
 }
 
-// Step executes one tick. On any error the committed state is unchanged.
+// Step executes one tick with no external inputs. On any error the committed
+// state is unchanged.
 func (w *World) Step() error {
+	_, err := w.StepWith(TickInputs{})
+	return err
+}
+
+// StepWith executes one tick with the given external inputs and reports what
+// happened to each. Rejected inputs do not fail the tick. On any error the
+// committed state is unchanged, no input is applied, and the report is empty.
+func (w *World) StepWith(inputs TickInputs) (TickReport, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 
 	if w.state.Tick == math.MaxUint64 {
-		return ErrTickOverflow
+		return TickReport{}, ErrTickOverflow
 	}
 
 	// Both copies are private. The generator gets its own so that nothing it
@@ -41,14 +50,22 @@ func (w *World) Step() error {
 	snapshot := w.state.clone()
 	working := w.state.clone()
 
+	// Inputs are checked against S_t and their control changes applied
+	// before the environment runs, while working still equals S_t.
+	var report TickReport
+	var playerIntents Intents
+	if !inputs.empty() {
+		report, playerIntents = applyInputs(w.config, snapshot, &working, w.behavior, inputs)
+	}
+
 	if err := applyAging(&working, w.rules.Aging); err != nil {
-		return fmt.Errorf("environment: %w", err)
+		return TickReport{}, fmt.Errorf("environment: %w", err)
 	}
 	if err := applyEnvironment(w.config, &working, w.rules.Environment); err != nil {
-		return fmt.Errorf("environment: %w", err)
+		return TickReport{}, fmt.Errorf("environment: %w", err)
 	}
 	if err := applyMetabolism(&working, w.rules.Metabolism); err != nil {
-		return fmt.Errorf("environment: %w", err)
+		return TickReport{}, fmt.Errorf("environment: %w", err)
 	}
 
 	generate := w.generate
@@ -57,27 +74,30 @@ func (w *World) Step() error {
 	}
 	intents, err := generate(w.config, snapshot)
 	if err != nil {
-		return fmt.Errorf("intent generation: %w", err)
+		return TickReport{}, fmt.Errorf("intent generation: %w", err)
+	}
+	if !inputs.empty() || anyControlled(snapshot) {
+		intents = mergePlayerIntents(snapshot, intents, playerIntents)
 	}
 
 	if _, err := resolveMovement(w.config, &working, intents.Move, w.rules.Movement); err != nil {
-		return fmt.Errorf("movement: %w", err)
+		return TickReport{}, fmt.Errorf("movement: %w", err)
 	}
 	if _, err := resolveFeeding(&working, intents.Feed, w.rules.Feeding); err != nil {
-		return fmt.Errorf("feeding: %w", err)
+		return TickReport{}, fmt.Errorf("feeding: %w", err)
 	}
 	if _, err := resolveReproduction(w.config, &working, intents.Reproduce, w.rules.Reproduction); err != nil {
-		return fmt.Errorf("reproduction: %w", err)
+		return TickReport{}, fmt.Errorf("reproduction: %w", err)
 	}
 
 	removeDead(&working)
 	working.Tick = w.state.Tick + 1
 	if err := validateState(w.config, working); err != nil {
-		return fmt.Errorf("commit rejected: %w", err)
+		return TickReport{}, fmt.Errorf("commit rejected: %w", err)
 	}
 
 	w.state = working
-	return nil
+	return report, nil
 }
 
 // removeDead physically removes dead creatures and depleted plants from both

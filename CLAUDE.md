@@ -36,7 +36,8 @@ Code:
 | File (`internal/sim`) | Role |
 | --- | --- |
 | `world.go` | `World` (mutex-guarded), `WorldState`, options (`WithRules`, `WithBehavior`, `WithIntentGenerator`), `clone` |
-| `transition.go` | `World.Step`: the tick pipeline and commit |
+| `transition.go` | `World.Step` / `World.StepWith`: the tick pipeline and commit |
+| `inputs.go` | external (player) inputs: joins, releases, player intents, their checks against S_t, `TickReport`, and the merge with generated intents |
 | `environment.go` | aging, plant growth, seeding and sprouting, metabolism |
 | `movement.go`, `feeding.go`, `reproduction.go` | per-phase resolvers; each returns outcomes and rejections |
 | `behavior.go` | `BehaviorRules` and the rule-based intent generator |
@@ -60,7 +61,7 @@ Code:
 
 ## Tick pipeline
 
-`Step` takes the write lock, deep-copies the committed state into a **snapshot** (for intent generation) and a **working** copy (for mutation), then runs: aging, then environment (growth, seeding, sprouting), then metabolism, then intent generation (reads the snapshot S_t, not the post-environment state), then movement, feeding, reproduction, `removeDead`, `Tick+1`, `validateState`, and finally publishes with a single assignment. Any error leaves the committed state untouched.
+`Step` takes the write lock, deep-copies the committed state into a **snapshot** (for intent generation) and a **working** copy (for mutation), then runs: external inputs (`StepWith` only: checked against the snapshot, control changes applied to working), aging, then environment (growth, seeding, sprouting), then metabolism, then intent generation (reads the snapshot S_t, not the post-environment state; generated intents for controlled creatures are dropped and accepted player intents merged in), then movement, feeding, reproduction, `removeDead`, `Tick+1`, `validateState`, and finally publishes with a single assignment. Any error leaves the committed state untouched.
 
 ## Determinism rules (do not break)
 

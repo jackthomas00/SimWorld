@@ -9,6 +9,7 @@ const (
 	DecisionKindPlantSeeding       DecisionKind = 4
 	DecisionKindPlantSprouting     DecisionKind = 5
 	DecisionKindInitialPlacement   DecisionKind = 6
+	DecisionKindJoinAssignment     DecisionKind = 7
 )
 
 const pcgMultiplier uint64 = 6364136223846793005
