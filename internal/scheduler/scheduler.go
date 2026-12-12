@@ -35,6 +35,7 @@ const MaxStepTicks = 100_000
 // Status describes the committed world and the runner's mode.
 type Status struct {
 	ID     string
+	Config sim.WorldConfig
 	Tick   sim.Tick
 	Hash   sim.StateHash
 	Census sim.Census
@@ -181,6 +182,7 @@ func (l *loop) status() Status {
 	state := l.world.State()
 	s := Status{
 		ID:       l.world.ID(),
+		Config:   l.world.Config(),
 		Tick:     state.Tick,
 		Hash:     state.Hash(),
 		Census:   sim.CensusOf(state),

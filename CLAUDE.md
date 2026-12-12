@@ -17,7 +17,7 @@ go run ./cmd/simworld -seeds 3 -width 320 -height 320 -plants 19200 -herbivores 
 go test ./internal/sim -run '^$' -bench 'BenchmarkStep'   # tick, phase and parallel benchmarks (several minutes)
 go run ./cmd/simworld -seeds 1-4 -ticks 1000 -save 'run-{seed}.json'
 go run ./cmd/simworld -resume run-3.json -ticks 1000 -trace
-go run ./cmd/simworld-server -addr localhost:8080   # HTTP control API
+go run ./cmd/simworld-server -addr localhost:8080   # HTTP control API, viewer at http://localhost:8080/
 ```
 
 No external dependencies; standard library only (`go 1.25`). The engine stays that way. Whether the game layer may take a dependency (for WebSockets) is an open decision in [docs/game.md](docs/game.md).
@@ -51,7 +51,7 @@ Code:
 | `parallel.go` | `Parallelism`, `NewParallelBehaviorGenerator`: per-tile intent generation merged into the sequential order |
 | `region.go` | `GridRegions`, `RegionInput`, `HaloWidth`, `GenerateRegion`: intents for one region from its window (region plus halo), the unit of work for distributed workers |
 
-`internal/checkpoint` holds versioned JSON checkpoint files: `Save` is atomic (temp file, fsync, rename, dir fsync), and `Load` validates the state and verifies its hash. `internal/inputlog` stores input logs as JSON Lines (a header, then one record per tick); a torn last line is dropped on load, and when to `Sync` is the caller's choice. `internal/scheduler` runs one goroutine per world that executes every command between ticks; nothing else touches the `World`. `internal/api` is the HTTP layer over it and `cmd/simworld-server` serves it. `cmd/simworld` is the seed-sweep CLI; `-save`/`-resume` write and continue checkpoint files, and `sim.RunWorld` samples on absolute ticks so resumed traces line up with uninterrupted ones.
+`internal/checkpoint` holds versioned JSON checkpoint files: `Save` is atomic (temp file, fsync, rename, dir fsync), and `Load` validates the state and verifies its hash. `internal/inputlog` stores input logs as JSON Lines (a header, then one record per tick); a torn last line is dropped on load, and when to `Sync` is the caller's choice. `internal/scheduler` runs one goroutine per world that executes every command between ticks; nothing else touches the `World`. `internal/api` is the HTTP layer over it and `cmd/simworld-server` serves it. `internal/web` is the browser viewer (one embedded `static/index.html`, canvas with 8x8 pixel-art sprites); it only talks to the API. `cmd/simworld` is the seed-sweep CLI; `-save`/`-resume` write and continue checkpoint files, and `sim.RunWorld` samples on absolute ticks so resumed traces line up with uninterrupted ones.
 
 ## Engine and game
 

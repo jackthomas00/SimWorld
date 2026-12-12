@@ -98,20 +98,22 @@ type censusJSON struct {
 }
 
 type statusJSON struct {
-	ID         string     `json:"id"`
-	Tick       sim.Tick   `json:"tick"`
-	Hash       string     `json:"hash"`
-	Running    bool       `json:"running"`
-	IntervalMS int64      `json:"interval_ms"`
-	UntilTick  sim.Tick   `json:"until_tick,omitempty"`
-	LastError  string     `json:"last_error,omitempty"`
-	Census     censusJSON `json:"census"`
+	ID         string          `json:"id"`
+	Config     sim.WorldConfig `json:"config"`
+	Tick       sim.Tick        `json:"tick"`
+	Hash       string          `json:"hash"`
+	Running    bool            `json:"running"`
+	IntervalMS int64           `json:"interval_ms"`
+	UntilTick  sim.Tick        `json:"until_tick,omitempty"`
+	LastError  string          `json:"last_error,omitempty"`
+	Census     censusJSON      `json:"census"`
 }
 
 func statusOf(st scheduler.Status) statusJSON {
 	c := st.Census
 	return statusJSON{
 		ID:         st.ID,
+		Config:     st.Config,
 		Tick:       st.Tick,
 		Hash:       st.Hash.String(),
 		Running:    st.Running,

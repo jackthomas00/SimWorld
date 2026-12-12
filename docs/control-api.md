@@ -1,6 +1,6 @@
 # Control API
 
-`cmd/simworld-server` serves an HTTP API for creating, running and inspecting worlds. It adds no simulation behavior: a world driven over HTTP passes through exactly the states of a world stepped directly, and its hashes match `cmd/simworld -trace` for the same config and seed.
+`cmd/simworld-server` serves an HTTP API for creating, running and inspecting worlds under `/v1/`, and a browser viewer at `/` (`internal/web`) that draws the grid and drives worlds through this same API. It adds no simulation behavior: a world driven over HTTP passes through exactly the states of a world stepped directly, and its hashes match `cmd/simworld -trace` for the same config and seed.
 
 ```bash
 go run ./cmd/simworld-server -addr localhost:8080
@@ -41,13 +41,15 @@ A failed tick leaves the committed state unchanged (as `Step` guarantees), pause
 A status is:
 
 ```json
-{"id":"demo","tick":100,"hash":"46a7…","running":false,"interval_ms":0,
+{"id":"demo","config":{"width":80,"height":80,"region_width":80,"region_height":80,
+ "initial_plants":1200,"initial_herbivores":320,"initial_predators":48,"seed":3},
+ "tick":100,"hash":"46a7…","running":false,"interval_ms":0,
  "until_tick":1000,"last_error":"…",
  "census":{"plants":1346,"herbivores":3808,"predators":39,
            "plant_energy":40933,"herbivore_energy":116966,"predator_energy":1777}}
 ```
 
-`until_tick` and `last_error` are omitted when unset. `hash` is the canonical state hash (`sim.WorldState.Hash`).
+`config` is the world's `sim.WorldConfig`, so clients can size the grid. `until_tick` and `last_error` are omitted when unset. `hash` is the canonical state hash (`sim.WorldState.Hash`).
 
 ### Creating a world
 
@@ -83,5 +85,5 @@ Errors are `{"error": "..."}`.
 ## Not yet
 
 - Server-side checkpoint storage. Checkpoints are downloaded and uploaded by the client.
-- Streaming updates (WebSockets), and persistence of worlds across server restarts.
+- Streaming updates (WebSockets). The viewer polls `/state` while a world runs, so it samples ticks rather than showing every one, and persistence of worlds across server restarts.
 - Authentication. The server listens on localhost by default.

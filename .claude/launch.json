@@ -1,0 +1,11 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "simworld-server",
+      "runtimeExecutable": "go",
+      "runtimeArgs": ["run", "./cmd/simworld-server", "-addr", "localhost:8080"],
+      "port": 8080
+    }
+  ]
+}

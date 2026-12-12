@@ -118,6 +118,9 @@ func TestCreateStepInspectMatchesDirectRun(t *testing.T) {
 	if st.Tick != ticks || st.Hash != want[ticks] {
 		t.Fatalf("GET: tick %d hash %s", st.Tick, st.Hash)
 	}
+	if st.Config.Width == 0 || st.Config.Height == 0 {
+		t.Fatalf("GET: status has no config: %+v", st.Config)
+	}
 
 	// The state endpoint's entities rebuild exactly the hashed state.
 	var state stateJSON

@@ -1,4 +1,5 @@
-// Command simworld-server serves the control API (see docs/control-api.md).
+// Command simworld-server serves the control API (see docs/control-api.md)
+// under /v1/ and the browser viewer at /.
 //
 //	go run ./cmd/simworld-server -addr localhost:8080
 package main
@@ -16,6 +17,7 @@ import (
 	"time"
 
 	"github.com/jackthomas00/simworld/internal/api"
+	"github.com/jackthomas00/simworld/internal/web"
 )
 
 func main() {
@@ -27,9 +29,12 @@ func main() {
 	}
 
 	srv := api.NewServer()
+	mux := http.NewServeMux()
+	mux.Handle("/v1/", srv.Handler())
+	mux.Handle("/", web.Handler())
 	httpSrv := &http.Server{
 		Addr:              *addr,
-		Handler:           srv.Handler(),
+		Handler:           mux,
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 
@@ -38,7 +43,7 @@ func main() {
 
 	errc := make(chan error, 1)
 	go func() {
-		log.Printf("simworld control API listening on %s", *addr)
+		log.Printf("simworld control API listening on %s (viewer at http://%s/)", *addr, *addr)
 		errc <- httpSrv.ListenAndServe()
 	}()
 
