@@ -1,0 +1,575 @@
+// Package bots runs simulated players against a game server (internal/game)
+// to measure it under load. Bots use only the public HTTP and server-sent
+// events API, with their own copy of the wire types, as any client would.
+//
+// Each bot joins, reads the event stream and keeps one input in flight:
+// after a tick it decides (eat if hungry and a plant is in reach, otherwise
+// step to a random free neighbor), sends the input, and waits for its
+// outcome before deciding again. Optional one-way latency, with jitter, is
+// added to both directions.
+//
+// Bot behavior depends on timing, so runs are not reproducible; the server's
+// recording of a run is, as for any session.
+package bots
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"maps"
+	"math/rand/v2"
+	"net/http"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+)
+
+// Config describes one load run.
+type Config struct {
+	URL      string // the game server, e.g. http://localhost:8090
+	Bots     int
+	Duration time.Duration
+	// Latency is added to each direction: before an input is sent and
+	// before a received event is seen. Jitter adds up to that much more,
+	// uniformly, per message.
+	Latency time.Duration
+	Jitter  time.Duration
+	// Hungry is the energy below which a bot eats when it can.
+	Hungry int64
+	Seed   uint64
+	// Client is used for every request; nil builds one with enough idle
+	// connections for every bot.
+	Client *http.Client
+}
+
+// Report is what one run measured. Latencies are end to end: from the bot
+// deciding an input to it seeing that input's outcome, including both
+// directions of latency and the wait for the tick.
+type Report struct {
+	Bots     int
+	Duration time.Duration
+
+	// TickRate is the rate at which ticks were seen, from the first to the
+	// last tick any bot saw.
+	TickRate float64
+	// MissedTicks are ticks a bot never saw because the server replaced
+	// an unread event with a newer one.
+	MissedTicks uint64
+	TicksSeen   uint64 // summed over bots
+
+	// BytesPerTick is what one bot received per tick seen, on average.
+	BytesPerTick float64
+	// Downstream is the total rate of event bytes to all bots.
+	Downstream float64 // bytes per second
+
+	Inputs   uint64
+	Latency  Percentiles
+	TickLag  map[int]uint64 // ticks from decision to outcome: 1 means the next tick
+	Outcomes map[string]uint64
+	TimedOut uint64 // inputs with no outcome after InputTimeout
+	Deaths   uint64
+	Errors   []string // the first few request errors, if any
+	Failures uint64   // requests that failed
+}
+
+// Percentiles of a duration sample.
+type Percentiles struct {
+	P50, P90, P99, Max time.Duration
+}
+
+// InputTimeout is how long a bot waits for an input's outcome before giving
+// up on it and deciding again.
+const InputTimeout = 3 * time.Second
+
+// Run runs cfg.Bots bots for cfg.Duration and reports what they measured.
+func Run(ctx context.Context, cfg Config) (Report, error) {
+	if cfg.Bots <= 0 || cfg.Duration <= 0 {
+		return Report{}, errors.New("bots: need at least one bot and a positive duration")
+	}
+	if cfg.Hungry == 0 {
+		cfg.Hungry = 30
+	}
+	client := cfg.Client
+	if client == nil {
+		client = &http.Client{Transport: &http.Transport{
+			MaxIdleConns:        cfg.Bots * 2,
+			MaxIdleConnsPerHost: cfg.Bots * 2,
+		}}
+	}
+
+	ctx, cancel := context.WithTimeout(ctx, cfg.Duration)
+	defer cancel()
+	shared := &totals{outcomes: map[string]uint64{}, tickLag: map[int]uint64{}}
+	var wg sync.WaitGroup
+	for i := range cfg.Bots {
+		b := &bot{
+			cfg:    cfg,
+			client: client,
+			rng:    rand.New(rand.NewPCG(cfg.Seed, uint64(i))),
+			totals: shared,
+		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			b.run(ctx)
+		}()
+	}
+	wg.Wait()
+	return shared.report(cfg), nil
+}
+
+// totals collects every bot's measurements.
+type totals struct {
+	mu          sync.Mutex
+	latencies   []time.Duration
+	tickLag     map[int]uint64
+	outcomes    map[string]uint64
+	timedOut    uint64
+	deaths      uint64
+	ticksSeen   uint64
+	missed      uint64
+	bytes       uint64
+	firstTick   uint64
+	firstAt     time.Time
+	lastTick    uint64
+	lastAt      time.Time
+	failures    uint64
+	errors      []string
+	inputs      uint64
+	sawAnyTicks bool
+}
+
+func (t *totals) fail(err error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.failures++
+	if len(t.errors) < 5 {
+		t.errors = append(t.errors, err.Error())
+	}
+}
+
+func (t *totals) report(cfg Config) Report {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	r := Report{
+		Bots:        cfg.Bots,
+		Duration:    cfg.Duration,
+		MissedTicks: t.missed,
+		TicksSeen:   t.ticksSeen,
+		Inputs:      t.inputs,
+		TickLag:     t.tickLag,
+		Outcomes:    t.outcomes,
+		TimedOut:    t.timedOut,
+		Deaths:      t.deaths,
+		Errors:      t.errors,
+		Failures:    t.failures,
+		Downstream:  float64(t.bytes) / cfg.Duration.Seconds(),
+	}
+	if t.ticksSeen > 0 {
+		r.BytesPerTick = float64(t.bytes) / float64(t.ticksSeen)
+	}
+	if span := t.lastAt.Sub(t.firstAt); t.sawAnyTicks && span > 0 {
+		r.TickRate = float64(t.lastTick-t.firstTick) / span.Seconds()
+	}
+	if n := len(t.latencies); n > 0 {
+		slices.Sort(t.latencies)
+		at := func(q float64) time.Duration { return t.latencies[min(n-1, int(q*float64(n)))] }
+		r.Latency = Percentiles{P50: at(0.50), P90: at(0.90), P99: at(0.99), Max: t.latencies[n-1]}
+	}
+	return r
+}
+
+// Wire types: the parts of the game server's events a bot reads.
+
+type tickEvent struct {
+	Tick      uint64     `json:"tick"`
+	Width     int32      `json:"width"`
+	Height    int32      `json:"height"`
+	Creatures []creature `json:"creatures"`
+	Plants    []plant    `json:"plants"`
+}
+
+type creature struct {
+	ID     uint64 `json:"id"`
+	X      int32  `json:"x"`
+	Y      int32  `json:"y"`
+	Energy int64  `json:"energy"`
+}
+
+type plant struct {
+	ID     uint64 `json:"id"`
+	X      int32  `json:"x"`
+	Y      int32  `json:"y"`
+	Energy int64  `json:"energy"`
+}
+
+type youEvent struct {
+	Tick     uint64    `json:"tick"`
+	Creature uint64    `json:"creature"`
+	Outcomes []outcome `json:"outcomes"`
+}
+
+type outcome struct {
+	Input    string `json:"input"`
+	Result   string `json:"result"`
+	Accepted bool   `json:"accepted"`
+}
+
+type position struct {
+	X int32 `json:"x"`
+	Y int32 `json:"y"`
+}
+
+type event struct {
+	name string
+	data []byte
+	at   time.Time // when the bot sees it, latency included
+}
+
+type bot struct {
+	cfg    Config
+	client *http.Client
+	rng    *rand.Rand
+	totals *totals
+	token  string
+
+	creature uint64
+	lastTick uint64
+	tick     []byte // the latest tick event, decoded only when needed
+
+	// The input in flight, if any.
+	pending     string // "move" or "feed"
+	decidedAt   time.Time
+	decidedTick uint64
+}
+
+func (b *bot) delay() time.Duration {
+	d := b.cfg.Latency
+	if b.cfg.Jitter > 0 {
+		d += time.Duration(b.rng.Int64N(int64(b.cfg.Jitter)))
+	}
+	return d
+}
+
+func (b *bot) run(ctx context.Context) {
+	if err := b.join(ctx); err != nil {
+		if ctx.Err() == nil {
+			b.totals.fail(err)
+		}
+		return
+	}
+	defer b.leave()
+
+	events := make(chan event, 64)
+	go b.read(ctx, events)
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case ev, ok := <-events:
+			if !ok {
+				return
+			}
+			if wait := time.Until(ev.at); wait > 0 {
+				select {
+				case <-ctx.Done():
+					return
+				case <-time.After(wait):
+				}
+			}
+			b.handle(ctx, ev)
+		}
+	}
+}
+
+func (b *bot) join(ctx context.Context) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, b.cfg.URL+"/game/join", nil)
+	if err != nil {
+		return err
+	}
+	res, err := b.client.Do(req)
+	if err != nil {
+		return fmt.Errorf("join: %w", err)
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusCreated {
+		return fmt.Errorf("join: status %d", res.StatusCode)
+	}
+	var j struct {
+		Token string `json:"token"`
+	}
+	if err := json.NewDecoder(res.Body).Decode(&j); err != nil {
+		return fmt.Errorf("join: %w", err)
+	}
+	b.token = j.Token
+	return nil
+}
+
+// leave ends the session so repeated runs against one server start clean.
+func (b *bot) leave() {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, b.cfg.URL+"/game/leave", nil)
+	if err != nil {
+		return
+	}
+	req.Header.Set("Authorization", "Bearer "+b.token)
+	if res, err := b.client.Do(req); err == nil {
+		io.Copy(io.Discard, res.Body)
+		res.Body.Close()
+	}
+}
+
+// read parses the event stream and queues each event to be seen after the
+// downstream latency.
+func (b *bot) read(ctx context.Context, out chan<- event) {
+	defer close(out)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, b.cfg.URL+"/game/events?token="+b.token, nil)
+	if err != nil {
+		return
+	}
+	res, err := b.client.Do(req)
+	if err != nil {
+		if ctx.Err() == nil {
+			b.totals.fail(fmt.Errorf("events: %w", err))
+		}
+		return
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		b.totals.fail(fmt.Errorf("events: status %d", res.StatusCode))
+		return
+	}
+	r := bufio.NewReaderSize(res.Body, 64<<10)
+	var name string
+	var data []byte
+	var size int
+	for {
+		line, err := r.ReadBytes('\n')
+		if err != nil {
+			if ctx.Err() == nil && !errors.Is(err, io.EOF) {
+				b.totals.fail(fmt.Errorf("events: %w", err))
+			}
+			return
+		}
+		size += len(line)
+		line = bytes.TrimRight(line, "\n")
+		switch {
+		case len(line) == 0:
+			b.totals.mu.Lock()
+			b.totals.bytes += uint64(size)
+			b.totals.mu.Unlock()
+			ev := event{name: name, data: data, at: time.Now().Add(b.delay())}
+			name, data, size = "", nil, 0
+			select {
+			case out <- ev:
+			case <-ctx.Done():
+				return
+			}
+		case bytes.HasPrefix(line, []byte("event: ")):
+			name = string(line[len("event: "):])
+		case bytes.HasPrefix(line, []byte("data: ")):
+			data = line[len("data: "):]
+		}
+	}
+}
+
+func (b *bot) handle(ctx context.Context, ev event) {
+	switch ev.name {
+	case "tick":
+		// Only the tick number is needed now; the world is decoded when the
+		// bot decides, which is at most once per tick.
+		var head struct {
+			Tick uint64 `json:"tick"`
+		}
+		if err := json.Unmarshal(ev.data, &head); err != nil {
+			b.totals.fail(fmt.Errorf("tick event: %w", err))
+			return
+		}
+		t := b.totals
+		t.mu.Lock()
+		t.ticksSeen++
+		if b.lastTick != 0 && head.Tick > b.lastTick+1 {
+			t.missed += head.Tick - b.lastTick - 1
+		}
+		if !t.sawAnyTicks || head.Tick < t.firstTick {
+			t.firstTick, t.firstAt, t.sawAnyTicks = head.Tick, ev.at, true
+		}
+		if head.Tick >= t.lastTick {
+			t.lastTick, t.lastAt = head.Tick, ev.at
+		}
+		t.mu.Unlock()
+		b.lastTick = head.Tick
+		b.tick = ev.data
+
+	case "you":
+		var y youEvent
+		if err := json.Unmarshal(ev.data, &y); err != nil {
+			b.totals.fail(fmt.Errorf("you event: %w", err))
+			return
+		}
+		b.onYou(ctx, y, ev.at)
+	}
+}
+
+func (b *bot) onYou(ctx context.Context, y youEvent, at time.Time) {
+	t := b.totals
+	t.mu.Lock()
+	if b.creature != 0 && y.Creature != b.creature {
+		t.deaths++
+	}
+	// One result per input kind: a move the server reports as accepted and
+	// then blocked counts as blocked.
+	results := map[string]string{}
+	for _, o := range y.Outcomes {
+		if o.Input == "join" || o.Input == "release" {
+			continue
+		}
+		if _, seen := results[o.Input]; !seen || o.Result == "blocked" {
+			results[o.Input] = o.Result
+		}
+	}
+	for input, result := range results {
+		t.outcomes[input+": "+result]++
+	}
+	_, resolved := results[b.pending]
+	if resolved {
+		t.latencies = append(t.latencies, at.Sub(b.decidedAt))
+		t.tickLag[int(y.Tick-b.decidedTick)]++
+	}
+	if b.pending != "" && !resolved && at.Sub(b.decidedAt) > InputTimeout {
+		t.timedOut++
+		resolved = true
+	}
+	t.mu.Unlock()
+
+	if resolved || y.Creature != b.creature {
+		b.pending = ""
+	}
+	b.creature = y.Creature
+	if b.creature != 0 && b.pending == "" {
+		b.decide(ctx, y.Tick)
+	}
+}
+
+func (b *bot) decide(ctx context.Context, tick uint64) {
+	var w tickEvent
+	if err := json.Unmarshal(b.tick, &w); err != nil {
+		b.totals.fail(fmt.Errorf("tick event: %w", err))
+		return
+	}
+	var me *creature
+	taken := make(map[position]bool, len(w.Creatures))
+	for i, c := range w.Creatures {
+		taken[position{c.X, c.Y}] = true
+		if c.ID == b.creature {
+			me = &w.Creatures[i]
+		}
+	}
+	if me == nil {
+		return // the tick event predates the creature
+	}
+
+	var input any
+	kind := ""
+	if me.Energy < b.cfg.Hungry {
+		var best *plant
+		for i, p := range w.Plants {
+			if abs(p.X-me.X) <= 1 && abs(p.Y-me.Y) <= 1 && p.Energy > 0 && (best == nil || p.Energy > best.Energy) {
+				best = &w.Plants[i]
+			}
+		}
+		if best != nil {
+			kind = "feed"
+			input = map[string]any{"feed": map[string]any{"target": best.ID, "amount": min(3, best.Energy)}}
+		}
+	}
+	if kind == "" {
+		var free []position
+		for dy := int32(-1); dy <= 1; dy++ {
+			for dx := int32(-1); dx <= 1; dx++ {
+				p := position{me.X + dx, me.Y + dy}
+				if (dx != 0 || dy != 0) && p.X >= 0 && p.Y >= 0 && p.X < w.Width && p.Y < w.Height && !taken[p] {
+					free = append(free, p)
+				}
+			}
+		}
+		if len(free) == 0 {
+			return // boxed in: try again next tick
+		}
+		kind = "move"
+		input = map[string]any{"move": free[b.rng.IntN(len(free))]}
+	}
+
+	body, _ := json.Marshal(input)
+	b.pending, b.decidedAt, b.decidedTick = kind, time.Now(), tick
+	b.totals.mu.Lock()
+	b.totals.inputs++
+	b.totals.mu.Unlock()
+	delay := b.delay()
+	go func() {
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(delay):
+		}
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, b.cfg.URL+"/game/input", bytes.NewReader(body))
+		if err != nil {
+			return
+		}
+		req.Header.Set("Authorization", "Bearer "+b.token)
+		req.Header.Set("Content-Type", "application/json")
+		res, err := b.client.Do(req)
+		if err != nil {
+			if ctx.Err() == nil {
+				b.totals.fail(fmt.Errorf("input: %w", err))
+			}
+			return
+		}
+		io.Copy(io.Discard, res.Body)
+		res.Body.Close()
+		// 409: the creature died before the input arrived. The bot learns
+		// that from the next you event.
+		if res.StatusCode != http.StatusAccepted && res.StatusCode != http.StatusConflict {
+			b.totals.fail(fmt.Errorf("input: status %d", res.StatusCode))
+		}
+	}()
+}
+
+func abs(v int32) int32 {
+	if v < 0 {
+		return -v
+	}
+	return v
+}
+
+// Summary formats the report as a few readable lines.
+func (r Report) Summary() string {
+	var sb strings.Builder
+	fmt.Fprintf(&sb, "bots %d for %s: %.2f ticks/s seen, %d missed of %d seen\n", r.Bots, r.Duration, r.TickRate, r.MissedTicks, r.TicksSeen)
+	fmt.Fprintf(&sb, "downstream: %.1f KB per bot per tick, %.2f MB/s in all\n", r.BytesPerTick/1e3, r.Downstream/1e6)
+	fmt.Fprintf(&sb, "inputs %d: latency p50 %s p90 %s p99 %s max %s, %d timed out\n",
+		r.Inputs, r.Latency.P50.Round(time.Millisecond), r.Latency.P90.Round(time.Millisecond),
+		r.Latency.P99.Round(time.Millisecond), r.Latency.Max.Round(time.Millisecond), r.TimedOut)
+	lags := slices.Sorted(maps.Keys(r.TickLag))
+	var parts []string
+	for _, l := range lags {
+		parts = append(parts, fmt.Sprintf("%d:%d", l, r.TickLag[l]))
+	}
+	fmt.Fprintf(&sb, "ticks to outcome (1 = made the next tick): %s\n", strings.Join(parts, " "))
+	keys := slices.Sorted(maps.Keys(r.Outcomes))
+	parts = parts[:0]
+	for _, k := range keys {
+		parts = append(parts, fmt.Sprintf("%s %d", k, r.Outcomes[k]))
+	}
+	fmt.Fprintf(&sb, "outcomes: %s; deaths %d\n", strings.Join(parts, ", "), r.Deaths)
+	if r.Failures > 0 {
+		fmt.Fprintf(&sb, "request failures %d, first: %s\n", r.Failures, strings.Join(r.Errors, "; "))
+	}
+	return sb.String()
+}

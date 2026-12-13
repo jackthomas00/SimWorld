@@ -19,7 +19,6 @@ import (
 	"time"
 
 	"github.com/jackthomas00/simworld/internal/game"
-	"github.com/jackthomas00/simworld/internal/sim"
 )
 
 func main() {
@@ -43,7 +42,7 @@ func main() {
 		*dir = "game-data/" + time.Now().Format("20060102-150405")
 	}
 
-	world, err := newWorld(*seed, int32(*size))
+	world, err := game.DefaultWorld(*seed, int32(*size))
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -89,18 +88,4 @@ func main() {
 		log.Printf("close input log: %v", err)
 	}
 	log.Printf("world stopped at tick %d; session recorded in %s", world.Tick(), *dir)
-}
-
-// newWorld is the default ecosystem on a size x size grid, with populations
-// scaled from DefaultExperiment's densities.
-func newWorld(seed uint64, size int32) (*sim.World, error) {
-	e := sim.DefaultExperiment()
-	config := e.Config
-	scale := func(n int) int { return n * int(size) * int(size) / int(config.Width*config.Height) }
-	config.InitialPlants = scale(config.InitialPlants)
-	config.InitialHerbivores = scale(config.InitialHerbivores)
-	config.InitialPredators = scale(config.InitialPredators)
-	config.Width, config.Height, config.RegionWidth, config.RegionHeight = size, size, size, size
-	config.Seed = seed
-	return sim.NewPopulatedWorld(fmt.Sprintf("game-seed-%d", seed), config, e.Initial, sim.WithRules(e.Rules), sim.WithBehavior(e.Behavior))
 }

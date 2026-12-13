@@ -83,6 +83,7 @@ const maxInputBytes = 4 << 10
 //	GET  /game/session   this session's player and creature (bearer token),
 //	                     or 401 once it has ended
 //	GET  /game/state     the latest tick, as JSON
+//	GET  /game/stats     the server's running totals (see Stats)
 //	GET  /               the browser client
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
@@ -93,6 +94,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /game/leave", s.handleLeave)
 	mux.HandleFunc("GET /game/events", s.handleEvents)
 	mux.HandleFunc("GET /game/state", s.handleState)
+	mux.HandleFunc("GET /game/stats", s.handleStats)
 	return mux
 }
 
@@ -204,9 +206,9 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnauthorized, errNoSession)
 		return
 	}
-	sub := &subscriber{s: ses, ch: make(chan []byte, 1)}
+	sub := &subscriber{s: ses, ch: make(chan push, 1)}
 	// Start with the latest tick, so a reloaded page has the world at once.
-	sub.ch <- append(append([]byte(nil), s.frame...), youEvent(ses, s.frameTick)...)
+	sub.ch <- push{s.frame, youEvent(ses, s.frameTick)}
 	s.subs[sub] = struct{}{}
 	ses.streams++
 	s.mu.Unlock()
@@ -230,7 +232,10 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 			if !open {
 				return // the session ended
 			}
-			if _, err := w.Write(b); err != nil {
+			if _, err := w.Write(b.frame); err != nil {
+				return
+			}
+			if _, err := w.Write(b.you); err != nil {
 				return
 			}
 			flusher.Flush()

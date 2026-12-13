@@ -99,10 +99,44 @@ G1 comes before milestone 5 step 2. The two are independent: milestone 5 changes
      - Players die often. A controlled creature with no input stands still, predators catch it, and the random assignment can hand out an old herbivore or a 5-energy newborn. Over 700 ticks the two players re-joined five times.
      - On the 40x40 default the predators boomed (423 against 165 herbivores at tick 700), which makes the previous point worse.
 
+## Load tests
+
+`cmd/simworld-bots` runs simulated players (`internal/game/bots`) against the game server, either a running one (`-url`) or a fresh in-process server per run. Each bot joins, reads the event stream and keeps one input in flight: after a tick it eats if hungry and a plant is in reach, otherwise steps to a random free neighbor, and waits for that input's outcome before deciding again. `-latency` and `-jitter` add delay in each direction. Latency is measured end to end, from the bot deciding to it seeing the outcome. The server reports its side at `GET /game/stats`: time per tick spent stepping, persisting and pushing, late ticks, and events dropped for slow readers.
+
+```bash
+go run ./cmd/simworld-bots -hz 2,5,10 -bots 10,100,300,1000 -ticks 100
+go run ./cmd/simworld-bots -hz 5,10 -bots 100 -ticks 150 -latency 40ms -jitter 80ms
+```
+
+### First results (2026-12-12)
+
+The setup: the default 40x40 world (seed 3), each run covering ticks 0 to 100, with the server and the bots in one process on a 16-thread Threadripper 3960X over loopback. "Missed a tick" counts inputs whose outcome came two or more ticks after the decision.
+
+| Tick rate | Bots | Latency (one way) | KB/bot/tick | MB/s out | p50 | p99 | Missed a tick | Step µs | Push µs | Late ticks |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 2 Hz | 10 | 0 | 56.9 | 1.1 | 496 ms | 499 ms | 0% | 1630 | 520 | 0 |
+| 2 Hz | 1000 | 0 | 51.0 | 101.9 | 498 ms | 538 ms | 0% | 1249 | 1786 | 0 |
+| 5 Hz | 10 | 0 | 55.6 | 2.8 | 197 ms | 199 ms | 0% | 1401 | 401 | 0 |
+| 5 Hz | 300 | 0 | 51.1 | 76.7 | 198 ms | 214 ms | 0% | 1013 | 872 | 0 |
+| 5 Hz | 1000 | 0 | 51.0 | 254.8 | 198 ms | 238 ms | 0% | 1235 | 2053 | 0 |
+| 10 Hz | 10 | 0 | 56.4 | 5.6 | 97 ms | 99 ms | 0% | 1415 | 458 | 0 |
+| 10 Hz | 300 | 0 | 51.0 | 153.0 | 97 ms | 114 ms | 0% | 1044 | 773 | 0 |
+| 10 Hz | 1000 | 0 | 51.0 | 510.0 | 97 ms | 142 ms | 0% | 1218 | 2071 | 0 |
+| 5 Hz | 100 | 40–120 ms | 54.8 | 27.4 | 203 ms | 414 ms | 26% | 983 | 488 | 0 |
+| 10 Hz | 100 | 40–120 ms | 55.3 | 55.2 | 202 ms | 313 ms | 99.8% | 973 | 525 | 0 |
+
+What this says:
+
+- **Bandwidth is the limit, not the server.** At 1000 bots and 10 Hz the server spends about 3.5 ms of each 100 ms tick, with no late ticks and no dropped events. But each player receives the whole world, about 51 KB a tick: about 4 Mbit/s per player at 10 Hz, and 510 MB/s for 1000 players. Loopback carries that; a real uplink does not. That is the case for interest management, the next item below.
+- **A player who reacts to what they see waits a full tick, not half of one.** A bot decides right after a tick arrives, so its input waits nearly the whole interval for the next tick: the median is the tick interval at every load. Tick rate sets the floor on latency directly.
+- **Under real latency, a faster tick rate stops helping.** With 40–120 ms each way, a decision plus its input takes more than 100 ms to reach the server, so at 10 Hz almost every input misses the next tick and the median is the same 200 ms as at 5 Hz. Past the point where a tick is shorter than the round trip, more ticks only cost bandwidth.
+- **Copying cost was the first hot spot.** The server first copied the shared tick event once per subscriber while holding its lock. Push time at 300 bots and 10 Hz was 5.1 ms; sending the shared event uncopied made it 0.8 ms.
+- Caveats: the bots and the server share one machine, so p99 at 1000 bots partly measures the bots' own JSON decoding. Bots only step to cells they see as free, so the blocked-move rate here is not the playtest's.
+
 ## Later, roughly in order
 
 - **Interest management.** Send each player only the window around their creature, as deltas against what they already have.
-- **Bot clients and load tests.** Many simulated players with injected latency, to put numbers in the tradeoffs table.
+- **Bot clients and load tests.** Done for G1; see [Load tests](#load-tests). Next: run the bots on another machine than the server, and measure interest management against the full-world baseline above.
 - **Persistence of player data** outside world snapshots: accounts, and which creature or progress belongs to whom.
 - **Auth and rate limiting** on the game server.
 - **Region crossings** once milestone 5 distributes intent generation: a player's creature moving between workers mid-session.

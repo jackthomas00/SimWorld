@@ -69,6 +69,7 @@ type Server struct {
 	subs       map[*subscriber]struct{}
 	frame      []byte   // the latest tick event, sent to new subscribers
 	frameTick  sim.Tick // the tick frame shows
+	stats      Stats
 }
 
 type session struct {
@@ -92,7 +93,13 @@ type session struct {
 
 type subscriber struct {
 	s  *session
-	ch chan []byte
+	ch chan push
+}
+
+// push is what a subscriber is sent after a tick: the tick event, shared by
+// every subscriber and never copied, and the subscriber's own you event.
+type push struct {
+	frame, you []byte
 }
 
 // New starts serving w. The world must be checkpointable (built with
@@ -150,10 +157,15 @@ func (s *Server) Run(ctx context.Context, interval time.Duration) error {
 		select {
 		case <-ctx.Done():
 			return s.Close()
-		case <-t.C:
+		case due := <-t.C:
 			if err := s.Tick(); err != nil {
 				s.Close()
 				return err
+			}
+			if time.Since(due) > interval {
+				s.mu.Lock()
+				s.stats.LateTicks++
+				s.mu.Unlock()
 			}
 		}
 	}
@@ -172,10 +184,12 @@ func (s *Server) Tick() error {
 	inputs := s.collectInputs()
 	s.mu.Unlock()
 
+	start := time.Now()
 	rec, report, err := s.world.StepRecorded(inputs)
 	if err != nil {
 		return fmt.Errorf("game: tick %d: %w", s.world.Tick(), err)
 	}
+	stepped := time.Now()
 	if err := s.log.Append(rec); err != nil {
 		return fmt.Errorf("game: %w", err)
 	}
@@ -195,6 +209,8 @@ func (s *Server) Tick() error {
 		}
 	}
 
+	persisted := time.Now()
+
 	state := s.world.State()
 	frame, err := tickEvent(s.world.Config(), state, rec.Hash)
 	if err != nil {
@@ -206,8 +222,15 @@ func (s *Server) Tick() error {
 	s.applyReport(report, state)
 	s.frame, s.frameTick = frame, tick
 	for sub := range s.subs {
-		sub.send(append(append([]byte(nil), frame...), youEvent(sub.s, tick)...))
+		if !sub.send(push{frame, youEvent(sub.s, tick)}) {
+			s.stats.DroppedEvents++
+		}
 	}
+	s.stats.Ticks++
+	s.stats.Step.add(micros(stepped.Sub(start)))
+	s.stats.Persist.add(micros(persisted.Sub(stepped)))
+	s.stats.Push.add(micros(time.Since(persisted)))
+	s.stats.FrameBytes.add(int64(len(frame)))
 	return nil
 }
 
@@ -316,11 +339,12 @@ func (s *Server) applyReport(report sim.TickReport, state sim.WorldState) {
 }
 
 // send delivers an event without ever blocking the tick: a subscriber that
-// has not read the previous event loses it and gets this one instead.
-func (sub *subscriber) send(b []byte) {
+// has not read the previous event loses it and gets this one instead. It
+// reports whether nothing was lost.
+func (sub *subscriber) send(b push) bool {
 	select {
 	case sub.ch <- b:
-		return
+		return true
 	default:
 	}
 	select {
@@ -328,6 +352,7 @@ func (sub *subscriber) send(b []byte) {
 	default:
 	}
 	sub.ch <- b
+	return false
 }
 
 // moveBlocked is the outcome of a move that passed the input checks but did
