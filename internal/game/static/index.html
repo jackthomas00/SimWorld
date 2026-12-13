@@ -99,7 +99,7 @@
   </section>
 
   <section>
-    <h2>Players · tick <span id="tick">–</span></h2>
+    <h2>Players nearby · tick <span id="tick">–</span></h2>
     <div class="players" id="players"></div>
   </section>
 
@@ -147,7 +147,10 @@ for (const [name, rows] of Object.entries(SPRITES)) {
   SPR[name] = buildSprite(rows, false);
   SPR[name + "Flip"] = buildSprite(rows, true);
 }
-const plantSprite = (p) => p.energy >= 17 ? SPR.plantBig : p.energy >= 10 ? SPR.plantMid : SPR.plantSmall;
+// Plants near you come with their energy; farther ones only with a growth
+// stage (0 to 2), which is all drawing needs. See internal/game/view.go.
+const stageOf = (p) => p.energy !== undefined ? (p.energy >= 17 ? 2 : p.energy >= 10 ? 1 : 0) : p.stage;
+const plantSprite = (p) => [SPR.plantSmall, SPR.plantMid, SPR.plantBig][stageOf(p)];
 
 // ---------- Game API ----------
 const KIND_PREDATOR = 3; // sim.EntityKind
@@ -157,8 +160,11 @@ const TOKEN_KEY = "simworld-game-token"; // sessionStorage: one session per tab,
 
 let token = sessionStorage.getItem(TOKEN_KEY);
 let me = { player: 0, creature: 0 };
-let world = null;              // the latest tick event
+// The server sends only a window around your creature: whole on a stream's
+// first event, then just what changed. These hold the window as rebuilt.
+let world = null;              // the latest tick: tick, width, height, view
 let creatures = new Map();     // id -> creature
+let plants = new Map();        // id -> plant
 let facing = new Map();        // id -> {x, flip}
 let queuedMove = null;         // where we asked to move this tick
 let es = null;
@@ -221,17 +227,17 @@ async function connect() {
 }
 
 function onTick(t) {
-  world = t;
-  const next = new Map(), nextFacing = new Map();
+  world = { tick: t.tick, width: t.width, height: t.height, view: t.view };
+  if (t.full) { creatures = new Map(); plants = new Map(); }
+  for (const id of t.removed || []) { creatures.delete(id); plants.delete(id); facing.delete(id); }
+  for (const p of t.plants) plants.set(p.id, p);
   for (const c of t.creatures) {
-    next.set(c.id, c);
+    creatures.set(c.id, c);
     const prev = facing.get(c.id);
     let flip = prev ? prev.flip : c.id % 2 === 0;
     if (prev && c.x !== prev.x) flip = c.x < prev.x;
-    nextFacing.set(c.id, { x: c.x, flip });
+    facing.set(c.id, { x: c.x, flip });
   }
-  creatures = next;
-  facing = nextFacing;
   queuedMove = null;
   render();
   updatePanel();
@@ -283,7 +289,7 @@ function eat() {
   if (!c) return;
   const from = queuedMove || c;
   let best = null;
-  for (const p of world.plants) {
+  for (const p of plants.values()) {
     if (Math.abs(p.x - from.x) <= 1 && Math.abs(p.y - from.y) <= 1 && p.energy > 0 && (!best || p.energy > best.energy)) best = p;
   }
   if (!best) { note("Nothing to eat within reach.", true); return; }
@@ -365,23 +371,29 @@ function buildBackground(w, h) {
   return c;
 }
 
+// The canvas shows the window the server sends, with your creature in the
+// middle; cells past the world's edge are drawn dark.
 function render() {
   if (!world) return;
-  const { width, height } = world;
+  const { width, height, view } = world;
+  const vw = view.x1 - view.x0 + 1, vh = view.y1 - view.y0 + 1;
   const main = document.querySelector("main");
-  cell = Math.max(4, Math.floor(Math.min((main.clientWidth - 32) / width, (main.clientHeight - 32) / height)));
-  const dpr = window.devicePixelRatio || 1, pw = width * cell, ph = height * cell;
+  cell = Math.max(4, Math.floor(Math.min((main.clientWidth - 32) / vw, (main.clientHeight - 32) / vh)));
+  const dpr = window.devicePixelRatio || 1, pw = vw * cell, ph = vh * cell;
   if (grid.width !== pw * dpr || grid.height !== ph * dpr) {
     grid.width = pw * dpr; grid.height = ph * dpr;
     grid.style.width = pw + "px"; grid.style.height = ph + "px";
   }
-  gctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  // World coordinates from here on: cell (view.x0, view.y0) is the top left.
+  gctx.setTransform(dpr, 0, 0, dpr, -view.x0 * cell * dpr, -view.y0 * cell * dpr);
   gctx.imageSmoothingEnabled = false;
-  if (!background || background.width !== width) background = buildBackground(width, height);
-  gctx.drawImage(background, 0, 0, pw, ph);
+  gctx.fillStyle = "#3a3630";
+  gctx.fillRect(view.x0 * cell, view.y0 * cell, pw, ph);
+  if (!background || background.width !== width || background.height !== height) background = buildBackground(width, height);
+  gctx.drawImage(background, 0, 0, width * cell, height * cell);
 
   const pad = cell >= 8 ? Math.round(cell / 10) : 0, size = cell - pad * 2;
-  for (const p of world.plants) gctx.drawImage(plantSprite(p), p.x * cell + pad, p.y * cell + pad, size, size);
+  for (const p of plants.values()) gctx.drawImage(plantSprite(p), p.x * cell + pad, p.y * cell + pad, size, size);
 
   const styles = getComputedStyle(document.documentElement);
   const meColor = styles.getPropertyValue("--me").trim(), otherColor = styles.getPropertyValue("--other").trim();
@@ -393,9 +405,9 @@ function render() {
     gctx.fillStyle = meColor + "22";
     gctx.fillRect((r.x - 1) * cell, (r.y - 1) * cell, cell * 3, cell * 3);
   }
-  for (const c of world.creatures) {
+  for (const c of creatures.values()) {
     const f = facing.get(c.id), base = c.kind === KIND_PREDATOR ? "predator" : "herbivore";
-    gctx.globalAlpha = c.energy < 5 ? 0.55 : 1;
+    gctx.globalAlpha = c.weak || c.energy < 5 ? 0.55 : 1;
     gctx.drawImage(SPR[f && f.flip ? base + "Flip" : base], c.x * cell + pad, c.y * cell + pad, size, size);
     gctx.globalAlpha = 1;
     if (c.controller) {
@@ -440,10 +452,11 @@ function updatePanel() {
     $("where").innerHTML = "&nbsp;";
     if (token && es) banner(hadCreature ? "Your herbivore died. Waiting for a free one…" : "Waiting for a free herbivore…");
   }
-  const players = world.creatures.filter((x) => x.controller).sort((a, b) => a.controller - b.controller);
+  // Only players inside your window are known, and only your own energy.
+  const players = [...creatures.values()].filter((x) => x.controller).sort((a, b) => a.controller - b.controller);
   $("players").innerHTML = players.length
-    ? players.map((x) => `<span class="${x.controller === me.player ? "me" : ""}">P${x.controller} · ${x.energy}</span>`).join("")
-    : '<span class="muted" style="background:none;color:var(--muted);padding:0">nobody yet</span>';
+    ? players.map((x) => `<span class="${x.controller === me.player ? "me" : ""}">P${x.controller}${x.energy !== undefined ? " · " + x.energy : ""}</span>`).join("")
+    : '<span class="muted" style="background:none;color:var(--muted);padding:0">nobody in sight</span>';
 }
 
 function banner(text) {

@@ -21,6 +21,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/jackthomas00/simworld/internal/checkpoint"
@@ -52,6 +53,13 @@ type Options struct {
 	// closed tab would hold a creature, and re-join after every death,
 	// forever. Zero means 150 (30 seconds at 5 ticks a second).
 	IdleTicks int
+	// ViewRadius is how far from a player's creature their window reaches
+	// (see view.go). Zero means DefaultViewRadius; negative sends the
+	// whole world.
+	ViewRadius int
+	// FullUpdates sends each player their whole window every tick rather
+	// than what changed in it. It exists to measure what changes save.
+	FullUpdates bool
 }
 
 // Server runs one world for its players.
@@ -67,9 +75,14 @@ type Server struct {
 	sessions   map[string]*session // by token
 	nextPlayer sim.PlayerID
 	subs       map[*subscriber]struct{}
-	frame      []byte   // the latest tick event, sent to new subscribers
-	frameTick  sim.Tick // the tick frame shows
+	view       *tickView // the latest tick, which new subscribers start from
+	frameTick  sim.Tick  // the tick view shows
 	stats      Stats
+
+	// Updated by stream goroutines as they encode and send events.
+	eventsSent  atomic.Uint64
+	eventBytes  atomic.Uint64
+	encodeNanos atomic.Uint64
 }
 
 type session struct {
@@ -96,10 +109,13 @@ type subscriber struct {
 	ch chan push
 }
 
-// push is what a subscriber is sent after a tick: the tick event, shared by
-// every subscriber and never copied, and the subscriber's own you event.
+// push is what a subscriber is sent after a tick: the tick's view, shared
+// by every subscriber, the creature whose window to cut from it, and the
+// subscriber's own you event.
 type push struct {
-	frame, you []byte
+	view     *tickView
+	creature sim.EntityID
+	you      []byte
 }
 
 // New starts serving w. The world must be checkpointable (built with
@@ -113,6 +129,9 @@ func New(w *sim.World, opts Options) (*Server, error) {
 	}
 	if opts.IdleTicks <= 0 {
 		opts.IdleTicks = 150
+	}
+	if opts.ViewRadius == 0 {
+		opts.ViewRadius = DefaultViewRadius
 	}
 	if err := os.MkdirAll(opts.Dir, 0o755); err != nil {
 		return nil, fmt.Errorf("game: %w", err)
@@ -139,11 +158,7 @@ func New(w *sim.World, opts Options) (*Server, error) {
 	}
 	state := w.State()
 	s.frameTick = state.Tick
-	s.frame, err = tickEvent(w.Config(), state, state.Hash())
-	if err != nil {
-		log.Close()
-		return nil, err
-	}
+	s.view = newTickView(w.Config(), state, state.Hash())
 	return s, nil
 }
 
@@ -212,25 +227,23 @@ func (s *Server) Tick() error {
 	persisted := time.Now()
 
 	state := s.world.State()
-	frame, err := tickEvent(s.world.Config(), state, rec.Hash)
-	if err != nil {
-		return err
-	}
+	view := newTickView(s.world.Config(), state, rec.Hash)
+	built := time.Now()
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.applyReport(report, state)
-	s.frame, s.frameTick = frame, tick
+	s.view, s.frameTick = view, tick
 	for sub := range s.subs {
-		if !sub.send(push{frame, youEvent(sub.s, tick)}) {
+		if !sub.send(push{view, sub.s.creature, youEvent(sub.s, tick)}) {
 			s.stats.DroppedEvents++
 		}
 	}
 	s.stats.Ticks++
 	s.stats.Step.add(micros(stepped.Sub(start)))
 	s.stats.Persist.add(micros(persisted.Sub(stepped)))
-	s.stats.Push.add(micros(time.Since(persisted)))
-	s.stats.FrameBytes.add(int64(len(frame)))
+	s.stats.Build.add(micros(built.Sub(persisted)))
+	s.stats.Push.add(micros(time.Since(built)))
 	return nil
 }
 
@@ -380,9 +393,8 @@ func (s *Server) session(token string) (*session, bool) {
 	return ses, ok && !ses.leaving
 }
 
-// tickEvent encodes the shared part of a tick's push: the whole world, as G1
-// sends it to every player.
-func tickEvent(config sim.WorldConfig, state sim.WorldState, hash sim.StateHash) ([]byte, error) {
+// worldJSON encodes the whole world, for GET /game/state.
+func worldJSON(config sim.WorldConfig, state sim.WorldState, hash sim.StateHash) ([]byte, error) {
 	t := tickJSON{
 		Tick:      state.Tick,
 		Hash:      hash.String(),
@@ -403,7 +415,7 @@ func tickEvent(config sim.WorldConfig, state sim.WorldState, hash sim.StateHash)
 	if err != nil {
 		return nil, fmt.Errorf("game: encode tick: %w", err)
 	}
-	return sseEvent("tick", data), nil
+	return data, nil
 }
 
 // youEvent encodes the per-player part of a tick's push.

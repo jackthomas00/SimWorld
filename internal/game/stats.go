@@ -14,17 +14,21 @@ type Stats struct {
 	// late runs below its rate instead of falling ever further behind.
 	LateTicks uint64 `json:"late_ticks"`
 
-	// Each tick in three parts: the engine step, writing the log and any
-	// checkpoint, and encoding and handing events to every subscriber.
+	// Each tick in four parts: the engine step, writing the log and any
+	// checkpoint, building the tick's view (view.go), and handing it to
+	// every subscriber.
 	Step    Timing `json:"step_us"`
 	Persist Timing `json:"persist_us"`
+	Build   Timing `json:"build_us"`
 	Push    Timing `json:"push_us"`
 
-	// FrameBytes is the size of the shared tick event, which every
-	// subscriber receives each tick along with a small per-player event.
-	FrameBytes  Timing `json:"frame_bytes"`
-	Sessions    int    `json:"sessions"`
-	Subscribers int    `json:"subscribers"`
+	// Each stream cuts and encodes its own events outside the tick.
+	EventsSent  uint64  `json:"events_sent"`
+	EventBytes  float64 `json:"event_bytes"` // mean size of a tick event
+	EncodeMicro float64 `json:"encode_us"`   // mean time to encode one
+
+	Sessions    int `json:"sessions"`
+	Subscribers int `json:"subscribers"`
 	// DroppedEvents counts tick events a subscriber had not read by the
 	// next tick, replaced by the newer one.
 	DroppedEvents uint64 `json:"dropped_events"`
@@ -56,6 +60,11 @@ func (s *Server) Stats() Stats {
 	st := s.stats
 	st.Sessions = len(s.sessions)
 	st.Subscribers = len(s.subs)
+	if n := s.eventsSent.Load(); n > 0 {
+		st.EventsSent = n
+		st.EventBytes = float64(s.eventBytes.Load()) / float64(n)
+		st.EncodeMicro = float64(s.encodeNanos.Load()) / float64(n) / 1e3
+	}
 	return st
 }
 

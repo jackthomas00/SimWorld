@@ -186,26 +186,32 @@ func (t *totals) report(cfg Config) Report {
 
 // Wire types: the parts of the game server's events a bot reads.
 
+// tickEvent is a window: whole on a stream's first event (Full), and after
+// that only what changed. Energy is exact only for the bot's own creature
+// and plants near it; elsewhere the server sends coarse values a bot does
+// not need.
 type tickEvent struct {
 	Tick      uint64     `json:"tick"`
 	Width     int32      `json:"width"`
 	Height    int32      `json:"height"`
+	Full      bool       `json:"full"`
 	Creatures []creature `json:"creatures"`
 	Plants    []plant    `json:"plants"`
+	Removed   []uint64   `json:"removed"`
 }
 
 type creature struct {
 	ID     uint64 `json:"id"`
 	X      int32  `json:"x"`
 	Y      int32  `json:"y"`
-	Energy int64  `json:"energy"`
+	Energy *int64 `json:"energy"`
 }
 
 type plant struct {
 	ID     uint64 `json:"id"`
 	X      int32  `json:"x"`
 	Y      int32  `json:"y"`
-	Energy int64  `json:"energy"`
+	Energy *int64 `json:"energy"`
 }
 
 type youEvent struct {
@@ -240,7 +246,10 @@ type bot struct {
 
 	creature uint64
 	lastTick uint64
-	tick     []byte // the latest tick event, decoded only when needed
+	// What the bot knows of the world: its window, kept from events.
+	width, height int32
+	creatures     map[uint64]creature
+	plants        map[uint64]plant
 
 	// The input in flight, if any.
 	pending     string // "move" or "feed"
@@ -382,15 +391,12 @@ func (b *bot) read(ctx context.Context, out chan<- event) {
 func (b *bot) handle(ctx context.Context, ev event) {
 	switch ev.name {
 	case "tick":
-		// Only the tick number is needed now; the world is decoded when the
-		// bot decides, which is at most once per tick.
-		var head struct {
-			Tick uint64 `json:"tick"`
-		}
+		var head tickEvent
 		if err := json.Unmarshal(ev.data, &head); err != nil {
 			b.totals.fail(fmt.Errorf("tick event: %w", err))
 			return
 		}
+		b.apply(head)
 		t := b.totals
 		t.mu.Lock()
 		t.ticksSeen++
@@ -405,7 +411,6 @@ func (b *bot) handle(ctx context.Context, ev event) {
 		}
 		t.mu.Unlock()
 		b.lastTick = head.Tick
-		b.tick = ev.data
 
 	case "you":
 		var y youEvent
@@ -457,36 +462,49 @@ func (b *bot) onYou(ctx context.Context, y youEvent, at time.Time) {
 	}
 }
 
+// apply updates the bot's picture of its window from one event.
+func (b *bot) apply(e tickEvent) {
+	if e.Full || b.creatures == nil {
+		b.creatures, b.plants = map[uint64]creature{}, map[uint64]plant{}
+	}
+	b.width, b.height = e.Width, e.Height
+	for _, id := range e.Removed {
+		delete(b.creatures, id)
+		delete(b.plants, id)
+	}
+	for _, c := range e.Creatures {
+		b.creatures[c.ID] = c
+	}
+	for _, p := range e.Plants {
+		b.plants[p.ID] = p
+	}
+}
+
 func (b *bot) decide(ctx context.Context, tick uint64) {
-	var w tickEvent
-	if err := json.Unmarshal(b.tick, &w); err != nil {
-		b.totals.fail(fmt.Errorf("tick event: %w", err))
-		return
+	mine, ok := b.creatures[b.creature]
+	if !ok || mine.Energy == nil {
+		return // the window predates the creature
 	}
-	var me *creature
-	taken := make(map[position]bool, len(w.Creatures))
-	for i, c := range w.Creatures {
+	me := &mine
+	taken := make(map[position]bool, len(b.creatures))
+	for _, c := range b.creatures {
 		taken[position{c.X, c.Y}] = true
-		if c.ID == b.creature {
-			me = &w.Creatures[i]
-		}
 	}
-	if me == nil {
-		return // the tick event predates the creature
-	}
+	w := struct{ Width, Height int32 }{b.width, b.height}
 
 	var input any
 	kind := ""
-	if me.Energy < b.cfg.Hungry {
+	if *me.Energy < b.cfg.Hungry {
 		var best *plant
-		for i, p := range w.Plants {
-			if abs(p.X-me.X) <= 1 && abs(p.Y-me.Y) <= 1 && p.Energy > 0 && (best == nil || p.Energy > best.Energy) {
-				best = &w.Plants[i]
+		for _, p := range b.plants {
+			if abs(p.X-me.X) <= 1 && abs(p.Y-me.Y) <= 1 && p.Energy != nil && *p.Energy > 0 &&
+				(best == nil || *p.Energy > *best.Energy || *p.Energy == *best.Energy && p.ID < best.ID) {
+				best = &p
 			}
 		}
 		if best != nil {
 			kind = "feed"
-			input = map[string]any{"feed": map[string]any{"target": best.ID, "amount": min(3, best.Energy)}}
+			input = map[string]any{"feed": map[string]any{"target": best.ID, "amount": min(3, *best.Energy)}}
 		}
 	}
 	if kind == "" {

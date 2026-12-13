@@ -1,0 +1,289 @@
+package game
+
+import (
+	"slices"
+	"strconv"
+
+	"github.com/jackthomas00/simworld/internal/sim"
+)
+
+// Interest management: each player is sent only the window around their
+// creature, and after the first event of a stream only what changed in it.
+//
+// Once per tick the server builds a tickView, an immutable index of the
+// committed state with every entity's JSON already encoded. Each stream's
+// goroutine then cuts its window from the view and diffs it against what
+// that stream last sent. The work happens outside the tick and in parallel
+// across streams, and a stream that skipped ticks (see subscriber.send)
+// still diffs correctly, because it diffs against what it actually sent,
+// not against the previous tick. A reconnect is a new stream and starts
+// with a full window.
+
+// Level of detail: exact values only where a player needs them. A player
+// gets their own creature's energy and the energy of plants within
+// NearRadius of it (what they could eat this tick or after one move). Every
+// other plant is sent as a growth stage and every other creature with a
+// weak flag instead of its energy. Plants grow every tick and predators
+// burn energy every tick, so exact values everywhere would change nearly
+// every entity every tick and leave change events no smaller than full
+// windows.
+//
+// Coarse fields on the wire:
+//
+//	plant    "stage": 0 below 10 energy, 1 below 17, 2 from 17 (the sprite sizes)
+//	creature "weak": true below 5 energy, omitted otherwise
+const NearRadius = 2
+
+// DefaultViewRadius is the window's reach in cells from the player's
+// creature: 7 gives a 15x15 window.
+const DefaultViewRadius = 7
+
+func plantStage(energy int64) int64 {
+	switch {
+	case energy < 10:
+		return 0
+	case energy < 17:
+		return 1
+	}
+	return 2
+}
+
+const weakEnergy = 5
+
+// tickView is one committed tick, prepared for every stream to cut its
+// window from. It is never modified after newTickView returns.
+type tickView struct {
+	tick          sim.Tick
+	hash          string
+	width, height int32
+
+	// Entities sorted by cell: those in cell c are byCell[cellStart[c]:cellStart[c+1]].
+	cellStart []int32
+	byCell    []viewEntity
+	// controlled holds the position of every creature a player controls,
+	// which is where that player's window is centered.
+	controlled map[sim.EntityID]sim.Position
+}
+
+type viewEntity struct {
+	id     sim.EntityID
+	plant  bool
+	pos    sim.Position
+	exact  []byte // with energy
+	coarse []byte // with a plant's stage or a creature's weak flag
+}
+
+func cellOf(p sim.Position, width int32) int { return int(p.Y)*int(width) + int(p.X) }
+
+func newTickView(config sim.WorldConfig, state sim.WorldState, hash sim.StateHash) *tickView {
+	v := &tickView{
+		tick:       state.Tick,
+		hash:       hash.String(),
+		width:      config.Width,
+		height:     config.Height,
+		controlled: map[sim.EntityID]sim.Position{},
+	}
+	cells := int(config.Width) * int(config.Height)
+	counts := make([]int32, cells+1)
+	type placed struct {
+		cell int
+		e    viewEntity
+	}
+	all := make([]placed, 0, len(state.CreatureIDs)+len(state.PlantIDs))
+	for _, id := range state.CreatureIDs {
+		c := state.Creatures[id]
+		if !c.IsAlive() {
+			continue
+		}
+		all = append(all, placed{cellOf(c.Position, config.Width), viewEntity{id: id, pos: c.Position, exact: appendCreature(nil, c, true), coarse: appendCreature(nil, c, false)}})
+		if c.Controller != sim.NoPlayer {
+			v.controlled[id] = c.Position
+		}
+	}
+	for _, id := range state.PlantIDs {
+		p := state.Plants[id]
+		all = append(all, placed{cellOf(p.Position, config.Width), viewEntity{id: id, plant: true, pos: p.Position, exact: appendPlant(nil, p, true), coarse: appendPlant(nil, p, false)}})
+	}
+	// Counting sort by cell, stable so each cell keeps creatures before
+	// plants in ID order.
+	for _, p := range all {
+		counts[p.cell+1]++
+	}
+	for c := 1; c <= cells; c++ {
+		counts[c] += counts[c-1]
+	}
+	v.cellStart = slices.Clone(counts)
+	v.byCell = make([]viewEntity, len(all))
+	for _, p := range all {
+		v.byCell[counts[p.cell]] = p.e
+		counts[p.cell]++
+	}
+	return v
+}
+
+func near(a, b sim.Position) bool {
+	return max(a.X-b.X, b.X-a.X, a.Y-b.Y, b.Y-a.Y) <= NearRadius
+}
+
+func appendCreature(b []byte, c sim.Creature, exact bool) []byte {
+	b = append(b, `{"id":`...)
+	b = strconv.AppendUint(b, uint64(c.ID), 10)
+	b = append(b, `,"kind":`...)
+	b = strconv.AppendUint(b, uint64(c.Kind), 10)
+	b = append(b, `,"x":`...)
+	b = strconv.AppendInt(b, int64(c.Position.X), 10)
+	b = append(b, `,"y":`...)
+	b = strconv.AppendInt(b, int64(c.Position.Y), 10)
+	if exact {
+		b = append(b, `,"energy":`...)
+		b = strconv.AppendInt(b, c.Energy, 10)
+	} else if c.Energy < weakEnergy {
+		b = append(b, `,"weak":true`...)
+	}
+	if c.Controller != sim.NoPlayer {
+		b = append(b, `,"controller":`...)
+		b = strconv.AppendUint(b, uint64(c.Controller), 10)
+	}
+	return append(b, '}')
+}
+
+func appendPlant(b []byte, p sim.Plant, exact bool) []byte {
+	b = append(b, `{"id":`...)
+	b = strconv.AppendUint(b, uint64(p.ID), 10)
+	b = append(b, `,"x":`...)
+	b = strconv.AppendInt(b, int64(p.Position.X), 10)
+	b = append(b, `,"y":`...)
+	b = strconv.AppendInt(b, int64(p.Position.Y), 10)
+	if exact {
+		b = append(b, `,"energy":`...)
+		b = strconv.AppendInt(b, p.Energy, 10)
+	} else {
+		b = append(b, `,"stage":`...)
+		b = strconv.AppendInt(b, plantStage(p.Energy), 10)
+	}
+	return append(b, '}')
+}
+
+// viewer is one stream's interest state. It belongs to that stream's
+// goroutine.
+type viewer struct {
+	radius int32 // negative: the whole world
+	full   bool  // send the whole window every tick, not changes
+	sent   map[sim.EntityID]sentEntity
+	center sim.Position
+	placed bool // center has been set
+	first  bool // the next event is the stream's first
+}
+
+type sentEntity struct {
+	json []byte
+	tick sim.Tick // the last tick it was in the window
+}
+
+func newViewer(radius int, full bool) *viewer {
+	return &viewer{radius: int32(radius), full: full, sent: map[sim.EntityID]sentEntity{}, first: true}
+}
+
+// event encodes the tick event for this stream: the window around creature
+// (or where the window last was, if the player has no creature now), as a
+// full window on the stream's first event and as changes after that.
+//
+// The event's fields: tick, hash, the world's width and height, view (the
+// window's cells, which may reach past the world's edges), full, then
+// creatures and plants (on a full event, everything in the window; on a
+// change event, entities that entered the window or changed) and removed
+// (IDs that left the window, died or were eaten).
+func (v *viewer) event(tv *tickView, creature sim.EntityID) []byte {
+	pos, hasCreature := tv.controlled[creature]
+	if hasCreature {
+		v.center, v.placed = pos, true
+	} else if !v.placed {
+		v.center, v.placed = sim.Position{X: tv.width / 2, Y: tv.height / 2}, true
+	}
+	x0, y0, x1, y1 := int32(0), int32(0), tv.width-1, tv.height-1
+	if v.radius >= 0 {
+		x0, y0 = v.center.X-v.radius, v.center.Y-v.radius
+		x1, y1 = v.center.X+v.radius, v.center.Y+v.radius
+	}
+	full := v.full || v.first
+	v.first = false
+
+	b := make([]byte, 0, 512)
+	b = append(b, "event: tick\ndata: "...)
+	b = append(b, `{"tick":`...)
+	b = strconv.AppendUint(b, uint64(tv.tick), 10)
+	b = append(b, `,"hash":"`...)
+	b = append(b, tv.hash...)
+	b = append(b, `","width":`...)
+	b = strconv.AppendInt(b, int64(tv.width), 10)
+	b = append(b, `,"height":`...)
+	b = strconv.AppendInt(b, int64(tv.height), 10)
+	b = append(b, `,"view":{"x0":`...)
+	b = strconv.AppendInt(b, int64(x0), 10)
+	b = append(b, `,"y0":`...)
+	b = strconv.AppendInt(b, int64(y0), 10)
+	b = append(b, `,"x1":`...)
+	b = strconv.AppendInt(b, int64(x1), 10)
+	b = append(b, `,"y1":`...)
+	b = strconv.AppendInt(b, int64(y1), 10)
+	b = append(b, `},"full":`...)
+	b = strconv.AppendBool(b, full)
+
+	// Plants are collected while creatures are written, then written after.
+	var plants [][]byte
+	b = append(b, `,"creatures":[`...)
+	n := 0
+	for y := max(y0, 0); y <= min(y1, tv.height-1); y++ {
+		row := int(y) * int(tv.width)
+		lo, hi := tv.cellStart[row+int(max(x0, 0))], tv.cellStart[row+int(min(x1, tv.width-1))+1]
+		for _, e := range tv.byCell[lo:hi] {
+			frag := e.coarse
+			if hasCreature && (e.id == creature || e.plant && near(e.pos, pos)) {
+				frag = e.exact
+			}
+			prev, known := v.sent[e.id]
+			v.sent[e.id] = sentEntity{json: frag, tick: tv.tick}
+			if !full && known && string(prev.json) == string(frag) {
+				continue
+			}
+			if e.plant {
+				plants = append(plants, frag)
+				continue
+			}
+			if n > 0 {
+				b = append(b, ',')
+			}
+			b = append(b, frag...)
+			n++
+		}
+	}
+	b = append(b, `],"plants":[`...)
+	for i, p := range plants {
+		if i > 0 {
+			b = append(b, ',')
+		}
+		b = append(b, p...)
+	}
+	b = append(b, ']')
+
+	// Whatever was sent before and is not in the window now has left it.
+	var removed []sim.EntityID
+	for id, s := range v.sent {
+		if s.tick != tv.tick {
+			removed = append(removed, id)
+			delete(v.sent, id)
+		}
+	}
+	if !full && len(removed) > 0 {
+		slices.Sort(removed)
+		b = append(b, `,"removed":[`...)
+		for i, id := range removed {
+			if i > 0 {
+				b = append(b, ',')
+			}
+			b = strconv.AppendUint(b, uint64(id), 10)
+		}
+		b = append(b, ']')
+	}
+	return append(b, "}\n\n"...)
+}

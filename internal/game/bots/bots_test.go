@@ -70,12 +70,12 @@ func TestBotsPlayAndMeasure(t *testing.T) {
 	if r.Outcomes["move: accepted"] == 0 {
 		t.Fatalf("no move happened: %v", r.Outcomes)
 	}
-	if r.BytesPerTick < 1000 {
-		t.Fatalf("%.0f bytes per tick is less than a world", r.BytesPerTick)
+	if r.BytesPerTick < 100 {
+		t.Fatalf("%.0f bytes per tick is less than an event header", r.BytesPerTick)
 	}
 
 	st := srv.Stats()
-	if st.Ticks == 0 || st.Step.Mean <= 0 || st.FrameBytes.Mean <= 0 {
+	if st.Ticks == 0 || st.Step.Mean <= 0 || st.EventsSent == 0 || st.EventBytes <= 0 {
 		t.Fatalf("server stats %+v", st)
 	}
 

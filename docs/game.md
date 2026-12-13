@@ -84,7 +84,7 @@ G1 comes before milestone 5 step 2. The two are independent: milestone 5 changes
    - `POST /game/join`, which issues a session token (no real auth yet). The player has no creature until the next tick, when the server sends a join input; after their creature dies it sends one every tick until a herbivore is free.
    - `POST /game/input` (bearer token) with an optional move, feed and reproduce. The input deadline is the tick itself: what arrives before a tick runs goes into it, a later input into the next one. A newer input of a kind replaces a queued one, so the last move sent before the tick wins.
    - `POST /game/leave`, which releases the creature at the next tick and ends the session.
-   - `GET /game/events?token=`: server-sent events. After every tick, a `tick` event with the whole world and a `you` event with the player's creature and the results of their inputs. A new stream starts with the latest tick. A slow reader never holds up the tick: it skips to the newest event.
+   - `GET /game/events?token=`: server-sent events. After every tick, a `tick` event (in G1 the whole world; since [interest management](#interest-management), the player's window) and a `you` event with the player's creature and the results of their inputs. A new stream starts with the latest tick. A slow reader never holds up the tick: it skips to the newest event.
    - `GET /game/session` (bearer token): the player and creature, or 401 once the session has ended. A reloaded page uses it to tell whether its saved token still works.
    - `GET /game/state`, the latest tick as JSON.
    - Idle expiry: a session with no open event stream and no input for 150 ticks (`Options.IdleTicks`) leaves, releasing its creature. Without it a closed tab would hold a creature, and take a new one after every death, forever.
@@ -133,9 +133,37 @@ What this says:
 - **Copying cost was the first hot spot.** The server first copied the shared tick event once per subscriber while holding its lock. Push time at 300 bots and 10 Hz was 5.1 ms; sending the shared event uncopied made it 0.8 ms.
 - Caveats: the bots and the server share one machine, so p99 at 1000 bots partly measures the bots' own JSON decoding. Bots only step to cells they see as free, so the blocked-move rate here is not the playtest's.
 
+## Interest management
+
+Each player is sent only the window around their creature, 15x15 by default (`Options.ViewRadius`), and after a stream's first event only what changed in it. The code and the wire format are in [internal/game/view.go](../internal/game/view.go).
+
+- **One shared view per tick, one window per stream.** Once per tick the server builds an immutable view of the committed state: every entity's JSON encoded once, and an index from cell to entities (several plants may share a cell). Each stream's goroutine cuts its window from that view and encodes it outside the tick, so the work runs in parallel and a slow reader costs nothing but its own events.
+- **Changes need no sequence numbers.** A stream diffs against what it actually sent, not against the previous tick. An SSE stream is ordered and either delivers or disconnects, so a stream that skipped ticks (the server replaces an unread event with a newer one) still diffs correctly, and a reconnect is a new stream that starts with a full window. A change event lists entities that entered the window or changed, and the IDs that left, died or were eaten.
+- **Level of detail, because almost everything changes every tick.** Plants grow every tick and predators burn energy every tick, so with exact energy everywhere a change event was 98% the size of a full window. Now a player gets exact energy only for their own creature and plants within 2 cells of it (what they can eat now or after one move). Every other plant is sent as a growth stage (the three sprite sizes) and every other creature with a `weak` flag (below 5 energy). In a small, busy test window change events are then 64% of full windows; in the default window under bot load, 14%.
+- `TestChangeEventsRebuildTheWindow` applies change events as a client would, over 150 ticks of a walking, dying and re-joining player with skipped ticks, and checks after every event that the client holds exactly the window, at the right level of detail, worked out from the state.
+
+Results at 10 Hz on the same setup as the load tests above (each run ticks 0 to 100, server and bots in one process):
+
+| View | Bots | KB/bot/tick | MB/s out | p99 | Encode µs/event | Push µs | Dropped events | Late ticks |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Whole world, full, exact (before) | 1000 | 51.0 | 510.0 | 142 ms | (one shared frame) | 2071 | 0 | 0 |
+| Whole world, full | 100 | 47.7 | 47.7 | 117 ms | 2828 | 153 | 0 | 0 |
+| Whole world, full | 1000 | 45.9 | 341.5 | 1009 ms | 33562 | 6977 | 14832 | 14 |
+| Whole world, changes | 1000 | 4.9 | 49.0 | 141 ms | 334 | 1415 | 91 | 0 |
+| 15x15, full | 1000 | 6.9 | 68.4 | 124 ms | 666 | 1868 | 63 | 0 |
+| 15x15, changes | 100 | 1.5 | 1.5 | 103 ms | 59 | 167 | 0 | 0 |
+| 15x15, changes | 1000 | 0.96 | 9.6 | 112 ms | 50 | 1573 | 0 | 0 |
+
+What this says:
+
+- **Window plus changes is 53 times smaller** than the G1 baseline: about 1 KB per player per tick, roughly 77 kbit/s at 10 Hz, against 4 Mbit/s before. That fits a real connection.
+- **Per-player views move the cost from bandwidth to server CPU.** Before, one frame was encoded per tick and copied to everyone. Now every stream encodes its own, so encoding grows with players: about 50 µs per player per tick for windows of changes, which at 1000 players and 10 Hz is about half a core. Encoding the whole world per player is the worst of both: at 1000 bots the server fell behind (14 late ticks, 14832 dropped events, p99 of a second).
+- **Windows and changes each pay off, and they multiply.** Changes alone cut the whole world 9 times, the window alone 7 times, and both together 50 times.
+- Caveats as before: encode times are wall-clock time on a machine shared with 1000 bots, so they include waiting for a CPU. What changes save depends on the ecosystem: here, how many entities change every tick, which is why level of detail mattered more than the diffing itself.
+
 ## Later, roughly in order
 
-- **Interest management.** Send each player only the window around their creature, as deltas against what they already have.
+- **Interest management.** Done; see [Interest management](#interest-management). Next, if needed: a minimap on a slower update, and a bigger window for faster creatures.
 - **Bot clients and load tests.** Done for G1; see [Load tests](#load-tests). Next: run the bots on another machine than the server, and measure interest management against the full-world baseline above.
 - **Persistence of player data** outside world snapshots: accounts, and which creature or progress belongs to whom.
 - **Auth and rate limiting** on the game server.

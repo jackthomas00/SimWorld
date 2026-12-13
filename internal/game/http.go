@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/jackthomas00/simworld/internal/sim"
 )
@@ -183,13 +184,14 @@ func (s *Server) handleSession(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
-	s.mu.Lock()
-	frame := s.frame
-	s.mu.Unlock()
-	// The frame is a whole SSE event; its data line is the JSON.
-	_, data, _ := strings.Cut(string(frame), "data: ")
+	state := s.world.State()
+	data, err := worldJSON(s.world.Config(), state, state.Hash())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err)
+		return
+	}
 	w.Header().Set("Content-Type", "application/json")
-	io.WriteString(w, strings.TrimSpace(data))
+	w.Write(data)
 }
 
 func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
@@ -207,8 +209,8 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	sub := &subscriber{s: ses, ch: make(chan push, 1)}
-	// Start with the latest tick, so a reloaded page has the world at once.
-	sub.ch <- push{s.frame, youEvent(ses, s.frameTick)}
+	// Start with the latest tick, so a reloaded page has its window at once.
+	sub.ch <- push{s.view, ses.creature, youEvent(ses, s.frameTick)}
 	s.subs[sub] = struct{}{}
 	ses.streams++
 	s.mu.Unlock()
@@ -221,6 +223,7 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 		s.mu.Unlock()
 	}()
 
+	v := newViewer(s.opts.ViewRadius, s.opts.FullUpdates)
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(http.StatusOK)
@@ -232,7 +235,12 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 			if !open {
 				return // the session ended
 			}
-			if _, err := w.Write(b.frame); err != nil {
+			start := time.Now()
+			event := v.event(b.view, b.creature)
+			s.encodeNanos.Add(uint64(time.Since(start)))
+			s.eventsSent.Add(1)
+			s.eventBytes.Add(uint64(len(event)))
+			if _, err := w.Write(event); err != nil {
 				return
 			}
 			if _, err := w.Write(b.you); err != nil {
