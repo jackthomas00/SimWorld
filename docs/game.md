@@ -2,7 +2,7 @@
 
 SimWorld has two tracks. The **engine** is everything [roadmap.md](roadmap.md) describes: atomic ticks, reproducible runs, checkpoints and replay, and a world partitioned across workers that matches a single process. The **game** is an MMO built on that engine. Its purpose is to learn the system design tradeoffs real-time multiplayer forces on you, such as latency against consistency, what each player gets sent, and how much progress a crash may lose.
 
-The direction is set (see [Vision and cap](#vision-and-cap)), but the detailed mechanics are not. The first version is picked to exercise the infrastructure: each player controls one creature in the live ecosystem. Nothing in this track is built yet.
+The direction is set (see [Vision and cap](#vision-and-cap)), but the detailed mechanics are not. The first version is picked to exercise the infrastructure: each player controls one creature in the live ecosystem. G1 is built; see [G1](#g1-two-players-in-one-world).
 
 ## Vision and cap
 

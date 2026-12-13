@@ -42,31 +42,39 @@ func (s WorldState) Hash() StateHash {
 
 	buf = binary.BigEndian.AppendUint64(buf, uint64(len(s.CreatureIDs)))
 	for _, id := range s.CreatureIDs {
-		c := s.Creatures[id]
-		buf = binary.BigEndian.AppendUint64(buf, uint64(id))
-		buf = append(buf, byte(c.Kind))
-		buf = binary.BigEndian.AppendUint32(buf, uint32(c.Position.X))
-		buf = binary.BigEndian.AppendUint32(buf, uint32(c.Position.Y))
-		buf = binary.BigEndian.AppendUint64(buf, uint64(c.Controller))
-		buf = binary.BigEndian.AppendUint64(buf, uint64(c.Energy))
-		buf = binary.BigEndian.AppendUint32(buf, c.Age)
-		buf = binary.BigEndian.AppendUint32(buf, uint32(c.Health))
-		buf = binary.BigEndian.AppendUint64(buf, c.Version)
+		buf = appendCreatureEncoding(buf, id, s.Creatures[id])
 	}
 
 	buf = binary.BigEndian.AppendUint64(buf, uint64(len(s.PlantIDs)))
 	for _, id := range s.PlantIDs {
-		p := s.Plants[id]
-		buf = binary.BigEndian.AppendUint64(buf, uint64(id))
-		buf = binary.BigEndian.AppendUint32(buf, uint32(p.Position.X))
-		buf = binary.BigEndian.AppendUint32(buf, uint32(p.Position.Y))
-		buf = binary.BigEndian.AppendUint64(buf, uint64(p.Energy))
-		buf = binary.BigEndian.AppendUint32(buf, p.Age)
-		buf = binary.BigEndian.AppendUint32(buf, uint32(p.Health))
-		buf = binary.BigEndian.AppendUint64(buf, p.Version)
+		buf = appendPlantEncoding(buf, id, s.Plants[id])
 	}
 
 	return sha256.Sum256(buf)
+}
+
+// appendCreatureEncoding appends a creature in the state hash layout, under
+// the given ID (the state hash reads entities from the map by slice ID).
+func appendCreatureEncoding(buf []byte, id EntityID, c Creature) []byte {
+	buf = binary.BigEndian.AppendUint64(buf, uint64(id))
+	buf = append(buf, byte(c.Kind))
+	buf = binary.BigEndian.AppendUint32(buf, uint32(c.Position.X))
+	buf = binary.BigEndian.AppendUint32(buf, uint32(c.Position.Y))
+	buf = binary.BigEndian.AppendUint64(buf, uint64(c.Controller))
+	buf = binary.BigEndian.AppendUint64(buf, uint64(c.Energy))
+	buf = binary.BigEndian.AppendUint32(buf, c.Age)
+	buf = binary.BigEndian.AppendUint32(buf, uint32(c.Health))
+	return binary.BigEndian.AppendUint64(buf, c.Version)
+}
+
+func appendPlantEncoding(buf []byte, id EntityID, p Plant) []byte {
+	buf = binary.BigEndian.AppendUint64(buf, uint64(id))
+	buf = binary.BigEndian.AppendUint32(buf, uint32(p.Position.X))
+	buf = binary.BigEndian.AppendUint32(buf, uint32(p.Position.Y))
+	buf = binary.BigEndian.AppendUint64(buf, uint64(p.Energy))
+	buf = binary.BigEndian.AppendUint32(buf, p.Age)
+	buf = binary.BigEndian.AppendUint32(buf, uint32(p.Health))
+	return binary.BigEndian.AppendUint64(buf, p.Version)
 }
 
 // StateHash returns the hash of the committed state without copying it.

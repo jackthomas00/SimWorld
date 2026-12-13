@@ -147,6 +147,13 @@ func (b *behavior) generateTiles(tiles [][]EntityID, workers int) []Intents {
 	return results
 }
 
+// MergeIntents merges intents generated for disjoint sets of creatures, such
+// as the regions of a partition, into the order the sequential generator
+// emits: each list sorted by actor ID, keeping each creature's own order.
+func MergeIntents(parts []Intents) Intents {
+	return mergeIntents(parts)
+}
+
 // mergeIntents concatenates per-tile intents and orders each list by actor
 // ID. The sort is stable, so a creature's intents keep the order it emitted
 // them in.

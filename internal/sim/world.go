@@ -52,6 +52,9 @@ type World struct {
 	// parallelism configures the WithBehavior generator. It never changes
 	// results, so checkpoints leave it out.
 	parallelism Parallelism
+	// executor, when set, replaces the WithBehavior generator. Like
+	// parallelism it is an execution setting that checkpoints leave out.
+	executor BehaviorExecutor
 }
 
 // WorldOption customizes a World at construction.
@@ -93,6 +96,24 @@ func WithParallelism(p Parallelism) WorldOption {
 	return func(w *World) { w.parallelism = p }
 }
 
+// BehaviorExecutor generates the intents of the WithBehavior rules for one
+// tick from the snapshot S_t, somewhere other than the built-in generator: in
+// regions, on other goroutines or in other processes (internal/distrib). Its
+// intents must be exactly the built-in generator's, which the engine does not
+// check; an executor that cannot produce them must return an error, and the
+// tick then fails with the committed state unchanged.
+type BehaviorExecutor func(config WorldConfig, rules BehaviorRules, snapshot WorldState) (Intents, error)
+
+// WithBehaviorExecutor makes a WithBehavior world generate its intents with e
+// instead of the built-in generator. It is an execution setting, like
+// WithParallelism: results are unchanged, so it is not part of the config,
+// the state hash or checkpoints, and a world that uses it can still be
+// checkpointed. Pass it again to Restore to keep using it. It has no effect
+// on a world without WithBehavior, and replaces WithParallelism on one with.
+func WithBehaviorExecutor(e BehaviorExecutor) WorldOption {
+	return func(w *World) { w.executor = e }
+}
+
 // Parallelism returns the world's intent generation setting.
 func (w *World) Parallelism() Parallelism {
 	return w.parallelism
@@ -114,7 +135,18 @@ func NewWorld(id string, config WorldConfig, opts ...WorldOption) *World {
 		opt(w)
 	}
 	if w.behavior != nil {
-		generate, err := NewParallelBehaviorGenerator(*w.behavior, w.parallelism)
+		var generate IntentGenerator
+		var err error
+		if w.executor != nil {
+			rules, execute := *w.behavior, w.executor
+			if err = rules.Validate(); err == nil {
+				generate = func(config WorldConfig, snapshot WorldState) (Intents, error) {
+					return execute(config, rules, snapshot)
+				}
+			}
+		} else {
+			generate, err = NewParallelBehaviorGenerator(*w.behavior, w.parallelism)
+		}
 		if err != nil {
 			generate = func(WorldConfig, WorldState) (Intents, error) { return Intents{}, err }
 		}
