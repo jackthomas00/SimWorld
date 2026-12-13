@@ -23,8 +23,10 @@ import (
 	"strings"
 	"sync"
 	"text/tabwriter"
+	"time"
 
 	"github.com/jackthomas00/simworld/internal/checkpoint"
+	"github.com/jackthomas00/simworld/internal/distrib"
 	"github.com/jackthomas00/simworld/internal/inputlog"
 	"github.com/jackthomas00/simworld/internal/sim"
 )
@@ -42,21 +44,24 @@ func run(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("simworld", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	var (
-		width      = fs.Int("width", 80, "world width")
-		height     = fs.Int("height", 80, "world height")
-		plants     = fs.Int("plants", 1200, "initial plants")
-		herbivores = fs.Int("herbivores", 320, "initial herbivores")
-		predators  = fs.Int("predators", 48, "initial predators")
-		seeds      = fs.String("seeds", "1-8", "seeds to run: a list (1,4,9) or a range (1-8)")
-		ticks      = fs.Int("ticks", 2000, "ticks per run (with -resume, ticks to run after the checkpoint)")
-		every      = fs.Int("every", 0, "with -trace, print a sample every N ticks (default ticks/10)")
-		trace      = fs.Bool("trace", false, "print each run's samples with their state hashes")
-		parallel   = fs.Int("parallel", runtime.GOMAXPROCS(0), "seeds to run at once")
-		workers    = fs.Int("workers", 1, "goroutines generating each world's intents (results are identical for any value)")
-		tile       = fs.Int("tile", sim.DefaultTileSize, "with -workers, edge in cells of the tiles that intent work is split into")
-		save       = fs.String("save", "", "write each run's final state to this checkpoint file; with several seeds the path must contain "+seedPlaceholder)
-		resume     = fs.String("resume", "", "continue the run saved in this checkpoint file instead of starting new worlds")
-		logPath    = fs.String("log", "", "with -resume, replay this input log (from cmd/simworld-game) after the checkpoint, checking every tick's hash, before running -ticks more")
+		width       = fs.Int("width", 80, "world width")
+		height      = fs.Int("height", 80, "world height")
+		plants      = fs.Int("plants", 1200, "initial plants")
+		herbivores  = fs.Int("herbivores", 320, "initial herbivores")
+		predators   = fs.Int("predators", 48, "initial predators")
+		seeds       = fs.String("seeds", "1-8", "seeds to run: a list (1,4,9) or a range (1-8)")
+		ticks       = fs.Int("ticks", 2000, "ticks per run (with -resume, ticks to run after the checkpoint)")
+		every       = fs.Int("every", 0, "with -trace, print a sample every N ticks (default ticks/10)")
+		trace       = fs.Bool("trace", false, "print each run's samples with their state hashes")
+		parallel    = fs.Int("parallel", runtime.GOMAXPROCS(0), "seeds to run at once")
+		workers     = fs.Int("workers", 1, "goroutines generating each world's intents (results are identical for any value)")
+		tile        = fs.Int("tile", sim.DefaultTileSize, "with -workers, edge in cells of the tiles that intent work is split into")
+		save        = fs.String("save", "", "write each run's final state to this checkpoint file; with several seeds the path must contain "+seedPlaceholder)
+		resume      = fs.String("resume", "", "continue the run saved in this checkpoint file instead of starting new worlds")
+		workerAddrs = fs.String("worker-addrs", "", "comma-separated host:port list of simworld-worker processes to generate intents on (results are identical)")
+		region      = fs.String("region", "32", "with -worker-addrs, the size of a region of work: N or WxH cells")
+		deadline    = fs.Duration("deadline", distrib.DefaultDeadline, "with -worker-addrs, how long one request to a worker may take before it is retried elsewhere")
+		logPath     = fs.String("log", "", "with -resume, replay this input log (from cmd/simworld-game) after the checkpoint, checking every tick's hash, before running -ticks more")
 	)
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -100,6 +105,56 @@ func run(args []string, stdout, stderr io.Writer) int {
 		}
 	}
 
+	// distribute, when workers are given, returns the option that sends a
+	// world's intent generation to them. Each world gets its own
+	// coordinator; the workers and their health checks are shared.
+	var distribute func(worldID string) sim.WorldOption
+	if *workerAddrs != "" {
+		if *workers != 1 {
+			return usage("-workers and -worker-addrs are alternatives; use one")
+		}
+		rw, rh, err := parseRegion(*region)
+		if err != nil {
+			return usage("-region: %v", err)
+		}
+		if *deadline <= 0 {
+			return usage("-deadline must be positive: %v", *deadline)
+		}
+		var remotes []*distrib.RemoteExecutor
+		var executors []distrib.Executor
+		for _, addr := range strings.Split(*workerAddrs, ",") {
+			if addr = strings.TrimSpace(addr); addr != "" {
+				r := distrib.NewRemoteExecutor(addr, nil)
+				remotes, executors = append(remotes, r), append(executors, r)
+			}
+		}
+		if len(remotes) == 0 {
+			return usage("-worker-addrs lists no workers")
+		}
+		monitor := distrib.NewHealthMonitor(remotes, time.Second, 2*time.Second)
+		defer monitor.Close()
+		live := 0
+		for i, err := range monitor.Check() {
+			if err != nil {
+				fmt.Fprintf(stderr, "worker %s is down: %v\n", remotes[i].Addr(), err)
+			} else {
+				live++
+			}
+		}
+		if live == 0 {
+			fmt.Fprintln(stderr, "no worker is up")
+			return 1
+		}
+		distribute = func(worldID string) sim.WorldOption {
+			co, err := distrib.New(distrib.Options{WorldID: worldID, RegionWidth: rw, RegionHeight: rh,
+				Executors: executors, Deadline: *deadline, Live: monitor.Live})
+			if err != nil {
+				panic(err) // the options were checked above
+			}
+			return sim.WithBehaviorExecutor(co.Generate)
+		}
+	}
+
 	if *logPath != "" && *resume == "" {
 		return usage("-log needs -resume with a checkpoint of the same session")
 	}
@@ -139,7 +194,11 @@ func run(args []string, stdout, stderr io.Writer) int {
 			records = log.Records
 		}
 		jobs = append(jobs, job{seed: cp.Config.Seed, world: func() (*sim.World, error) {
-			w, err := sim.Restore(cp, sim.WithParallelism(parallelism))
+			opts := []sim.WorldOption{sim.WithParallelism(parallelism)}
+			if distribute != nil {
+				opts = append(opts, distribute(cp.ID))
+			}
+			w, err := sim.Restore(cp, opts...)
 			if err != nil || records == nil {
 				return w, err
 			}
@@ -164,7 +223,16 @@ func run(args []string, stdout, stderr io.Writer) int {
 		exp.Config.InitialPredators = *predators
 		exp.Parallelism = parallelism
 		for _, seed := range seedList {
-			jobs = append(jobs, job{seed: seed, world: func() (*sim.World, error) { return exp.NewWorld(seed) }})
+			jobs = append(jobs, job{seed: seed, world: func() (*sim.World, error) {
+				if distribute == nil {
+					return exp.NewWorld(seed)
+				}
+				// exp.NewWorld, with intents generated on the workers.
+				config := exp.Config
+				config.Seed = seed
+				return sim.NewPopulatedWorld("experiment", config, exp.Initial,
+					sim.WithRules(exp.Rules), sim.WithBehavior(exp.Behavior), distribute("experiment"))
+			}})
 		}
 	}
 	if *save != "" && len(jobs) > 1 && !strings.Contains(*save, seedPlaceholder) {
@@ -295,4 +363,18 @@ func parseSeeds(s string) ([]uint64, error) {
 		seeds = append(seeds, seed)
 	}
 	return seeds, nil
+}
+
+// parseRegion parses a region size: N (square) or WxH.
+func parseRegion(s string) (int32, int32, error) {
+	w, h, square := strings.Cut(s, "x")
+	if !square {
+		h = w
+	}
+	rw, err1 := strconv.ParseInt(w, 10, 32)
+	rh, err2 := strconv.ParseInt(h, 10, 32)
+	if err1 != nil || err2 != nil || rw < 1 || rh < 1 {
+		return 0, 0, fmt.Errorf("%q is not N or WxH with positive sizes", s)
+	}
+	return int32(rw), int32(rh), nil
 }
