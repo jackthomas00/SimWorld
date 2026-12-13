@@ -229,6 +229,13 @@ func (e Experiment) Run(seed uint64) (Trial, error) {
 // Sampling uses absolute ticks, so a world resumed from a checkpoint is
 // sampled at the same ticks as an uninterrupted run.
 func RunWorld(w *World, ticks, sampleEvery int) (Trial, error) {
+	return RunWorldEach(w, ticks, sampleEvery, nil)
+}
+
+// RunWorldEach is RunWorld that calls after, when it is not nil, after each
+// committed tick, for example to write checkpoints. An error from after
+// stops the run.
+func RunWorldEach(w *World, ticks, sampleEvery int, after func(*World) error) (Trial, error) {
 	start := w.State()
 	seed := w.Config().Seed
 	trial := Trial{Seed: seed}
@@ -238,6 +245,11 @@ func RunWorld(w *World, ticks, sampleEvery int) (Trial, error) {
 	for i := 1; i <= ticks; i++ {
 		if err := w.Step(); err != nil {
 			return trial, fmt.Errorf("seed %d tick %d: %w", seed, start.Tick+Tick(i), err)
+		}
+		if after != nil {
+			if err := after(w); err != nil {
+				return trial, fmt.Errorf("seed %d tick %d: %w", seed, start.Tick+Tick(i), err)
+			}
 		}
 		state := w.State()
 		census := CensusOf(state)

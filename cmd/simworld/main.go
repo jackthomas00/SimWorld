@@ -18,6 +18,7 @@ import (
 	"io"
 	"math"
 	"os"
+	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
@@ -61,6 +62,9 @@ func run(args []string, stdout, stderr io.Writer) int {
 		workerAddrs = fs.String("worker-addrs", "", "comma-separated host:port list of simworld-worker processes to generate intents on (results are identical)")
 		region      = fs.String("region", "32", "with -worker-addrs, the size of a region of work: N or WxH cells")
 		deadline    = fs.Duration("deadline", distrib.DefaultDeadline, "with -worker-addrs, how long one request to a worker may take before it is retried elsewhere")
+		cpDir       = fs.String("checkpoint-dir", "", "write a checkpoint of each run every -checkpoint-every ticks into DIR/seed-N, for -recover")
+		cpEvery     = fs.Int("checkpoint-every", 100, "with -checkpoint-dir, ticks between checkpoints")
+		recoverRun  = fs.Bool("recover", false, "with -checkpoint-dir, continue each seed's run from its newest valid checkpoint (skipping corrupt ones) up to tick -ticks; seeds with none start fresh")
 		logPath     = fs.String("log", "", "with -resume, replay this input log (from cmd/simworld-game) after the checkpoint, checking every tick's hash, before running -ticks more")
 	)
 	if err := fs.Parse(args); err != nil {
@@ -158,6 +162,15 @@ func run(args []string, stdout, stderr io.Writer) int {
 	if *logPath != "" && *resume == "" {
 		return usage("-log needs -resume with a checkpoint of the same session")
 	}
+	if *cpEvery < 1 {
+		return usage("-checkpoint-every must be positive: %d", *cpEvery)
+	}
+	if *recoverRun && *cpDir == "" {
+		return usage("-recover needs -checkpoint-dir")
+	}
+	if *cpDir != "" && *resume != "" {
+		return usage("-checkpoint-dir runs seeds; it cannot be combined with -resume")
+	}
 
 	sampleEvery := *every
 	if sampleEvery == 0 {
@@ -224,6 +237,12 @@ func run(args []string, stdout, stderr io.Writer) int {
 		exp.Parallelism = parallelism
 		for _, seed := range seedList {
 			jobs = append(jobs, job{seed: seed, world: func() (*sim.World, error) {
+				if *recoverRun {
+					w, err := recoverWorld(seedDir(*cpDir, seed), exp, seed, parallelism, distribute, stderr)
+					if w != nil || err != nil {
+						return w, err
+					}
+				}
 				if distribute == nil {
 					return exp.NewWorld(seed)
 				}
@@ -235,6 +254,25 @@ func run(args []string, stdout, stderr io.Writer) int {
 			}})
 		}
 	}
+	// With -recover, -ticks is the tick to reach, so a recovered run ends
+	// where the uninterrupted one would have.
+	runTicks := func(w *sim.World) int { return *ticks }
+	if *recoverRun {
+		runTicks = func(w *sim.World) int { return max(*ticks-int(w.Tick()), 0) }
+	}
+	var after func(seed uint64) func(*sim.World) error
+	if *cpDir != "" {
+		after = func(seed uint64) func(*sim.World) error {
+			dir := seedDir(*cpDir, seed)
+			return func(w *sim.World) error {
+				if int(w.Tick())%*cpEvery != 0 {
+					return nil
+				}
+				return saveInDir(dir, w)
+			}
+		}
+	}
+
 	if *save != "" && len(jobs) > 1 && !strings.Contains(*save, seedPlaceholder) {
 		return usage("-save path must contain %s when running %d seeds", seedPlaceholder, len(jobs))
 	}
@@ -252,7 +290,11 @@ func run(args []string, stdout, stderr io.Writer) int {
 			defer wg.Done()
 			slots <- struct{}{}
 			defer func() { <-slots }()
-			trials[i], saved[i], errs[i] = runJob(j.seed, j.world, *ticks, sampleEvery, *save)
+			var each func(*sim.World) error
+			if after != nil {
+				each = after(j.seed)
+			}
+			trials[i], saved[i], errs[i] = runJob(j.seed, j.world, runTicks, sampleEvery, *save, each)
 		}()
 	}
 	wg.Wait()
@@ -289,12 +331,18 @@ func run(args []string, stdout, stderr io.Writer) int {
 
 // runJob builds a world, runs it and, if savePattern is set, saves its final
 // state. It returns the trial and the path it saved to.
-func runJob(seed uint64, build func() (*sim.World, error), ticks, sampleEvery int, savePattern string) (sim.Trial, string, error) {
+func runJob(seed uint64, build func() (*sim.World, error), ticks func(*sim.World) int, sampleEvery int, savePattern string, after func(*sim.World) error) (sim.Trial, string, error) {
 	w, err := build()
 	if err != nil {
 		return sim.Trial{}, "", fmt.Errorf("seed %d: %w", seed, err)
 	}
-	trial, err := sim.RunWorld(w, ticks, sampleEvery)
+	if after != nil && w.Tick() == 0 {
+		// The starting state, so a run that crashes early has a checkpoint.
+		if err := after(w); err != nil {
+			return sim.Trial{}, "", fmt.Errorf("seed %d: %w", seed, err)
+		}
+	}
+	trial, err := sim.RunWorldEach(w, ticks(w), sampleEvery, after)
 	if err != nil || savePattern == "" {
 		return trial, "", err
 	}
@@ -377,4 +425,53 @@ func parseRegion(s string) (int32, int32, error) {
 		return 0, 0, fmt.Errorf("%q is not N or WxH with positive sizes", s)
 	}
 	return int32(rw), int32(rh), nil
+}
+
+func seedDir(root string, seed uint64) string {
+	return filepath.Join(root, "seed-"+strconv.FormatUint(seed, 10))
+}
+
+func saveInDir(dir string, w *sim.World) error {
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	cp, err := w.Checkpoint()
+	if err != nil {
+		return err
+	}
+	_, err = checkpoint.SaveInDir(dir, cp)
+	return err
+}
+
+// recoverWorld restores seed's run from the newest valid checkpoint in dir.
+// It returns a nil world, and no error, when dir has none, so the run starts
+// fresh. A checkpoint of a different world (other flags) is an error.
+func recoverWorld(dir string, exp sim.Experiment, seed uint64, p sim.Parallelism,
+	distribute func(string) sim.WorldOption, stderr io.Writer) (*sim.World, error) {
+	cp, path, skipped, err := checkpoint.LoadNewest(dir)
+	for _, s := range skipped {
+		fmt.Fprintf(stderr, "seed %d: skipped %s: %v\n", seed, s.Path, s.Err)
+	}
+	if errors.Is(err, checkpoint.ErrNoCheckpoint) {
+		fmt.Fprintf(stderr, "seed %d: no checkpoint in %s, starting fresh\n", seed, dir)
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("seed %d: recover: %w", seed, err)
+	}
+	want := exp.Config
+	want.Seed = seed
+	if cp.Config != want || cp.Rules != exp.Rules || cp.Behavior == nil || *cp.Behavior != exp.Behavior {
+		return nil, fmt.Errorf("seed %d: %s is a checkpoint of a different world; run -recover with the flags it was started with", seed, path)
+	}
+	opts := []sim.WorldOption{sim.WithParallelism(p)}
+	if distribute != nil {
+		opts = append(opts, distribute(cp.ID))
+	}
+	w, err := sim.Restore(cp, opts...)
+	if err != nil {
+		return nil, fmt.Errorf("seed %d: recover: %w", seed, err)
+	}
+	fmt.Fprintf(stderr, "seed %d: recovered tick %d from %s\n", seed, cp.State.Tick, path)
+	return w, nil
 }
