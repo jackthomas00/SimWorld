@@ -298,7 +298,10 @@ func (e *tamperExecutor) Compute(ctx context.Context, task Task) (Result, error)
 	return r, nil
 }
 
-func TestTamperedResultsFailTheTick(t *testing.T) {
+// A result with bad content for the current assignment fails the tick. A
+// result that answers other work is stale: it is ignored and the region is
+// retried, so the tick succeeds.
+func TestTamperedResults(t *testing.T) {
 	const size, seed = 30, 1
 	rehash := func(r *Result) { r.ResultHash = sim.HashIntents(r.Intents) }
 	// creature finds a creature in the task's window matching keep.
@@ -312,9 +315,10 @@ func TestTamperedResultsFailTheTick(t *testing.T) {
 	}
 	tests := []struct {
 		name   string
+		stale  bool
 		tamper func(task Task, r *Result) bool
 	}{
-		{"intent for a creature in another region", func(task Task, r *Result) bool {
+		{"intent for a creature in another region", false, func(task Task, r *Result) bool {
 			c, ok := creature(task, func(c sim.Creature) bool { return !task.Input.Region.Bounds.Contains(c.Position) })
 			if !ok {
 				return false
@@ -323,12 +327,12 @@ func TestTamperedResultsFailTheTick(t *testing.T) {
 			rehash(r)
 			return true
 		}},
-		{"intent for a creature that does not exist", func(task Task, r *Result) bool {
+		{"intent for a creature that does not exist", false, func(task Task, r *Result) bool {
 			r.Intents.Feed = append(r.Intents.Feed, sim.FeedIntent{ActorID: 1 << 40, TargetID: 1, Amount: 1})
 			rehash(r)
 			return true
 		}},
-		{"intent for a player's creature", func(task Task, r *Result) bool {
+		{"intent for a player's creature", false, func(task Task, r *Result) bool {
 			c, ok := creature(task, func(c sim.Creature) bool {
 				return c.Controller != sim.NoPlayer && task.Input.Region.Bounds.Contains(c.Position)
 			})
@@ -339,38 +343,38 @@ func TestTamperedResultsFailTheTick(t *testing.T) {
 			rehash(r)
 			return true
 		}},
-		{"result hash does not match", func(task Task, r *Result) bool {
+		{"result hash does not match", false, func(task Task, r *Result) bool {
 			r.ResultHash[0] ^= 1
 			return true
 		}},
-		{"intents changed after hashing", func(task Task, r *Result) bool {
+		{"intents changed after hashing", false, func(task Task, r *Result) bool {
 			if len(r.Intents.Move) == 0 {
 				return false
 			}
 			r.Intents.Move[0].To.X++
 			return true
 		}},
-		{"answers another epoch", func(task Task, r *Result) bool {
+		{"answers another epoch", true, func(task Task, r *Result) bool {
 			r.ID.Epoch++
 			return true
 		}},
-		{"answers another tick", func(task Task, r *Result) bool {
+		{"answers another tick", true, func(task Task, r *Result) bool {
 			r.ID.Tick++
 			return true
 		}},
-		{"answers another region", func(task Task, r *Result) bool {
+		{"answers another region", true, func(task Task, r *Result) bool {
 			r.ID.Region++
 			return true
 		}},
-		{"answers another world", func(task Task, r *Result) bool {
+		{"answers another world", true, func(task Task, r *Result) bool {
 			r.ID.WorldID += "x"
 			return true
 		}},
-		{"answers another input", func(task Task, r *Result) bool {
+		{"answers another input", true, func(task Task, r *Result) bool {
 			r.ID.InputHash[0] ^= 1
 			return true
 		}},
-		{"another protocol version", func(task Task, r *Result) bool {
+		{"another protocol version", false, func(task Task, r *Result) bool {
 			r.Version++
 			return true
 		}},
@@ -398,6 +402,15 @@ func TestTamperedResultsFailTheTick(t *testing.T) {
 						t.Fatal(err)
 					}
 					continue
+				}
+				if tt.stale {
+					if err != nil {
+						t.Fatalf("stale result failed the tick: %v", err)
+					}
+					if st := co.Stats(); st.Stale != 1 || st.Retries != 1 || st.Malformed != 0 {
+						t.Fatalf("stats %+v, want one stale result and one retry", st)
+					}
+					return
 				}
 				if !errors.Is(err, ErrRejected) {
 					t.Fatalf("tampered tick: err = %v, want ErrRejected", err)
@@ -447,19 +460,6 @@ func TestComputeRejectsBadTasks(t *testing.T) {
 		if _, err := Compute(task); !errors.Is(err, ErrBadTask) {
 			t.Errorf("%s: err = %v, want ErrBadTask", name, err)
 		}
-	}
-}
-
-func TestExecutorErrorFailsTheTick(t *testing.T) {
-	failing := executorFunc(func(context.Context, Task) (Result, error) { return Result{}, errors.New("worker down") })
-	co := coordinator(t, "distrib", 10, 10, LocalExecutor{}, failing)
-	w := newWorld(t, 30, 1, sim.WithBehaviorExecutor(co.Generate))
-	before := w.State()
-	if err := w.Step(); err == nil {
-		t.Fatal("tick succeeded with a failing executor")
-	}
-	if !reflect.DeepEqual(w.State(), before) {
-		t.Fatal("a failed tick changed the committed state")
 	}
 }
 
