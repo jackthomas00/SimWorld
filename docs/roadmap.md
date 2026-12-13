@@ -106,6 +106,53 @@ The goal is to move intent generation into separate worker processes and prove t
 
 Distributed resolvers or environment, stateful workers or halo deltas, dynamic repartitioning or load balancing, more than one coordinator per world, PostgreSQL, gRPC, auth or TLS between coordinator and workers, and exposing distribution through the HTTP control API. These follow, in roughly that order of likelihood, once the steps above show the protocol is correct.
 
+## 6. The rest of the tick off one core: planned
+
+Milestone 5's measurement left one conclusion: once intents are spread out, the rest of the tick sets the pace, and it runs on one core in every mode. This milestone moves that work onto several goroutines in one process, without changing any result. It follows milestone 4's pattern (make the sequential code cheaper first, then parallelize it in process) so that the hard part, global tie-breaks, is solved where it is cheap to test before any of it is distributed.
+
+Baseline (2026-12-13, `BenchmarkStepPhases`, 320², same machine as above), in milliseconds per tick:
+
+| Phase | ms | Notes |
+| --- | ---: | --- |
+| Clone | 4.4 | Done twice per tick (snapshot and working), so about 9 |
+| Environment | 8.7 | Aging, growth, seeding and sprouting, metabolism |
+| Intents | 69 | About 17 with 16 workers (milestone 4) |
+| Resolvers | 24 | Movement, feeding, reproduction and `removeDead` |
+| Validation | 15.8 | `validateState` at commit |
+| Hash | 5.8 | Not part of `Step`; paid by callers that trace or checkpoint |
+
+With parallel intents, about 57 of the 75 ms of a tick still runs on one core.
+
+### Scope decisions
+
+- **No rule changes.** Every step must reproduce today's results exactly: `TestStateHashGolden` does not move, and every hash, checkpoint, replay and distributed test passes unchanged. Anything that would only parallelize with a rule change is listed as such and left sequential. The obvious case is sprouting, whose attempts share one world-owned stream and claim cells in attempt order; giving each attempt its own stream would change results.
+- **Failed ticks fail the same way.** A parallel phase fails on exactly the ticks where the sequential one fails, and it reports the error the sequential order would have hit first (the lowest index in ID-slice or sorted-intent order), so error text does not depend on scheduling. The committed state is untouched, as today.
+- **Compute in parallel, apply in order.** Go maps do not allow concurrent writes, even to different keys, and `WorldState` stores entities in maps that 20 non-test files read. So parallel phases compute their results into per-worker slices and apply them to the working maps on one goroutine, in ID order. Moving entities into dense, slice-backed storage would remove the apply step, but it touches the public `WorldState` used by the checkpoint, API, distributed and game packages. It is done only if step 1 shows map access dominates after the cheaper changes, and then as its own step with no other change in it.
+- **An execution setting, like `WithParallelism`.** The worker count that already drives intent generation drives the rest of the tick too; it is kept out of the config, the hash and checkpoints. A world can switch at a checkpoint, and zero or one worker runs today's code path.
+- **Distributed runs benefit unchanged.** The coordinator in `internal/distrib` runs these phases in process, so it gets faster without protocol changes. Moving resolvers onto workers stays out of scope (see below), but the partitioning chosen here (by destination cell, by conflict group) is the one region-owning workers would need later.
+- **The plan does not promise a speedup.** The apply step, the merge and the per-tick goroutine overhead are new sequential costs. Results are measured against today's sequential and parallel ticks.
+
+### Steps
+
+1. **Profile and cheaper sequential phases.** CPU profiles of a full tick at 160², 320² and 640², with time per phase and inside each phase. Then the sequential changes that keep results identical, the way the grid index did for intents in milestone 4. The likely candidates are per-cell arrays instead of position maps in `validateState`, `placePlants` and the resolvers' occupancy, presized scratch buffers, and skipping the snapshot clone when the generator is the built-in behavior generator (which is read-only) and no inputs are given; a custom `WithIntentGenerator` keeps its private copy. The profile decides which of these are worth doing and whether dense storage is needed.
+   - *Exit:* a per-phase table here before and after, with the golden hash unchanged, and a decision on dense storage written down.
+2. **Parallel validation.** `validateState` only reads. Split the ID slices into chunks, check each entity's own invariants (bounds, energy, health, kind, controller) per chunk, and check the cross-entity invariants (unique IDs, one living creature per cell, one creature per player, `NextEntity` above every ID) with per-worker partial results merged in chunk order.
+   - *Exit:* `validate_test.go`'s corrupted states produce the same error with every worker count, plus a randomized test that corrupts one field of a large state at a random entity and compares the error with the sequential validator's.
+3. **Parallel clone and environment.** The two clones run on separate goroutines (if step 1 keeps both). Aging, growth and metabolism are independent per entity: compute the new values per chunk, then apply in ID order. Overflow and other errors are collected per chunk and the lowest-index one is reported. Seedling selection draws from per-plant streams but claims cells in plant-ID order, so the draws can run in parallel and the claims stay sequential; sprouting stays sequential (see above). `checkIDAllocation` and plant creation are unchanged.
+   - *Exit:* the hash, checkpoint and replay tests pass with several worker counts, and a test with rules tuned to overflow mid-phase fails the tick with the sequential error at every worker count.
+4. **Partitioned resolvers.** Each resolver splits into an embarrassingly parallel part and a conflict part whose groups are independent.
+   - *Movement.* Per-intent checks (duplicates, unknown or dead actor, bounds, adjacency) run in parallel. Destination conflicts are grouped by destination cell, and the lowest actor ID wins each group in parallel. Chain resolution follows at most one dependency per winner and is linear; it runs sequentially over the winners unless step 1 shows it matters. The accepted moves are applied in ID order.
+   - *Feeding.* Intents resolve one at a time in sorted order, and each intent's effects are visible to later ones. Two intents interact only through a shared entity: the same target, or an actor that is another intent's target (prey that ate earlier is worth more; a creature eaten earlier cannot feed later). Group intents into connected components over the entities they name, resolve each component sequentially in the existing sort order, and run components in parallel. Components with no shared entity commute, so the result equals the sequential one. Within a component nothing changes.
+   - *Reproduction.* Pass 1's per-parent checks run in parallel, and cell conflicts are grouped by offspring cell with the lowest parent ID winning. Pass 2 (the allocation check, then IDs in ascending parent order) stays sequential; it is a counter and a loop.
+   - `removeDead` filters the ID slices in chunks and concatenates them in order; deleting from the maps stays on one goroutine.
+   - *Exit:* every resolver test in `movement_test.go`, `feeding_test.go` and `reproduction_test.go` runs at several worker counts with identical outcomes and rejections, not just identical states. A randomized test generates dense, conflicting intent sets (long movement chains and cycles across chunk boundaries, many predators on one prey, prey that feed before being eaten, births contesting cells) and compares every outcome and rejection with the sequential resolver. The hash tests pass across worker counts and across switches at a checkpoint.
+5. **Measurement.** Extend `BenchmarkStepParallel` so it times the whole tick by phase.
+   - *Exit:* a table here comparing sequential, milestone 4's parallel intents, and the parallel tick, at 160², 320² and 640² with 1, 4 and 16 workers, plus distributed with the local executor at 320². A short note on what is still sequential and why.
+
+### Not in this milestone
+
+Rule changes that would unlock more parallelism (per-attempt sprouting streams, a different tie-break for players; see [game.md](game.md#where-the-tracks-meet-player-intents)), resolvers or environment on distributed workers, stateful workers or halo deltas, and exposing parallelism through the HTTP control API. Region-owning workers that run the whole tick for their region, combining distributed resolvers and stateful workers, are the likely milestone after this one, once the partitioning here has been shown to match a single process.
+
 ## Game track
 
 A separate track builds an MMO on the engine; see [game.md](game.md). Its first slice, G1 (two players in one world), is built, and milestone 5 landed after it. The two do not depend on each other: milestone 5 changes where the AI's intents come from, and G1 adds player intents next to whatever generator is in use. They share an idea (never trust an intent's source): `TestDistributedWithPlayersMatchesSequential` runs players on a distributed world, and the coordinator rejects worker intents for player-controlled creatures. The rules for player inputs are specified in [tick-semantics.md](tick-semantics.md#external-inputs).
