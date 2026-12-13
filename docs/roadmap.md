@@ -51,7 +51,7 @@ See [control-api.md](control-api.md).
   Tile sizes from 8 to 64 make little difference. Two limits remain. At 320², about 11 of the 17 ms of parallel intent generation still runs on the calling goroutine (building the index, about 5 ms; merging, about 4 ms; tiling, about 2 ms). And the rest of the tick (two clones, environment, resolvers, validation) is sequential, about 55 ms.
 - Not done: the HTTP API creates worlds with sequential generation; exposing parallelism there is a later option.
 
-## 5. Distributed workers
+## 5. Distributed workers: done
 
 The goal is to move intent generation into separate worker processes and prove that this cannot change a run: a world driven by N workers, including workers that crash, stall, or answer twice or late, has the same hash at every tick as a single-process run. The long-range design is in [design.md](design.md) §5-7. This section is the part that gets built now.
 
@@ -88,8 +88,19 @@ The goal is to move intent generation into separate worker processes and prove t
      - `-recover` restores each seed from `checkpoint.LoadNewest`, the newest file that loads, matches its hash, passes the commit checks and is named for its own tick; it lists what it skipped. A seed with no checkpoint starts fresh, and a checkpoint of a world built with other flags is refused. `-ticks` then means the tick to reach, so the recovered run ends where the uninterrupted one would.
      - Ticks after the last durable checkpoint are recomputed, to the same states, so no tick is ever committed twice with different results.
      - Nothing prunes old checkpoints yet.
-6. **Measurement.** Extend `BenchmarkStep` with distributed runs over the local executor and over localhost workers. Report time per phase on the coordinator, bytes per tick on the wire, halo overhead per region size, and the time to recover from one lost worker.
+6. **Measurement** (done; `internal/distrib/bench_test.go`). Extend `BenchmarkStep` with distributed runs over the local executor and over localhost workers. Report time per phase on the coordinator, bytes per tick on the wire, halo overhead per region size, and the time to recover from one lost worker.
    - *Exit:* a table here comparing sequential, parallel and distributed execution (local and remote) at 160², 320² and 640², and a short note on where the time goes.
+   - Met (2026-12-12, AMD Threadripper 3960X, 16 threads, `go test ./internal/distrib -run '^$' -bench . -benchtime 10x`). One tick from a world warmed 100 ticks, in milliseconds. "Intents" is the time inside the generator or coordinator; the rest of the tick (clones, environment, resolvers, validation, commit) is the same in every mode. Distributed runs use 80x80 regions (4, 16 and 64 of them) on four executors. Remote workers are `httptest` servers in the same process, over localhost TCP with gob, so they share the CPU with the coordinator.
+
+     | World | Creatures | Sequential tick / intents | Parallel (16) | Distributed, local | Distributed, remote | Sent / received per tick |
+     | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+     | 160² | 13,085 | 29 / 16 | 20 / 5.4 | 24 / 10 | 30 / 16 | 0.44 MB / 76 kB |
+     | 320² | 53,022 | 156 / 75 | 99 / 22 | 98 / 28 | 110 / 34 | 1.9 MB / 349 kB |
+     | 640² | 210,364 | 1,125 / 534 | 744 / 128 | 710 / 122 | 655 / 128 | 8.1 MB / 1.5 MB |
+
+     Halo overhead at 320² (entities shipped per entity in the world, `BenchmarkHaloOverhead`): 2.51 for 10x10 regions, 1.66 for 20x20, 1.29 for 40x40, 1.12 for 80x80, 1.04 for 160x160. Losing a worker (`BenchmarkLostWorker`, 320², four workers): a worker that refuses connections costs nothing measurable (106 ms against 105, its 4 regions retried at once on the others). A hung worker costs the deadline, here 200 ms, so a tick takes 299 ms; the health monitor keeps it out of first attempts from its next check on.
+
+     Where the time goes: distribution only speeds up intent generation, which is about half of a sequential tick. Once intents are spread out, as the parallel, local and remote runs all do, the rest of the tick dominates: about 13 ms of 29 at 160², 81 of 156 at 320², and 590 of 1,125 at 640², on one core. At 160² the wire costs more than it saves, with remote no faster than sequential. From 320² up, remote matches parallel within noise: encoding 2-8 MB of gob per tick costs about as much as the cross-region work it avoids. The coordinator sends all regions at once, so "four executors" here does not cap concurrency: 16 or 64 requests run in parallel. Real speedups would need the sequential phases moved off one core (distributed resolvers, out of scope here), and lower bandwidth would need stateful workers with halo deltas. Both are in the list below.
 
 ### Not in this milestone
 
@@ -97,6 +108,6 @@ Distributed resolvers or environment, stateful workers or halo deltas, dynamic r
 
 ## Game track
 
-A separate track builds an MMO on the engine; see [game.md](game.md). Its first slice, G1 (two players in one world), comes next, ahead of milestone 5 step 2. The two do not depend on each other: milestone 5 changes where the AI's intents come from, and G1 adds player intents next to whatever generator is in use. They share an idea (never trust an intent's source), and whichever lands second reuses the first one's validation. The rules for player inputs are specified in [tick-semantics.md](tick-semantics.md#external-inputs).
+A separate track builds an MMO on the engine; see [game.md](game.md). Its first slice, G1 (two players in one world), is built, and milestone 5 landed after it. The two do not depend on each other: milestone 5 changes where the AI's intents come from, and G1 adds player intents next to whatever generator is in use. They share an idea (never trust an intent's source): `TestDistributedWithPlayersMatchesSequential` runs players on a distributed world, and the coordinator rejects worker intents for player-controlled creatures. The rules for player inputs are specified in [tick-semantics.md](tick-semantics.md#external-inputs).
 
 G1 step 1, the engine side, is done: creature controllers, ticks that take player inputs, and an input log that replays to the same hash at every tick. G1 steps 2 and 3, the game server (`cmd/simworld-game`) and its browser client, are done too, so G1 is complete. [game.md](game.md#g1-two-players-in-one-world) lists what the first playtest showed.
