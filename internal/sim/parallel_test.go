@@ -23,6 +23,7 @@ func TestParallelIntentsMatchSequential(t *testing.T) {
 	spaced.HerbivoreSpacing = 3
 	t.Run("default", func(t *testing.T) { testParallelMatchesSequential(t, DefaultBehaviorRules()) })
 	t.Run("spacing", func(t *testing.T) { testParallelMatchesSequential(t, spaced) })
+	t.Run("herds", func(t *testing.T) { testParallelMatchesSequential(t, herdRules()) })
 }
 
 func testParallelMatchesSequential(t *testing.T, rules BehaviorRules) {

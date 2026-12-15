@@ -35,9 +35,22 @@ type WorldSettings struct {
 	// HerbivoreBirthCost is what a herbivore pays for each birth, in game
 	// units.
 	HerbivoreBirthCost int64
+	// PredatorBirthAt is the energy at which a predator gives birth and
+	// PredatorBirthCost what it pays, in game units. A predator stops hunting
+	// at 300, so it must reach PredatorBirthAt with one more meal, and a meal
+	// is worth no more than about HerbivoreFull.
+	PredatorBirthAt, PredatorBirthCost int64
+	// PlantGrowth is the energy each plant gains per tick, in game units.
+	PlantGrowth int64
 	// HerbivoreSpacing is the number of neighbors at which an AI herbivore
 	// moves apart instead of grazing in place. Zero disables it.
 	HerbivoreSpacing int32
+	// HerbivoreFull is the energy at which a herbivore, a player's included,
+	// stops eating, in game units.
+	HerbivoreFull int64
+	// AlarmRadius is how near another herbivore must be for its fright of a
+	// predator to spread. Zero disables it.
+	AlarmRadius int32
 }
 
 // DefaultWorldSettings are the settings cmd/simworld-game serves.
@@ -47,12 +60,11 @@ func DefaultWorldSettings() WorldSettings {
 		// fifth of them.
 		Plants: 100, Herbivores: 50, Predators: 7,
 		Fertility: sim.FertilityRules{Scale: 10, Threshold: 500},
-		// Herbivores move apart at three neighbors and give birth only with
-		// none. The two go together: spacing alone let herds breed past the
-		// birth limit and doubled the population. Without floors a predator
-		// limit made predators die out; with them it only trims their booms
-		// (see docs/game.md).
-		HerbivoreSpacing: 3, HerbivoreCrowdLimit: 1, PredatorCrowdLimit: 3,
+		// Herbivores step apart as soon as they touch and give birth only
+		// with no neighbor. Meadows keep them together without a rule for it.
+		// Without floors a predator limit made predators die out; with them
+		// it only trims their booms (see docs/game.md).
+		HerbivoreSpacing: 1, HerbivoreCrowdLimit: 1, PredatorCrowdLimit: 3,
 		// Floors keep both kinds in the world for good, whatever happens to
 		// them; the populations swing freely above.
 		HerbivoreFloor: 10, PredatorFloor: 2,
@@ -61,10 +73,17 @@ func DefaultWorldSettings() WorldSettings {
 		HerbivoreArrivals: 4, PredatorArrivals: 1,
 		// A well-fed herbivore (400) lasts 400 ticks sitting still or 200
 		// walking without a meal: 80 and 40 seconds at 5 ticks a second.
-		HerbivoreUpkeep: 1, PredatorUpkeep: 10, StepCost: 1,
+		HerbivoreUpkeep: 1, PredatorUpkeep: 8, StepCost: 1,
 		// Three times the engine's price: cheaper walking feeds herbivores
 		// better, and at the old price they bred into bigger, denser booms.
 		HerbivoreBirthCost: 300,
+		// With prey worth about 400 at most, predators could never reach the
+		// engine's 800.
+		PredatorBirthAt: 500, PredatorBirthCost: 400,
+		// At the engine's 10 one plant fed about five herbivores forever, so
+		// only predators held their numbers down.
+		PlantGrowth:   2,
+		HerbivoreFull: 400, AlarmRadius: 2,
 	}
 }
 
@@ -91,7 +110,10 @@ func NewWorld(seed uint64, size int32, s WorldSettings) (*sim.World, error) {
 	rules.Movement.EnergyCost = s.StepCost
 	rules.Aging.SpareControlled = true
 	rules.Reproduction.Herbivore.EnergyCost = s.HerbivoreBirthCost
+	rules.Reproduction.Predator.EnergyCost = s.PredatorBirthCost
+	behavior.PredatorReproduceAt = s.PredatorBirthAt
 	rules.Environment.Fertility = s.Fertility
+	rules.Environment.PlantGrowth = s.PlantGrowth
 	rules.Reproduction.Herbivore.CrowdLimit = s.HerbivoreCrowdLimit
 	rules.Reproduction.Predator.CrowdLimit = s.PredatorCrowdLimit
 	if n := s.HerbivoreFloor * cells / 1000; n > 0 {
@@ -101,6 +123,8 @@ func NewWorld(seed uint64, size int32, s WorldSettings) (*sim.World, error) {
 		rules.Immigration.Predator = sim.Immigration{Floor: int32(n), PerTick: s.PredatorArrivals, Energy: initial.Predator}
 	}
 	behavior.HerbivoreSpacing = s.HerbivoreSpacing
+	behavior.HerbivoreSatedAt = s.HerbivoreFull
+	behavior.HerbivoreAlarmRadius = s.AlarmRadius
 	return sim.NewPopulatedWorld(fmt.Sprintf("game-seed-%d", seed), config, initial, sim.WithRules(rules), sim.WithBehavior(behavior))
 }
 

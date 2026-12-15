@@ -79,7 +79,7 @@ func measure(w *sim.World, s WorldSettings) sweepStats {
 
 // TestDefaultWorldIsSparse pins what the game's world settings are for: a
 // player can move, even inside a herd. Before herbivores spread out, 43% of
-// the cells next to one were taken on average; the bound here is 35% at any
+// the cells next to one were taken on average; the bound here is 25% at any
 // sample. See docs/game.md.
 func TestDefaultWorldIsSparse(t *testing.T) {
 	if testing.Short() {
@@ -102,8 +102,8 @@ func TestDefaultWorldIsSparse(t *testing.T) {
 			if m.herbivores == 0 {
 				t.Fatalf("seed %d tick %d: herbivores died out", seed, tick)
 			}
-			if m.boxed > 0.05 || m.occupied > 0.15 || m.taken > 0.35 {
-				t.Errorf("seed %d tick %d: %.1f%% of herbivores boxed in, %.1f%% of cells occupied, %.1f%% of neighboring cells taken; want at most 5%%, 15%% and 35%%",
+			if m.boxed > 0.05 || m.occupied > 0.15 || m.taken > 0.25 {
+				t.Errorf("seed %d tick %d: %.1f%% of herbivores boxed in, %.1f%% of cells occupied, %.1f%% of neighboring cells taken; want at most 5%%, 15%% and 25%%",
 					seed, tick, 100*m.boxed, 100*m.occupied, 100*m.taken)
 			}
 		}
@@ -112,8 +112,7 @@ func TestDefaultWorldIsSparse(t *testing.T) {
 
 // TestDefaultWorldKeepsBothKinds pins the population floors: whatever the
 // ecosystem does, neither kind is ever absent, and a kind below its floor
-// climbs back within 50 ticks. That was also the longest over seeds 1-24 and
-// 3000 ticks, so other seeds or longer runs may pass 50 without being broken.
+// climbs back within 50 ticks (over seeds 1-24 and 3000 ticks, the longest was 5).
 func TestDefaultWorldKeepsBothKinds(t *testing.T) {
 	if testing.Short() {
 		t.Skip("runs four 64x64 worlds for 1500 ticks")

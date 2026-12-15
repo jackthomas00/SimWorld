@@ -342,6 +342,9 @@ func TestNewBehaviorGeneratorRejectsInvalidRules(t *testing.T) {
 		func(r *BehaviorRules) { r.PredatorSatedAt = -1 },
 		func(r *BehaviorRules) { r.HerbivoreSpacing = -1 },
 		func(r *BehaviorRules) { r.HerbivoreSpacing = 9 },
+		func(r *BehaviorRules) { r.HerbivoreSatedAt = -1 },
+		func(r *BehaviorRules) { r.HerbivoreAlarmRadius = -1 },
+		func(r *BehaviorRules) { r.HerbivoreAlarmRadius = MaxSenseRadius + 1 },
 	} {
 		rules := DefaultBehaviorRules()
 		mutate(&rules)
@@ -595,5 +598,53 @@ func TestBehaviorCrowdedHerbivoreStillFlees(t *testing.T) {
 	without := generateForTest(t, behaviorConfig(), state, spacingRules(0))
 	if !reflect.DeepEqual(movesOf(with, 1), movesOf(without, 1)) || len(feedsOf(with, 1)) != 0 {
 		t.Fatalf("with spacing %+v, without %+v: a threatened herbivore must only flee", with, without)
+	}
+}
+
+// herdRules are the default rules with satiation, spacing and alarm on.
+func herdRules() BehaviorRules {
+	rules := DefaultBehaviorRules()
+	rules.HerbivoreSatedAt, rules.HerbivoreSpacing, rules.HerbivoreAlarmRadius = 20, 1, 3
+	return rules
+}
+
+func TestBehaviorFullHerbivoreDoesNotEat(t *testing.T) {
+	rules := DefaultBehaviorRules()
+	rules.HerbivoreSatedAt = 20
+	for energy, eats := range map[int64]int{19: 1, 20: 0} {
+		state := feedingState([]Creature{herbivore(1, pos(5, 5), energy)}, []Plant{plant(10, pos(5, 5), 9)})
+		intents := generateForTest(t, behaviorConfig(), state, rules)
+		if len(intents.Feed) != eats || len(intents.Move) != 0 {
+			t.Errorf("energy %d: %+v, want %d feeds and no moves", energy, intents, eats)
+		}
+	}
+	// Nor when spacing moves it next to a plant.
+	rules.HerbivoreSpacing = 3
+	intents := generateForTest(t, behaviorConfig(), crowdedState(20), rules)
+	if len(movesOf(intents, 1)) != 1 || len(feedsOf(intents, 1)) != 0 {
+		t.Errorf("full and crowded: %+v, want herbivore 1 to move without eating", intents)
+	}
+}
+
+func TestBehaviorAlarmSpreadsOneHerbivoreFar(t *testing.T) {
+	// The predator at x=9 is 3 from herbivore 2 at x=6, which flees, 6 from
+	// herbivore 1 at x=3, which only hears 2, and 8 from herbivore 3 at x=1,
+	// which sees nobody in danger.
+	state := feedingState([]Creature{
+		herbivore(1, pos(3, 5), 10), herbivore(2, pos(6, 5), 10), herbivore(3, pos(1, 9), 10), predator(4, pos(9, 5), 10),
+	}, []Plant{plant(10, pos(3, 5), 9), plant(11, pos(1, 9), 9)})
+	rules := herdRules()
+	intents := generateForTest(t, behaviorConfig(), state, rules)
+	if moves := movesOf(intents, 1); len(moves) != 1 || moves[0].To.X != 2 || len(feedsOf(intents, 1)) != 0 {
+		t.Errorf("herbivore 1: %+v, want it to run to x=2 without eating", intents)
+	}
+	if len(movesOf(intents, 3)) != 0 || len(feedsOf(intents, 3)) != 1 {
+		t.Errorf("herbivore 3: %+v, want it to go on eating", intents)
+	}
+
+	rules.HerbivoreAlarmRadius = 0
+	intents = generateForTest(t, behaviorConfig(), state, rules)
+	if len(movesOf(intents, 1)) != 0 || len(feedsOf(intents, 1)) != 1 {
+		t.Errorf("alarm off: %+v, want herbivore 1 to go on eating", intents)
 	}
 }

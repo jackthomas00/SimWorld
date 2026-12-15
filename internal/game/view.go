@@ -47,7 +47,7 @@ type playRules struct {
 	CrowdLimit int32 `json:"crowdLimit"` // no births with this many neighbors; 0 is no limit
 	Upkeep     int64 `json:"upkeep"`     // a herbivore's energy per tick
 	StepCost   int64 `json:"stepCost"`   // energy per cell walked, on top of upkeep
-	Full       int64 `json:"full"`       // a well-fed herbivore's energy
+	Full       int64 `json:"full"`       // a herbivore at this energy cannot eat more
 	// Weak is the energy below which a creature is drawn weak. Plants are
 	// drawn at stage 0 below Stages[0] energy and 1 below Stages[1].
 	Weak   int64    `json:"weak"`
@@ -62,13 +62,19 @@ func newPlayRules(rules sim.Rules, behavior sim.BehaviorRules) playRules {
 		grown = sim.DefaultRules().Environment.SeedThreshold
 	}
 	birth := rules.Reproduction.Herbivore
+	// Where herbivores never fill up, the energy at which they breed stands
+	// in for a full one.
+	full := behavior.HerbivoreSatedAt
+	if full == 0 {
+		full = behavior.HerbivoreReproduceAt
+	}
 	return playRules{
 		Bite:       behavior.HerbivoreBite,
 		BirthCost:  birth.EnergyCost,
 		CrowdLimit: birth.CrowdLimit,
 		Upkeep:     rules.Metabolism.Herbivore,
 		StepCost:   rules.Movement.EnergyCost,
-		Full:       behavior.HerbivoreReproduceAt,
+		Full:       full,
 		Weak:       birth.OffspringEnergy,
 		Stages:     [2]int64{grown / 2, grown * 17 / 20},
 	}

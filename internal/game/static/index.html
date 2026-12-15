@@ -273,6 +273,7 @@ function onTick(t) {
 const PLAIN = {
   "accepted": "",
   "blocked": "blocked: the cell was taken, or a creature with a lower ID moved in first",
+  "already full": "you are full",
   "destination is not adjacent": "you can only move one cell",
 };
 function onYou(y) {
@@ -313,6 +314,7 @@ function move(dx, dy) {
 function eat() {
   const c = myCreature();
   if (!c) return;
+  if (c.energy >= rules.full) { note("You are full.", true); return; }
   const from = queuedMove || c;
   let best = null;
   for (const p of plants.values()) {

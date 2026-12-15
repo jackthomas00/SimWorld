@@ -42,6 +42,8 @@ func TestRegionTaskHashCoversEveryField(t *testing.T) {
 		{"predator reproduce at", func(_ *WorldConfig, r *BehaviorRules, _ *RegionInput) { r.PredatorReproduceAt++ }},
 		{"predator sated at", func(_ *WorldConfig, r *BehaviorRules, _ *RegionInput) { r.PredatorSatedAt++ }},
 		{"herbivore spacing", func(_ *WorldConfig, r *BehaviorRules, _ *RegionInput) { r.HerbivoreSpacing++ }},
+		{"herbivore sated at", func(_ *WorldConfig, r *BehaviorRules, _ *RegionInput) { r.HerbivoreSatedAt++ }},
+		{"herbivore alarm radius", func(_ *WorldConfig, r *BehaviorRules, _ *RegionInput) { r.HerbivoreAlarmRadius++ }},
 		{"tick", func(_ *WorldConfig, _ *BehaviorRules, in *RegionInput) { in.Tick++ }},
 		{"region id", func(_ *WorldConfig, _ *BehaviorRules, in *RegionInput) { in.Region.ID++ }},
 		{"region min x", func(_ *WorldConfig, _ *BehaviorRules, in *RegionInput) { in.Region.Bounds.MinX++ }},
@@ -144,7 +146,7 @@ func TestRegionHashesCoverStructFields(t *testing.T) {
 		want int
 	}{
 		{WorldConfig{}, 8},
-		{BehaviorRules{}, 7},
+		{BehaviorRules{}, 9},
 		{RegionInput{}, 5},
 		{Region{}, 2},
 		{Rect{}, 4},

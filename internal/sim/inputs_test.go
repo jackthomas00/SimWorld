@@ -242,6 +242,26 @@ func TestPlayerIntentChecks(t *testing.T) {
 	}
 }
 
+func TestPlayerCannotEatWhenFull(t *testing.T) {
+	rules := DefaultBehaviorRules()
+	rules.HerbivoreSatedAt = 20
+	for energy, want := range map[int64]InputResult{19: InputAccepted, 20: InputRejectedFull} {
+		c := herbivoreAt(pos(3, 3))
+		c.Energy = energy
+		w, ids := inputWorld(t, []Creature{c}, WithBehavior(rules))
+		plant := w.AddPlant(Plant{Position: pos(4, 3), Energy: 1000, Health: 1})
+		stepWith(t, w, TickInputs{Joins: []Join{{Player: 1}}})
+		// The join tick let the AI act; put the energy back.
+		mine := w.state.Creatures[ids[0]]
+		mine.Energy, mine.Position = energy, pos(3, 3)
+		w.state.Creatures[ids[0]] = mine
+		report := stepWith(t, w, TickInputs{Feed: []PlayerFeed{{Player: 1, Intent: FeedIntent{ActorID: ids[0], TargetID: plant, Amount: 1}}}})
+		if got := report.Feed[0].Result; got != want {
+			t.Errorf("energy %d: %v, want %v", energy, got, want)
+		}
+	}
+}
+
 // The behavior generator leaves a controlled creature alone, and its player's
 // intents drive it.
 func TestPlayerDrivesCreatureInsteadOfGenerator(t *testing.T) {

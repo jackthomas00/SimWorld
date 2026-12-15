@@ -83,12 +83,17 @@ func GridRegions(width, height, regionWidth, regionHeight int32) ([]Region, erro
 // SenseRadius of itself (food, prey and predators) and its eight neighbors
 // (free cells), and SenseRadius is at least 1, so it reads nothing farther.
 // With HerbivoreSpacing on, a herbivore also reads its neighbors' neighbors,
-// two cells away.
+// two cells away, and with HerbivoreAlarmRadius on, the predators within
+// FleeRadius of any herbivore that close.
 func HaloWidth(rules BehaviorRules) int32 {
+	halo := rules.SenseRadius
 	if rules.HerbivoreSpacing > 0 {
-		return max(rules.SenseRadius, 2)
+		halo = max(halo, 2)
 	}
-	return rules.SenseRadius
+	if rules.HerbivoreAlarmRadius > 0 {
+		halo = max(halo, rules.HerbivoreAlarmRadius+rules.FleeRadius)
+	}
+	return halo
 }
 
 // RegionInput is everything needed to generate one region's intents for one

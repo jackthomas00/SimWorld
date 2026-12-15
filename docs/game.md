@@ -186,7 +186,7 @@ Four engine rules, all off by default so the engine's `DefaultRules`, its golden
 - **Immigration** (`Rules.Immigration`), a floor. While fewer than `Floor` creatures of a kind are alive, up to `PerTick` arrive each tick on random free cells. It is the ecological version of an MMO's respawn, and does for animals what sprouting does for plants.
 - **Herbivore spacing** (`BehaviorRules.HerbivoreSpacing`). An AI herbivore with at least that many neighbors steps to its least crowded free neighbor, and eats what it can reach there, instead of grazing in place. It opens up the inside of a herd, which the ceilings do not.
 
-The game's settings live in `internal/game/world.go` (`WorldSettings`, `DefaultWorldSettings`): a 64x64 world, fertility scale 10 and threshold 500 (about half the cells fertile), herbivore spacing of 3, crowd limits of 1 for herbivores (they breed only when alone) and 3 for predators, and floors of 10 herbivores and 2 predators per 1000 cells (40 and 8 on 64x64), with at most 4 herbivores and 1 predator arriving per tick. The client checks the crowd limit before sending a birth, because births that fail inside the reproduction phase are not yet reported to players.
+The game's settings live in `internal/game/world.go` (`WorldSettings`, `DefaultWorldSettings`): a 64x64 world, fertility scale 10 and threshold 500 (about half the cells fertile), herbivore spacing of 3, crowd limits of 1 for herbivores (they breed only when alone) and 3 for predators (spacing is now 1; see [Loose herds](#loose-herds)), and floors of 10 herbivores and 2 predators per 1000 cells (40 and 8 on 64x64), with at most 4 herbivores and 1 predator arriving per tick. The client checks the crowd limit before sending a birth, because births that fail inside the reproduction phase are not yet reported to players.
 
 Measured on 64x64 worlds, seeds 1-6 (`SWEEP=1 go test ./internal/game -run TestSweep -v` prints averages):
 
@@ -218,7 +218,7 @@ The last column counts either kind, except in the last row, which counts herbivo
 - **The birth limit does most of the work.** On its own it takes 43% down to 24%. Spacing adds the rest, clears the dense knots (5% to 1% with five or more neighbors), and does it with more herbivores in the world.
 - **Arrivals have to outpace predators.** After a predator boom, herbivores arriving one per tick were eaten as they came, and one world stayed below its floor for 72 ticks.
 
-Three tests pin this: `TestDefaultWorldIsDeterministicInEveryMode` (sequential, parallel and distributed runs of this world match hash for hash after a checkpoint file), `TestDefaultWorldIsSparse` (at most 5% boxed in, 15% occupied and 35% of neighboring cells taken, over 600 ticks) and `TestDefaultWorldKeepsBothKinds` (neither kind ever absent, never below its floor for more than 50 ticks, over 1500 ticks).
+Three tests pin this: `TestDefaultWorldIsDeterministicInEveryMode` (sequential, parallel and distributed runs of this world match hash for hash after a checkpoint file), `TestDefaultWorldIsSparse` (at most 5% boxed in, 15% occupied and 25% of neighboring cells taken, over 600 ticks) and `TestDefaultWorldKeepsBothKinds` (neither kind ever absent, never below its floor for more than 50 ticks, over 1500 ticks).
 
 Still open: a player loses every contest for a cell to a creature with a lower ID (see [Where the tracks meet](#where-the-tracks-meet-player-intents)), which now matters less because contests are rarer. Births that fail inside the reproduction phase are still not reported to players.
 
@@ -227,7 +227,7 @@ Still open: a player loses every contest for a cell to a creature with a lower I
 The rules were tuned for populations, not for someone playing one animal. At 5 ticks a second, sitting still was free, 40 energy bought 8 seconds of walking, and every herbivore died of old age within 80 seconds, players included. The test for a setting is now how long it lasts in player time.
 
 - **Finer energy.** Energy is whole numbers and a step already cost the minimum of 1, so the game multiplies the engine's energy amounts by 10 (`EnergyScale`) instead of adding fractions.
-- **Being alive costs energy, walking a little more.** A herbivore pays 1 a tick, plus 1 for each step. A well-fed one (400) lasts 80 seconds sitting still or 40 walking, about 200 cells. Predators still pay 10 a tick, as before in the new units, but their steps dropped from 10 to 1.
+- **Being alive costs energy, walking a little more.** A herbivore pays 1 a tick, plus 1 for each step. A well-fed one (400) lasts 80 seconds sitting still or 40 walking, about 200 cells. Predators kept paying 10 a tick, as before in the new units (now 8), but their steps dropped from 10 to 1.
 - **Players do not die of old age** (`AgingRules.SpareControlled`, off by default in the engine). What kills a player should be something they could have avoided. A creature ages again once its player leaves.
 - **Births cost 300, not 100.** Cheaper walking feeds AI herbivores better, and at the old price their booms were bigger and denser.
 
@@ -237,14 +237,37 @@ Averages over 3000 ticks on 64x64 worlds, sampled every 100. The settings were c
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | Before | 1-12 | 19% | 2.2% | 172, 498 | 65, 576 | 16 ticks | 21% |
 | New costs, births at 100 | 1-12 | 20% | 12.5% | 164, 1035 | 106, 946 | 46 ticks | 34% |
-| New costs, births at 300 (now) | 1-12 | 18% | 2.6% | 139, 533 | 81, 660 | 28 ticks | 32% |
+| New costs, births at 300 | 1-12 | 18% | 2.6% | 139, 533 | 81, 660 | 28 ticks | 32% |
 | Before | 13-24 | 19% | 2.1% | 169, 613 | 60, 652 | 3 ticks | 21% |
-| New costs, births at 300 (now) | 13-24 | 17% | 2.1% | 130, 560 | 71, 715 | 50 ticks | 32% |
+| New costs, births at 300 | 13-24 | 17% | 2.1% | 130, 560 | 71, 715 | 50 ticks | 32% |
 
 - **The cost is longer lows.** Herbivores are fewer and stay under their floor for longer, up to 50 ticks (10 seconds). They never fell below 15. Faster arrivals (6 or 8 a tick) did not shorten this.
-- **Energy has no ceiling.** AI herbivores average about 1400, far above the 400 at which they would breed, because the crowd limit stops them breeding while they keep eating. A player can hoard the same way, which weakens the upkeep, and one who takes over such an animal starts with minutes of energy.
+- **Energy had no ceiling** (fixed in [Loose herds](#loose-herds)). AI herbivores averaged about 1400, far above the 400 at which they would breed, because the crowd limit stopped them breeding while they kept eating. A player could hoard the same way.
 
 `TestPlayerPace` pins the two lifetimes and the old-age exemption.
+
+### Loose herds
+
+Herds should stay together and still leave gaps to walk through. Two new engine rules, both off by default, and four settings do that:
+
+- **Full** (`BehaviorRules.HerbivoreSatedAt`, 400 in the game). A herbivore stops eating there, and a player's feeding is refused. It ends hoarding.
+- **Shared alarm** (`BehaviorRules.HerbivoreAlarmRadius`, 2 in the game). A herbivore also flees when one near it has a predator in sight. A herd that bolts is a warning a player can see.
+- **Spacing of 1, not 3.** Herbivores step apart as soon as they touch, and still eat what they can reach.
+- **Plants grow 2 a tick, not 10.** One plant used to feed about five herbivores forever, so only predators limited them. With alarm making prey harder to catch, herbivores filled over a quarter of the map at times. Slower grass bounds them by food.
+- **Predators breed at 500 for 400, not at 800 for 500, and pay 8 a tick.** They stop hunting at 300, so with prey worth about 400 they could no longer reach 800 and never bred.
+
+Averages over 3000 ticks on 64x64 worlds, sampled every 100. Touching means at least one creature in a neighboring cell, company at least two herbivores within 3 cells. Settings were chosen on seeds 1-12 and checked on 13-24:
+
+| Settings | Seeds | Company | Touching | Neighboring cells taken | Boxed in (worst) | Herbivores (average, peak) | Predators (average, peak) | Longest below a floor |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Before | 1-12 | 84% | 86% | 18% | 2.6% | 139, 533 | 81, 660 | 28 ticks |
+| Now | 1-12 | 87% | 55% | 13% | 3.7% | 282, 749 | 23, 194 | 4 ticks |
+| Before | 13-24 | 83% | 84% | 17% | 2.1% | 130, 560 | 71, 715 | 50 ticks |
+| Now | 13-24 | 87% | 55% | 14% | 8.0% | 277, 740 | 26, 262 | 5 ticks |
+
+- **No rule pulls herbivores together.** One was built, stepping toward the middle of the herd while grazing, and removed: it did not raise company or clumping. Meadows already gather them.
+- **There are twice as many herbivores and a third as many predators.** Predator booms are much smaller, so the world is calmer and less dangerous. Alarm is part of that: without it there are about 40 predators instead of 23.
+- **The worst moments are a little tighter.** One sample on the checking seeds had 8% of herbivores boxed in. The average is 0.2%.
 
 ## Later, roughly in order
 

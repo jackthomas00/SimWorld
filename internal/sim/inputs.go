@@ -66,6 +66,7 @@ const (
 	InputRejectedDeadActor
 	InputRejectedNotController
 	InputRejectedBiteTooLarge
+	InputRejectedFull
 )
 
 func (r InputResult) String() string {
@@ -90,6 +91,8 @@ func (r InputResult) String() string {
 		return "actor is not controlled by this player"
 	case InputRejectedBiteTooLarge:
 		return "bite exceeds HerbivoreBite"
+	case InputRejectedFull:
+		return "already full"
 	default:
 		return fmt.Sprintf("InputResult(%d)", uint8(r))
 	}
@@ -292,6 +295,10 @@ func applyInputs(
 		_, plant := snapshot.Plants[f.Intent.TargetID]
 		if o.Accepted() && plant && behavior != nil && f.Intent.Amount > behavior.HerbivoreBite {
 			o.Result = InputRejectedBiteTooLarge
+		}
+		if o.Accepted() && plant && behavior != nil && behavior.HerbivoreSatedAt > 0 &&
+			snapshot.Creatures[f.Intent.ActorID].Energy >= behavior.HerbivoreSatedAt {
+			o.Result = InputRejectedFull
 		}
 		if o.Accepted() {
 			accepted.Feed = append(accepted.Feed, f.Intent)

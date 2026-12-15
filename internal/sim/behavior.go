@@ -32,6 +32,14 @@ type BehaviorRules struct {
 	// steps to its least crowded free neighbor instead of grazing in place.
 	// It must be at most 8. Zero disables it.
 	HerbivoreSpacing int32
+	// HerbivoreSatedAt, when positive, is the energy at which a herbivore is
+	// full: it stops eating, and a full player's feeding intents are refused. One
+	// bite may carry it past this. Zero lets herbivores eat without end.
+	HerbivoreSatedAt int64
+	// HerbivoreAlarmRadius, when positive, makes alarm spread: a herbivore
+	// also flees when another one within this distance has a predator within
+	// FleeRadius. Zero disables it.
+	HerbivoreAlarmRadius int32
 }
 
 // MaxSenseRadius bounds the square each creature scans per tick.
@@ -65,6 +73,12 @@ func (rules BehaviorRules) Validate() error {
 	if rules.HerbivoreSpacing < 0 || rules.HerbivoreSpacing > 8 {
 		return fmt.Errorf("herbivore spacing must be between 0 and 8: %d", rules.HerbivoreSpacing)
 	}
+	if rules.HerbivoreSatedAt < 0 {
+		return fmt.Errorf("herbivore satiation must be non-negative: %d", rules.HerbivoreSatedAt)
+	}
+	if rules.HerbivoreAlarmRadius < 0 || rules.HerbivoreAlarmRadius > MaxSenseRadius {
+		return fmt.Errorf("herbivore alarm radius must be between 0 and %d: %d", MaxSenseRadius, rules.HerbivoreAlarmRadius)
+	}
 	if rules.HerbivoreReproduceAt <= 0 || rules.PredatorReproduceAt <= 0 {
 		return fmt.Errorf("reproduction thresholds must be positive: herbivore %d, predator %d",
 			rules.HerbivoreReproduceAt, rules.PredatorReproduceAt)
@@ -79,9 +93,13 @@ func (rules BehaviorRules) Validate() error {
 // Herbivores, in priority order:
 //  1. If a predator is within FleeRadius, flee: move to the free neighbor farthest from
 //     the nearest sensed predator, if that improves on staying. Nothing else.
+//     With HerbivoreAlarmRadius on, one that sees another herbivore in that
+//     danger flees from the same predators, if it can get farther from them.
 //     Then, with HerbivoreSpacing on, one with that many neighbors moves to
 //     its least crowded free neighbor, if that improves on staying, and eats
 //     the nearest plant in reach there. It does not reproduce.
+//     One at or above HerbivoreSatedAt never eats: after the steps above it
+//     reproduces if it can, and otherwise rests.
 //  2. If energy is at least HerbivoreReproduceAt and a neighbor is free,
 //     reproduce there and do not move.
 //  3. If a plant is in reach, eat the nearest one and do not move.
@@ -236,15 +254,28 @@ func (b *behavior) herbivore(c Creature, moveDraw, birthDraw uint32, out *Intent
 		}
 		return
 	}
+	if to, ok := b.alarmed(c.Position, moveDraw); ok {
+		out.Move = append(out.Move, MoveIntent{ActorID: c.ID, To: to})
+		return
+	}
 
+	full := b.rules.HerbivoreSatedAt > 0 && c.Energy >= b.rules.HerbivoreSatedAt
 	feed := func(target EntityID) FeedIntent {
 		amount := min(b.rules.HerbivoreBite, b.snapshot.Plants[target].Energy)
 		return FeedIntent{ActorID: c.ID, TargetID: target, Amount: amount}
 	}
 	if to, ok := b.spread(c.Position, moveDraw); ok {
 		out.Move = append(out.Move, MoveIntent{ActorID: c.ID, To: to})
-		if target, _, found := b.nearest(to, 1, b.plantsAtCell); found {
+		if target, _, found := b.nearest(to, 1, b.plantsAtCell); found && !full {
 			out.Feed = append(out.Feed, feed(target))
+		}
+		return
+	}
+	if full {
+		if c.Energy >= b.rules.HerbivoreReproduceAt {
+			if to, ok := pick(b.freeNeighbors(c.Position), birthDraw); ok {
+				out.Reproduce = append(out.Reproduce, ReproductionIntent{ParentID: c.ID, To: to})
+			}
 		}
 		return
 	}
@@ -326,6 +357,36 @@ func (b *behavior) flee(from Position, threats []Position, draw uint32) (Positio
 		return Position{}, false
 	}
 	return pick(best, draw)
+}
+
+// alarmed picks where a herbivore with no predator within its own FleeRadius
+// runs when another herbivore within HerbivoreAlarmRadius has one within
+// FleeRadius. It flees every predator near enough to have raised the alarm,
+// and reports false if there is no alarm or no neighbor is farther from them.
+//
+// It reads cells up to HerbivoreAlarmRadius + FleeRadius away; see HaloWidth.
+func (b *behavior) alarmed(from Position, draw uint32) (Position, bool) {
+	if b.rules.HerbivoreAlarmRadius <= 0 {
+		return Position{}, false
+	}
+	threats := b.within(from, b.rules.HerbivoreAlarmRadius+b.rules.FleeRadius, b.kindAt(KindPredator))
+	if len(threats) == 0 {
+		return Position{}, false
+	}
+	herbivores := b.kindAt(KindHerbivore)
+	heard := false
+	b.scan(from, b.rules.HerbivoreAlarmRadius, func(p Position) bool {
+		if p != from && len(herbivores(p)) > 0 {
+			heard = slices.ContainsFunc(threats, func(t Position) bool {
+				return chebyshevDistance(p, t) <= int64(b.rules.FleeRadius)
+			})
+		}
+		return !heard
+	})
+	if !heard {
+		return Position{}, false
+	}
+	return b.flee(from, threats, draw)
 }
 
 // spread picks the free neighbor of a crowded herbivore that has the fewest
