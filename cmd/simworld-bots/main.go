@@ -44,7 +44,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 		url      = fs.String("url", "", "game server to test; empty starts an in-process server per run")
 		botList  = fs.String("bots", "10", "bots per run: a list, e.g. 10,50,200")
 		hzList   = fs.String("hz", "5", "in-process only: tick rates to run, e.g. 2,5,10")
-		size     = fs.Int("size", 40, "in-process only: world width and height")
+		size     = fs.Int("size", 64, "in-process only: world width and height")
 		seed     = fs.Uint64("seed", 3, "in-process only: world seed; also seeds the bots")
 		duration = fs.Duration("duration", 20*time.Second, "length of each run")
 		ticks    = fs.Int("ticks", 0, "in-process only: length of each run in ticks instead of -duration, so runs at different rates cover the same ticks of the world")

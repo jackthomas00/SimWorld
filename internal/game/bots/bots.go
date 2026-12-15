@@ -39,7 +39,8 @@ type Config struct {
 	// uniformly, per message.
 	Latency time.Duration
 	Jitter  time.Duration
-	// Hungry is the energy below which a bot eats when it can.
+	// Hungry is the energy below which a bot eats when it can. Zero means
+	// three quarters of what the server calls well fed.
 	Hungry int64
 	Seed   uint64
 	// Client is used for every request; nil builds one with enough idle
@@ -90,9 +91,6 @@ const InputTimeout = 3 * time.Second
 func Run(ctx context.Context, cfg Config) (Report, error) {
 	if cfg.Bots <= 0 || cfg.Duration <= 0 {
 		return Report{}, errors.New("bots: need at least one bot and a positive duration")
-	}
-	if cfg.Hungry == 0 {
-		cfg.Hungry = 30
 	}
 	client := cfg.Client
 	if client == nil {
@@ -244,6 +242,9 @@ type bot struct {
 	totals *totals
 	token  string
 
+	// From /game/rules.
+	bite, hungry int64
+
 	creature uint64
 	lastTick uint64
 	// What the bot knows of the world: its window, kept from events.
@@ -316,6 +317,34 @@ func (b *bot) join(ctx context.Context) error {
 		return fmt.Errorf("join: %w", err)
 	}
 	b.token = j.Token
+	return b.readRules(ctx)
+}
+
+// readRules asks the server how much a bot may eat and when it is hungry.
+func (b *bot) readRules(ctx context.Context) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, b.cfg.URL+"/game/rules", nil)
+	if err != nil {
+		return err
+	}
+	res, err := b.client.Do(req)
+	if err != nil {
+		return fmt.Errorf("rules: %w", err)
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		return fmt.Errorf("rules: status %d", res.StatusCode)
+	}
+	var r struct {
+		Bite int64 `json:"bite"`
+		Full int64 `json:"full"`
+	}
+	if err := json.NewDecoder(res.Body).Decode(&r); err != nil {
+		return fmt.Errorf("rules: %w", err)
+	}
+	b.bite, b.hungry = r.Bite, b.cfg.Hungry
+	if b.hungry == 0 {
+		b.hungry = r.Full * 3 / 4
+	}
 	return nil
 }
 
@@ -494,7 +523,7 @@ func (b *bot) decide(ctx context.Context, tick uint64) {
 
 	var input any
 	kind := ""
-	if *me.Energy < b.cfg.Hungry {
+	if *me.Energy < b.hungry {
 		var best *plant
 		for _, p := range b.plants {
 			if abs(p.X-me.X) <= 1 && abs(p.Y-me.Y) <= 1 && p.Energy != nil && *p.Energy > 0 &&
@@ -504,7 +533,7 @@ func (b *bot) decide(ctx context.Context, tick uint64) {
 		}
 		if best != nil {
 			kind = "feed"
-			input = map[string]any{"feed": map[string]any{"target": best.ID, "amount": min(3, *best.Energy)}}
+			input = map[string]any{"feed": map[string]any{"target": best.ID, "amount": min(b.bite, *best.Energy)}}
 		}
 	}
 	if kind == "" {

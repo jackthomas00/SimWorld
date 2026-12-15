@@ -69,6 +69,9 @@ func (w *World) step(inputs TickInputs) (TickReport, error) {
 	if err := applyEnvironment(w.config, &working, w.rules.Environment); err != nil {
 		return TickReport{}, fmt.Errorf("environment: %w", err)
 	}
+	if err := applyImmigration(w.config, &working, w.rules.Immigration); err != nil {
+		return TickReport{}, fmt.Errorf("environment: %w", err)
+	}
 	if err := applyMetabolism(&working, w.rules.Metabolism); err != nil {
 		return TickReport{}, fmt.Errorf("environment: %w", err)
 	}

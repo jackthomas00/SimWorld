@@ -8,6 +8,9 @@ type Rules struct {
 	Movement     MovementRules
 	Feeding      FeedingRules
 	Reproduction ReproductionRules
+	// Immigration brings creatures in when a kind falls below a floor. The
+	// zero value disables it.
+	Immigration ImmigrationRules
 }
 
 // EnvironmentRules configures the environment phase.
@@ -35,6 +38,10 @@ type EnvironmentRules struct {
 	// at most MaxSproutAttempts.
 	SproutAttempts int32
 	SproutEnergy   int64
+
+	// Fertility limits seedlings and sprouts to fertile cells. The zero value
+	// disables it, so every cell is fertile.
+	Fertility FertilityRules
 }
 
 // AgingRules sets each kind's lifespan in ticks; zero means no limit. At the
@@ -45,6 +52,10 @@ type AgingRules struct {
 	Plant     uint32
 	Herbivore uint32
 	Predator  uint32
+	// SpareControlled stops creatures that a player controls from aging, so
+	// a player never dies of old age. Their age resumes from where it was
+	// when they are released. False ages every creature alike.
+	SpareControlled bool
 }
 
 // MetabolismRules sets the energy each living creature spends every tick just

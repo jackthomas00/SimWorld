@@ -82,7 +82,12 @@ func GridRegions(width, height, regionWidth, regionHeight int32) ([]Region, erro
 // match the sequential generator's. A creature reads the cells within
 // SenseRadius of itself (food, prey and predators) and its eight neighbors
 // (free cells), and SenseRadius is at least 1, so it reads nothing farther.
+// With HerbivoreSpacing on, a herbivore also reads its neighbors' neighbors,
+// two cells away.
 func HaloWidth(rules BehaviorRules) int32 {
+	if rules.HerbivoreSpacing > 0 {
+		return max(rules.SenseRadius, 2)
+	}
 	return rules.SenseRadius
 }
 

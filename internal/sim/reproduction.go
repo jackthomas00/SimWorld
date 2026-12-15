@@ -28,6 +28,7 @@ const (
 	ReproductionRejectedOutOfReach
 	ReproductionRejectedOccupied
 	ReproductionRejectedLostConflict
+	ReproductionRejectedCrowded
 )
 
 func (r ReproductionRejection) String() string {
@@ -52,6 +53,8 @@ func (r ReproductionRejection) String() string {
 		return "offspring cell occupied"
 	case ReproductionRejectedLostConflict:
 		return "lost offspring cell conflict"
+	case ReproductionRejectedCrowded:
+		return "too crowded"
 	default:
 		return fmt.Sprintf("ReproductionRejection(%d)", uint8(r))
 	}
@@ -74,6 +77,12 @@ type BirthRules struct {
 	// Both must be positive.
 	OffspringEnergy int64
 	OffspringHealth int32
+	// CrowdLimit, when positive, stops births in crowds: a parent with at
+	// least this many living creatures, of any kind, in its eight neighboring
+	// cells cannot give birth. Neighbors are counted at the start of the
+	// phase, so births in the same tick do not count. Zero means no limit;
+	// otherwise it must be between 1 and 8.
+	CrowdLimit int32
 }
 
 // forKind returns the birth rules for kind, or false if that kind cannot
@@ -98,6 +107,9 @@ func (r BirthRules) validate(kind string) error {
 	}
 	if r.OffspringHealth <= 0 {
 		return fmt.Errorf("%s offspring health must be positive: %d", kind, r.OffspringHealth)
+	}
+	if r.CrowdLimit < 0 || r.CrowdLimit > 8 {
+		return fmt.Errorf("%s crowd limit must be between 0 and 8: %d", kind, r.CrowdLimit)
 	}
 	return nil
 }
@@ -242,6 +254,9 @@ func validateReproductionIntent(
 	if parent.Energy <= birth.EnergyCost {
 		return ReproductionRejectedInsufficientEnergy
 	}
+	if birth.CrowdLimit > 0 && livingNeighbors(occupancy, parent.Position) >= int(birth.CrowdLimit) {
+		return ReproductionRejectedCrowded
+	}
 	if !intent.To.InBounds(config.Width, config.Height) {
 		return ReproductionRejectedOutOfBounds
 	}
@@ -252,6 +267,17 @@ func validateReproductionIntent(
 		return ReproductionRejectedOccupied
 	}
 	return ReproductionAccepted
+}
+
+// livingNeighbors counts the occupied cells among p's eight neighbors.
+func livingNeighbors(occupancy map[Position]EntityID, p Position) int {
+	n := 0
+	for _, o := range neighborOffsets {
+		if _, occupied := occupancy[Position{X: p.X + o[0], Y: p.Y + o[1]}]; occupied {
+			n++
+		}
+	}
+	return n
 }
 
 // checkIDAllocation verifies that count consecutive IDs starting at

@@ -298,3 +298,65 @@ func TestReproductionRejectsKindWithoutBirthRules(t *testing.T) {
 		t.Fatalf("result = %v, want unsupported kind", got)
 	}
 }
+
+func TestReproductionCrowdLimit(t *testing.T) {
+	rules := sameBirthRules(BirthRules{EnergyCost: 4, OffspringEnergy: 3, OffspringHealth: 1, CrowdLimit: 3})
+	// Parent 1 at (1, 1) has neighbors 2 and 3 (one short of the limit);
+	// parent 4 at (3, 3) has neighbors 2, 5 and 6 (at the limit). Plants
+	// never count.
+	state := feedingState([]Creature{
+		herbivore(1, pos(1, 1), 10),
+		herbivore(2, pos(2, 2), 1),
+		herbivore(3, pos(0, 0), 1),
+		herbivore(4, pos(3, 3), 10),
+		herbivore(5, pos(4, 4), 1),
+		herbivore(6, pos(3, 4), 1),
+	}, []Plant{{ID: 7, Position: pos(1, 0), Energy: 5, Health: 1}})
+	state.NextEntity = 8
+
+	result := reproduceForTest(t, &state, rules,
+		ReproductionIntent{ParentID: 1, To: pos(0, 1)},
+		ReproductionIntent{ParentID: 4, To: pos(4, 3)},
+	)
+	if o := reproductionOutcomeFor(t, result, 1); o.Result != ReproductionAccepted {
+		t.Fatalf("parent with 2 neighbors: %v, want accepted", o.Result)
+	}
+	if o := reproductionOutcomeFor(t, result, 4); o.Result != ReproductionRejectedCrowded {
+		t.Fatalf("parent with 3 neighbors: %v, want too crowded", o.Result)
+	}
+	if got := state.Creatures[4].Energy; got != 10 {
+		t.Fatalf("crowded parent was charged: energy %d", got)
+	}
+}
+
+func TestReproductionCrowdIsCountedBeforeBirths(t *testing.T) {
+	// With a limit of 1, two lone parents next to each other's offspring
+	// cells both give birth: births in the same tick do not count.
+	rules := sameBirthRules(BirthRules{EnergyCost: 4, OffspringEnergy: 3, OffspringHealth: 1, CrowdLimit: 1})
+	state := feedingState([]Creature{herbivore(1, pos(0, 0), 10), herbivore(2, pos(2, 2), 10)}, nil)
+	state.NextEntity = 3
+	dead := herbivore(9, pos(1, 0), 0)
+	dead.Health = 0
+	state.Creatures[9] = dead
+	state.CreatureIDs = append(state.CreatureIDs, 9)
+
+	result := reproduceForTest(t, &state, rules,
+		ReproductionIntent{ParentID: 1, To: pos(0, 1)},
+		ReproductionIntent{ParentID: 2, To: pos(1, 1)},
+	)
+	for _, o := range result.Outcomes {
+		if o.Result != ReproductionAccepted {
+			t.Fatalf("parent %d: %v, want accepted (dead creatures and same-tick births do not crowd)", o.Intent.ParentID, o.Result)
+		}
+	}
+}
+
+func TestReproductionRejectsInvalidCrowdLimit(t *testing.T) {
+	for _, limit := range []int32{-1, 9} {
+		rules := sameBirthRules(BirthRules{EnergyCost: 4, OffspringEnergy: 3, OffspringHealth: 1, CrowdLimit: limit})
+		state := feedingState(nil, nil)
+		if _, err := resolveReproduction(movementConfig(), &state, nil, rules); err == nil {
+			t.Errorf("crowd limit %d accepted", limit)
+		}
+	}
+}

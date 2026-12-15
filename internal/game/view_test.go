@@ -3,6 +3,7 @@ package game
 import (
 	"encoding/json"
 	"maps"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -96,6 +97,41 @@ func decodeViewEvent(t *testing.T, event []byte) viewEventJSON {
 	return e
 }
 
+// The test worlds use the engine's default rules.
+var testPlayRules = newPlayRules(sim.DefaultRules(), sim.DefaultBehaviorRules())
+
+func TestPlayRulesFollowTheWorld(t *testing.T) {
+	want := playRules{Bite: 3, BirthCost: 10, StepCost: 1, Full: 40, Weak: 5, Stages: [2]int64{10, 17}}
+	if testPlayRules != want {
+		t.Fatalf("default rules: %+v, want %+v", testPlayRules, want)
+	}
+
+	w, err := DefaultWorld(1, 32)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv, err := New(w, Options{Dir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+	res := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(res, httptest.NewRequest("GET", "/game/rules", nil))
+	var got playRules
+	if err := json.Unmarshal(res.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	s := DefaultWorldSettings()
+	want = playRules{
+		Bite: 3 * EnergyScale, BirthCost: s.HerbivoreBirthCost, CrowdLimit: s.HerbivoreCrowdLimit,
+		Upkeep: s.HerbivoreUpkeep, StepCost: s.StepCost, Full: 40 * EnergyScale,
+		Weak: 5 * EnergyScale, Stages: [2]int64{10 * EnergyScale, 17 * EnergyScale},
+	}
+	if res.Code != 200 || got != want {
+		t.Fatalf("GET /game/rules: %d %+v, want %+v", res.Code, got, want)
+	}
+}
+
 // client is what a browser keeps: every entity it was told about.
 type client struct {
 	creatures map[sim.EntityID]cmpCreature
@@ -135,7 +171,7 @@ func window(state sim.WorldState, center sim.Position, radius int32, own sim.Ent
 			if id == own {
 				x.Energy, x.Exact = c.Energy, true
 			} else {
-				x.Weak = c.Energy < 5
+				x.Weak = c.Energy < testPlayRules.Weak
 			}
 			w.creatures[id] = x
 		}
@@ -146,7 +182,7 @@ func window(state sim.WorldState, center sim.Position, radius int32, own sim.Ent
 			if nearOwn(p.Position) {
 				x.Energy, x.Exact = p.Energy, true
 			} else {
-				x.Stage, x.Staged = plantStage(p.Energy), true
+				x.Stage, x.Staged = testPlayRules.plantStage(p.Energy), true
 			}
 			w.plants[id] = x
 		}
@@ -181,7 +217,7 @@ func TestChangeEventsRebuildTheWindow(t *testing.T) {
 
 		// Skip some ticks entirely, as a stream that fell behind does.
 		if tick%7 != 3 {
-			tv := newTickView(w.Config(), state, state.Hash())
+			tv := newTickView(testPlayRules, w.Config(), state, state.Hash())
 			event := v.event(tv, creature)
 			e := decodeViewEvent(t, event)
 			if e.Tick != state.Tick || e.Full != (tick == 0) {
@@ -228,7 +264,7 @@ func TestChangeEventsRebuildTheWindow(t *testing.T) {
 func TestWholeWorldView(t *testing.T) {
 	w := testWorld(t, 0)
 	state := w.State()
-	e := decodeViewEvent(t, newViewer(-1, false).event(newTickView(w.Config(), state, state.Hash()), 0))
+	e := decodeViewEvent(t, newViewer(-1, false).event(newTickView(testPlayRules, w.Config(), state, state.Hash()), 0))
 	var c client
 	c.apply(e)
 	want := window(state, sim.Position{}, -1, 0)
@@ -255,7 +291,7 @@ func TestViewIndexKeepsSharedCells(t *testing.T) {
 	twin.ID = state.NextEntity
 	state.Plants[twin.ID] = twin
 	state.PlantIDs = append(state.PlantIDs, twin.ID)
-	tv := newTickView(w.Config(), state, state.Hash())
+	tv := newTickView(testPlayRules, w.Config(), state, state.Hash())
 	cell := cellOf(p.Position, 24)
 	ids := map[sim.EntityID]bool{}
 	for _, e := range tv.byCell[tv.cellStart[cell]:tv.cellStart[cell+1]] {
@@ -272,7 +308,7 @@ func TestFullUpdatesSendWholeWindowEveryTick(t *testing.T) {
 	v := newViewer(4, true)
 	for range 3 {
 		state := w.State()
-		e := decodeViewEvent(t, v.event(newTickView(w.Config(), state, state.Hash()), 0))
+		e := decodeViewEvent(t, v.event(newTickView(testPlayRules, w.Config(), state, state.Hash()), 0))
 		var c client
 		c.apply(e)
 		want := window(state, sim.Position{X: 12, Y: 12}, 4, 0)

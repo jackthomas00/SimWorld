@@ -19,11 +19,18 @@ var parallelSettings = []Parallelism{
 }
 
 func TestParallelIntentsMatchSequential(t *testing.T) {
+	spaced := DefaultBehaviorRules()
+	spaced.HerbivoreSpacing = 3
+	t.Run("default", func(t *testing.T) { testParallelMatchesSequential(t, DefaultBehaviorRules()) })
+	t.Run("spacing", func(t *testing.T) { testParallelMatchesSequential(t, spaced) })
+}
+
+func testParallelMatchesSequential(t *testing.T, rules BehaviorRules) {
+	t.Helper()
 	seeds, ticks := []uint64{1, 2, 3, 4}, 150
 	if testing.Short() {
 		seeds, ticks = seeds[:1], 30
 	}
-	rules := DefaultBehaviorRules()
 	sequential, err := NewBehaviorGenerator(rules)
 	if err != nil {
 		t.Fatal(err)
@@ -37,6 +44,7 @@ func TestParallelIntentsMatchSequential(t *testing.T) {
 
 	for _, seed := range seeds {
 		w := hashedWorld(t, 48, seed)
+		w.generate = sequential
 		for tick := 0; tick <= ticks; tick++ {
 			snapshot := w.State()
 			want, err := sequential(w.Config(), snapshot)

@@ -25,7 +25,7 @@ func main() {
 	addr := flag.String("addr", "localhost:8090", "listen address")
 	dir := flag.String("dir", "", "directory for the input log and checkpoints (default game-data/<timestamp>)")
 	seed := flag.Uint64("seed", 3, "world seed")
-	size := flag.Int("size", 40, "world width and height; populations scale with area")
+	size := flag.Int("size", 64, "world width and height; populations scale with area")
 	hz := flag.Float64("hz", 5, "ticks per second")
 	cpEvery := flag.Int("checkpoint-every", 100, "ticks between checkpoints")
 	syncEvery := flag.Int("sync-every", 1, "ticks between input log syncs (a crash loses at most this many)")

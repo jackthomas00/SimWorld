@@ -66,6 +66,7 @@ type Options struct {
 type Server struct {
 	world *sim.World
 	opts  Options
+	rules playRules // never changes
 	log   *inputlog.Writer
 
 	closeOnce sync.Once
@@ -149,16 +150,21 @@ func New(w *sim.World, opts Options) (*Server, error) {
 		return nil, fmt.Errorf("game: %w", err)
 	}
 
+	var behavior sim.BehaviorRules // a world without AI has none
+	if cp.Behavior != nil {
+		behavior = *cp.Behavior
+	}
 	s := &Server{
 		world:    w,
 		opts:     opts,
+		rules:    newPlayRules(cp.Rules, behavior),
 		log:      log,
 		sessions: map[string]*session{},
 		subs:     map[*subscriber]struct{}{},
 	}
 	state := w.State()
 	s.frameTick = state.Tick
-	s.view = newTickView(w.Config(), state, state.Hash())
+	s.view = newTickView(s.rules, w.Config(), state, state.Hash())
 	return s, nil
 }
 
@@ -227,7 +233,7 @@ func (s *Server) Tick() error {
 	persisted := time.Now()
 
 	state := s.world.State()
-	view := newTickView(s.world.Config(), state, rec.Hash)
+	view := newTickView(s.rules, s.world.Config(), state, rec.Hash)
 	built := time.Now()
 
 	s.mu.Lock()

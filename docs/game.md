@@ -87,6 +87,7 @@ G1 comes before milestone 5 step 2. The two are independent: milestone 5 changes
    - `GET /game/events?token=`: server-sent events. After every tick, a `tick` event (in G1 the whole world; since [interest management](#interest-management), the player's window) and a `you` event with the player's creature and the results of their inputs. A new stream starts with the latest tick. A slow reader never holds up the tick: it skips to the newest event.
    - `GET /game/session` (bearer token): the player and creature, or 401 once the session has ended. A reloaded page uses it to tell whether its saved token still works.
    - `GET /game/state`, the latest tick as JSON.
+   - `GET /game/rules`, what clients need of the world's rules: bite size, birth cost and crowd limit, upkeep and step cost, and the energy levels used for drawing. Added with [Pace](#pace); the client and the bots keep no copies of these.
    - Idle expiry: a session with no open event stream and no input for 150 ticks (`Options.IdleTicks`) leaves, releasing its creature. Without it a closed tab would hold a creature, and take a new one after every death, forever.
    - Blocked moves: the engine's `TickReport` covers only the input checks, so a move that passes them and then loses in the movement phase (the cell stayed taken, or a lower ID moved in first) is not in it. The server reports such a move as `blocked` when the creature is not where it asked to go. Feeds and births that fail in their phase are not reported yet; doing that properly means the engine reporting each player's phase outcomes.
    - On disk, in `-dir`: the input log (`inputs.jsonl`, synced every `-sync-every` ticks) and a checkpoint at the start and every `-checkpoint-every` ticks. A failed tick stops the server, since it would fail again every tick.
@@ -139,7 +140,7 @@ Each player is sent only the window around their creature, 15x15 by default (`Op
 
 - **One shared view per tick, one window per stream.** Once per tick the server builds an immutable view of the committed state: every entity's JSON encoded once, and an index from cell to entities (several plants may share a cell). Each stream's goroutine cuts its window from that view and encodes it outside the tick, so the work runs in parallel and a slow reader costs nothing but its own events.
 - **Changes need no sequence numbers.** A stream diffs against what it actually sent, not against the previous tick. An SSE stream is ordered and either delivers or disconnects, so a stream that skipped ticks (the server replaces an unread event with a newer one) still diffs correctly, and a reconnect is a new stream that starts with a full window. A change event lists entities that entered the window or changed, and the IDs that left, died or were eaten.
-- **Level of detail, because almost everything changes every tick.** Plants grow every tick and predators burn energy every tick, so with exact energy everywhere a change event was 98% the size of a full window. Now a player gets exact energy only for their own creature and plants within 2 cells of it (what they can eat now or after one move). Every other plant is sent as a growth stage (the three sprite sizes) and every other creature with a `weak` flag (below 5 energy). In a small, busy test window change events are then 64% of full windows; in the default window under bot load, 14%.
+- **Level of detail, because almost everything changes every tick.** Plants grow every tick and predators burn energy every tick, so with exact energy everywhere a change event was 98% the size of a full window. Now a player gets exact energy only for their own creature and plants within 2 cells of it (what they can eat now or after one move). Every other plant is sent as a growth stage (the three sprite sizes) and every other creature with a `weak` flag (low energy). The thresholds scale with the world's rules. In a small, busy test window change events are then 64% of full windows; in the default window under bot load, 14%.
 - `TestChangeEventsRebuildTheWindow` applies change events as a client would, over 150 ticks of a walking, dying and re-joining player with skipped ticks, and checks after every event that the client holds exactly the window, at the right level of detail, worked out from the state.
 
 Results at 10 Hz on the same setup as the load tests above (each run ticks 0 to 100, server and bots in one process):
@@ -160,6 +161,90 @@ What this says:
 - **Per-player views move the cost from bandwidth to server CPU.** Before, one frame was encoded per tick and copied to everyone. Now every stream encodes its own, so encoding grows with players: about 50 µs per player per tick for windows of changes, which at 1000 players and 10 Hz is about half a core. Encoding the whole world per player is the worst of both: at 1000 bots the server fell behind (14 late ticks, 14832 dropped events, p99 of a second).
 - **Windows and changes each pay off, and they multiply.** Changes alone cut the whole world 9 times, the window alone 7 times, and both together 50 times.
 - Caveats as before: encode times are wall-clock time on a machine shared with 1000 bots, so they include waiting for a CPU. What changes save depends on the ecosystem: here, how many entities change every tick, which is why level of detail mattered more than the diffing itself.
+
+## Client motion
+
+The first playtest showed you could hardly tell you were moving. The camera was locked on your creature, every creature jumped a whole cell when a tick arrived, and the ground was nearly flat, so almost nothing on screen moved. The client (`internal/game/static/index.html`) now draws every frame, and none of this touches the server or the engine:
+
+- **Interpolation.** Each creature slides from where it is drawn to its new cell over one tick interval, measured from the arrival times of tick events, so at 5 Hz a held key reads as walking. A tick that arrives mid-slide carries on from the drawn position, and a jump of more than two cells (a reconnect, skipped ticks) snaps. Moving creatures hop slightly over a ground shadow, and lower rows are drawn in front.
+- **A camera that follows.** The camera eases after your creature with a 110 ms time constant and snaps on a respawn. The canvas shows two cells fewer than the server's window, which covers the camera's lag (at most about 0.7 cells, measured), and the edges fade so creatures entering and leaving the window do not pop.
+- **Ground with landmarks.** The ground is a pure function of the cell: broad patches of sand, dry soil and moss from value noise, with stones, pebbles, tufts and cracks scattered by hash. It is the same for every player and drawable outside the window.
+- Removed creatures and plants fade out where they were drawn. A player is marked by a ring on the ground instead of a square outline.
+
+Drawing a frame takes about 2 ms with 130 creatures in view. The same session showed the next problem plainly: in the default 40x40 world a player is often boxed in on all eight sides, and by tick 200 one corner was solid herbivores. A sparser game world comes next.
+
+## A sparser world
+
+The game was crowded because nothing in the rules stopped populations growing until the map was full: a herbivore gives birth whenever it has the energy and a free neighbor, and plants grew everywhere.
+
+**The principle: floors and ceilings, not balance.** Players will disturb any balance tuned without them, and the quests in [Vision and cap](#vision-and-cap) come from the ecosystem's swings. So the world is not tuned to an equilibrium. It gets mechanisms that bound it: floors so no kind is ever gone for good, ceilings so none fills the map, and free swings in between. These are tested as guarantees, not tuned as curves.
+
+Four engine rules, all off by default so the engine's `DefaultRules`, its golden hash and its parked tuning are unchanged, provide them (spec in [tick-semantics.md](tick-semantics.md#reproduction-and-ids) and the environment's implementation details):
+
+- **A fertility map** (`EnvironmentRules.Fertility`), a ceiling on plants. A fixed map, derived from the seed, of patches about `Scale` cells wide. Seedlings and sprouts go only on cells whose fertility reaches `Threshold`, and so do initial plants, so plants form meadows with barren land between. The map is not state: it is not hashed or saved.
+- **Crowd limits on births** (`BirthRules.CrowdLimit`), a ceiling on creatures. A parent with at least that many living neighbors cannot give birth.
+- **Immigration** (`Rules.Immigration`), a floor. While fewer than `Floor` creatures of a kind are alive, up to `PerTick` arrive each tick on random free cells. It is the ecological version of an MMO's respawn, and does for animals what sprouting does for plants.
+- **Herbivore spacing** (`BehaviorRules.HerbivoreSpacing`). An AI herbivore with at least that many neighbors steps to its least crowded free neighbor, and eats what it can reach there, instead of grazing in place. It opens up the inside of a herd, which the ceilings do not.
+
+The game's settings live in `internal/game/world.go` (`WorldSettings`, `DefaultWorldSettings`): a 64x64 world, fertility scale 10 and threshold 500 (about half the cells fertile), herbivore spacing of 3, crowd limits of 1 for herbivores (they breed only when alone) and 3 for predators, and floors of 10 herbivores and 2 predators per 1000 cells (40 and 8 on 64x64), with at most 4 herbivores and 1 predator arriving per tick. The client checks the crowd limit before sending a birth, because births that fail inside the reproduction phase are not yet reported to players.
+
+Measured on 64x64 worlds, seeds 1-6 (`SWEEP=1 go test ./internal/game -run TestSweep -v` prints averages):
+
+| Settings | Cells occupied | Herbivores boxed in | Free neighbors (of 8) | Both kinds alive |
+| --- | --- | --- | --- | --- |
+| Engine defaults (before) | 19-47% | 26-57% | 1.1-1.3 | 4/6 seeds at tick 1500 |
+| Fertility and herbivore crowd limit | 8% | 0.5-1.4% | 3.9-4.7 | 2/6 seeds at tick 1500 |
+| Plus floors, no predator limit | at most 13-18% | at most 2-11% | | 6/6, every tick to 3000 |
+| Plus a predator limit of 3 | at most 12-17% | at most 3-6% | | 6/6, every tick to 3000 |
+
+The last two rows are the worst value of each seed, sampled every 100 ticks over 3000. With floors on, predators never fell below 5 and herbivores below 27, and a kind below its floor was back above it within 17 ticks. Before floors, a predator crowd limit made predators die out more often; with floors it only trims their booms (peaks of 356-606 against 429-737). Populations still swing widely, which is what quests need.
+
+### Spreading herds out
+
+The table hides what a player feels: the map was open, but herds were not. Every herbivore headed for the same plants and stood still to eat, so 43% of the cells next to a herbivore were taken. That is roughly how often a step in a random direction from inside the population is blocked. Averages over 3000 ticks, sampled every 100:
+
+| Settings | Seeds | Neighboring cells taken | Herbivores with 5+ neighbors | Boxed in (worst) | Herbivores | Longest below floor |
+| --- | --- | --- | --- | --- | --- | --- |
+| No spacing, birth limit 3 (before) | 1-6 | 43% | 24% | 5.6% | 206 | 17 ticks |
+| Spacing 3, birth limit 3 | 1-6 | 35% | 21% | 26.4% | 346 | 6 ticks |
+| No spacing, birth limit 1 | 1-6 | 24% | 5% | 2.8% | 135 | 7 ticks |
+| Spacing 3, birth limit 1 | 1-6 | 20% | 1.3% | 2.2% | 185 | 14 ticks |
+| Same, on seeds not used to choose it | 7-12 | 19% | 1.0% | 0.8% | 162 | 72 ticks |
+| Same, 4 herbivore arrivals per tick (before [Pace](#pace)) | 1-12 | 19% | 1.1% | 2.2% | 172 | 16 ticks |
+
+The last column counts either kind, except in the last row, which counts herbivores only.
+
+- **Spacing needs a tighter birth limit.** Spread-out herbivores no longer hit a limit of 3, so spacing alone let the population grow by about 70% and made the worst moments worse.
+- **The birth limit does most of the work.** On its own it takes 43% down to 24%. Spacing adds the rest, clears the dense knots (5% to 1% with five or more neighbors), and does it with more herbivores in the world.
+- **Arrivals have to outpace predators.** After a predator boom, herbivores arriving one per tick were eaten as they came, and one world stayed below its floor for 72 ticks.
+
+Three tests pin this: `TestDefaultWorldIsDeterministicInEveryMode` (sequential, parallel and distributed runs of this world match hash for hash after a checkpoint file), `TestDefaultWorldIsSparse` (at most 5% boxed in, 15% occupied and 35% of neighboring cells taken, over 600 ticks) and `TestDefaultWorldKeepsBothKinds` (neither kind ever absent, never below its floor for more than 50 ticks, over 1500 ticks).
+
+Still open: a player loses every contest for a cell to a creature with a lower ID (see [Where the tracks meet](#where-the-tracks-meet-player-intents)), which now matters less because contests are rarer. Births that fail inside the reproduction phase are still not reported to players.
+
+### Pace
+
+The rules were tuned for populations, not for someone playing one animal. At 5 ticks a second, sitting still was free, 40 energy bought 8 seconds of walking, and every herbivore died of old age within 80 seconds, players included. The test for a setting is now how long it lasts in player time.
+
+- **Finer energy.** Energy is whole numbers and a step already cost the minimum of 1, so the game multiplies the engine's energy amounts by 10 (`EnergyScale`) instead of adding fractions.
+- **Being alive costs energy, walking a little more.** A herbivore pays 1 a tick, plus 1 for each step. A well-fed one (400) lasts 80 seconds sitting still or 40 walking, about 200 cells. Predators still pay 10 a tick, as before in the new units, but their steps dropped from 10 to 1.
+- **Players do not die of old age** (`AgingRules.SpareControlled`, off by default in the engine). What kills a player should be something they could have avoided. A creature ages again once its player leaves.
+- **Births cost 300, not 100.** Cheaper walking feeds AI herbivores better, and at the old price their booms were bigger and denser.
+
+Averages over 3000 ticks on 64x64 worlds, sampled every 100. The settings were chosen on seeds 1-12 and checked on 13-24:
+
+| Settings | Seeds | Neighboring cells taken | Boxed in (worst) | Herbivores (average, peak) | Predators (average, peak) | Longest below herbivore floor | Herbivores moving |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Before | 1-12 | 19% | 2.2% | 172, 498 | 65, 576 | 16 ticks | 21% |
+| New costs, births at 100 | 1-12 | 20% | 12.5% | 164, 1035 | 106, 946 | 46 ticks | 34% |
+| New costs, births at 300 (now) | 1-12 | 18% | 2.6% | 139, 533 | 81, 660 | 28 ticks | 32% |
+| Before | 13-24 | 19% | 2.1% | 169, 613 | 60, 652 | 3 ticks | 21% |
+| New costs, births at 300 (now) | 13-24 | 17% | 2.1% | 130, 560 | 71, 715 | 50 ticks | 32% |
+
+- **The cost is longer lows.** Herbivores are fewer and stay under their floor for longer, up to 50 ticks (10 seconds). They never fell below 15. Faster arrivals (6 or 8 a tick) did not shorten this.
+- **Energy has no ceiling.** AI herbivores average about 1400, far above the 400 at which they would breed, because the crowd limit stops them breeding while they keep eating. A player can hoard the same way, which weakens the upkeep, and one who takes over such an animal starts with minutes of energy.
+
+`TestPlayerPace` pins the two lifetimes and the old-age exemption.
 
 ## Later, roughly in order
 

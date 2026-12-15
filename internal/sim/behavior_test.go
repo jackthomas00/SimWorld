@@ -340,6 +340,8 @@ func TestNewBehaviorGeneratorRejectsInvalidRules(t *testing.T) {
 		func(r *BehaviorRules) { r.HerbivoreReproduceAt = 0 },
 		func(r *BehaviorRules) { r.PredatorReproduceAt = -1 },
 		func(r *BehaviorRules) { r.PredatorSatedAt = -1 },
+		func(r *BehaviorRules) { r.HerbivoreSpacing = -1 },
+		func(r *BehaviorRules) { r.HerbivoreSpacing = 9 },
 	} {
 		rules := DefaultBehaviorRules()
 		mutate(&rules)
@@ -510,5 +512,88 @@ func TestGeneratorsSkipControlledCreatures(t *testing.T) {
 		if !equalIntents(got, want) {
 			t.Errorf("%s generator: intents differ from the uncontrolled run minus the controlled actors", name)
 		}
+	}
+}
+
+func spacingRules(spacing int32) BehaviorRules {
+	rules := DefaultBehaviorRules()
+	rules.HerbivoreSpacing = spacing
+	return rules
+}
+
+// Herbivore 1 at (5, 5) has three neighbors on its left and a plant under it.
+func crowdedState(energy int64) WorldState {
+	return feedingState(
+		[]Creature{herbivore(1, pos(5, 5), energy), herbivore(2, pos(4, 4), 5), herbivore(3, pos(4, 5), 5), herbivore(4, pos(4, 6), 5)},
+		[]Plant{plant(10, pos(5, 5), 9)},
+	)
+}
+
+func TestBehaviorCrowdedHerbivoreStepsAwayAndEats(t *testing.T) {
+	// Even one ready to give birth moves instead.
+	state := crowdedState(DefaultBehaviorRules().HerbivoreReproduceAt)
+	intents := generateForTest(t, behaviorConfig(), state, spacingRules(3))
+
+	moves := movesOf(intents, 1)
+	if len(moves) != 1 || moves[0].To.X != 6 {
+		t.Fatalf("moves = %+v, want one to x=6, where nobody is near", moves)
+	}
+	if got := feedsOf(intents, 1); len(got) != 1 || got[0].TargetID != 10 {
+		t.Fatalf("feeds = %+v, want plant 10, still in reach after the move", got)
+	}
+	if got := birthsOf(intents, 1); len(got) != 0 {
+		t.Fatalf("births = %+v, want none from a crowded herbivore", got)
+	}
+}
+
+func TestBehaviorSpacingOffOrUncrowdedGrazesInPlace(t *testing.T) {
+	for _, spacing := range []int32{0, 4} {
+		intents := generateForTest(t, behaviorConfig(), crowdedState(10), spacingRules(spacing))
+		if len(movesOf(intents, 1)) != 0 || len(feedsOf(intents, 1)) != 1 {
+			t.Fatalf("spacing %d with 3 neighbors: %+v, want herbivore 1 to eat without moving", spacing, intents)
+		}
+	}
+}
+
+func TestBehaviorCrowdedHerbivorePrefersFoodAmongEqualCells(t *testing.T) {
+	// The cells at x=6 are all empty around; only those with y <= 5 reach the
+	// plant at (7, 4).
+	state := feedingState(
+		[]Creature{herbivore(1, pos(5, 5), 10), herbivore(2, pos(4, 4), 5), herbivore(3, pos(4, 5), 5), herbivore(4, pos(4, 6), 5)},
+		[]Plant{plant(10, pos(7, 4), 9)},
+	)
+	config := behaviorConfig()
+	for tick := Tick(0); tick < 40; tick++ {
+		state.Tick = tick
+		moves := movesOf(generateForTest(t, config, state, spacingRules(3)), 1)
+		if len(moves) != 1 || moves[0].To.X != 6 || moves[0].To.Y > 5 {
+			t.Fatalf("tick %d: moves = %+v, want (6, 4) or (6, 5)", tick, moves)
+		}
+	}
+}
+
+func TestBehaviorCrowdedHerbivoreStaysWhenNowhereIsBetter(t *testing.T) {
+	// In a full world there is no free neighbor; it eats where it is.
+	var creatures []Creature
+	for i := range int32(9) {
+		creatures = append(creatures, herbivore(EntityID(i+1), pos(i%3, i/3), 10))
+	}
+	state := feedingState(creatures, []Plant{plant(20, pos(1, 1), 9)})
+	config := WorldConfig{Width: 3, Height: 3, RegionWidth: 3, RegionHeight: 3, Seed: 1}
+	intents := generateForTest(t, config, state, spacingRules(1))
+	if len(intents.Move) != 0 || len(feedsOf(intents, 5)) != 1 {
+		t.Fatalf("intents = %+v, want no moves and herbivore 5 eating", intents)
+	}
+}
+
+func TestBehaviorCrowdedHerbivoreStillFlees(t *testing.T) {
+	state := crowdedState(10)
+	p := predator(9, pos(7, 5), 10)
+	state.Creatures[9] = p
+	state.CreatureIDs = append(state.CreatureIDs, 9)
+	with := generateForTest(t, behaviorConfig(), state, spacingRules(3))
+	without := generateForTest(t, behaviorConfig(), state, spacingRules(0))
+	if !reflect.DeepEqual(movesOf(with, 1), movesOf(without, 1)) || len(feedsOf(with, 1)) != 0 {
+		t.Fatalf("with spacing %+v, without %+v: a threatened herbivore must only flee", with, without)
 	}
 }

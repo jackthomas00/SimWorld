@@ -27,6 +27,11 @@ type BehaviorRules struct {
 	// hunting: it reproduces if it can and otherwise rests in place. This
 	// caps how fast predators convert prey into energy. Zero disables it.
 	PredatorSatedAt int64
+	// HerbivoreSpacing, when positive, makes herbivores spread out: one with
+	// at least this many living creatures in its eight neighboring cells
+	// steps to its least crowded free neighbor instead of grazing in place.
+	// It must be at most 8. Zero disables it.
+	HerbivoreSpacing int32
 }
 
 // MaxSenseRadius bounds the square each creature scans per tick.
@@ -57,6 +62,9 @@ func (rules BehaviorRules) Validate() error {
 	if rules.PredatorSatedAt < 0 {
 		return fmt.Errorf("predator satiation must be non-negative: %d", rules.PredatorSatedAt)
 	}
+	if rules.HerbivoreSpacing < 0 || rules.HerbivoreSpacing > 8 {
+		return fmt.Errorf("herbivore spacing must be between 0 and 8: %d", rules.HerbivoreSpacing)
+	}
 	if rules.HerbivoreReproduceAt <= 0 || rules.PredatorReproduceAt <= 0 {
 		return fmt.Errorf("reproduction thresholds must be positive: herbivore %d, predator %d",
 			rules.HerbivoreReproduceAt, rules.PredatorReproduceAt)
@@ -71,6 +79,9 @@ func (rules BehaviorRules) Validate() error {
 // Herbivores, in priority order:
 //  1. If a predator is within FleeRadius, flee: move to the free neighbor farthest from
 //     the nearest sensed predator, if that improves on staying. Nothing else.
+//     Then, with HerbivoreSpacing on, one with that many neighbors moves to
+//     its least crowded free neighbor, if that improves on staying, and eats
+//     the nearest plant in reach there. It does not reproduce.
 //  2. If energy is at least HerbivoreReproduceAt and a neighbor is free,
 //     reproduce there and do not move.
 //  3. If a plant is in reach, eat the nearest one and do not move.
@@ -230,6 +241,13 @@ func (b *behavior) herbivore(c Creature, moveDraw, birthDraw uint32, out *Intent
 		amount := min(b.rules.HerbivoreBite, b.snapshot.Plants[target].Energy)
 		return FeedIntent{ActorID: c.ID, TargetID: target, Amount: amount}
 	}
+	if to, ok := b.spread(c.Position, moveDraw); ok {
+		out.Move = append(out.Move, MoveIntent{ActorID: c.ID, To: to})
+		if target, _, found := b.nearest(to, 1, b.plantsAtCell); found {
+			out.Feed = append(out.Feed, feed(target))
+		}
+		return
+	}
 	b.forage(c, b.rules.HerbivoreReproduceAt, b.plantsAtCell, feed, moveDraw, birthDraw, out)
 }
 
@@ -308,6 +326,49 @@ func (b *behavior) flee(from Position, threats []Position, draw uint32) (Positio
 		return Position{}, false
 	}
 	return pick(best, draw)
+}
+
+// spread picks the free neighbor of a crowded herbivore that has the fewest
+// creatures around it, not counting the herbivore itself. Among equally
+// crowded cells it prefers those with a plant in reach. It reports false when
+// spacing is off, the herbivore is not crowded, or no neighbor is less
+// crowded than its own cell.
+//
+// It reads cells two away from the herbivore; see HaloWidth.
+func (b *behavior) spread(from Position, draw uint32) (Position, bool) {
+	if b.rules.HerbivoreSpacing <= 0 {
+		return Position{}, false
+	}
+	crowd := b.crowding(from, from)
+	if crowd < int64(b.rules.HerbivoreSpacing) {
+		return Position{}, false
+	}
+	// Twice the crowding, less one with food in reach, orders by crowding
+	// first and food second.
+	best, bestScore := bestBy(b.freeNeighbors(from), func(p Position) int64 {
+		score := -2 * b.crowding(p, from)
+		if b.anyWithin(p, 1, b.plantsAtCell) {
+			score++
+		}
+		return score
+	})
+	if len(best) == 0 || bestScore <= -2*crowd+1 {
+		return Position{}, false
+	}
+	return pick(best, draw)
+}
+
+// crowding counts the living creatures in p's eight neighboring cells, except
+// one at self.
+func (b *behavior) crowding(p, self Position) int64 {
+	var n int64
+	b.scan(p, 1, func(q Position) bool {
+		if q != p && q != self && b.creatureAt[b.cell(q)] != 0 {
+			n++
+		}
+		return true
+	})
+	return n
 }
 
 // approach picks the free neighbor closest to target. It reports false when

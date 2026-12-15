@@ -1,6 +1,9 @@
 package sim
 
-import "fmt"
+import (
+	"fmt"
+	"slices"
+)
 
 // InitialEnergy sets the starting energy of each kind placed by
 // NewPopulatedWorld. Every value used must be positive.
@@ -79,6 +82,16 @@ func NewPopulatedWorld(id string, config WorldConfig, energy InitialEnergy, opts
 		})
 	}
 	plantCells := shuffledCells(config, 1)
+	if fert := w.rules.Environment.Fertility; fert.Enabled() {
+		fertility, err := newFertilityMap(config, fert)
+		if err != nil {
+			return nil, err
+		}
+		plantCells = slices.DeleteFunc(plantCells, func(p Position) bool { return !fertility.fertile(p) })
+		if config.InitialPlants > len(plantCells) {
+			return nil, fmt.Errorf("%d plants do not fit in %d fertile cells", config.InitialPlants, len(plantCells))
+		}
+	}
 	for i := range config.InitialPlants {
 		w.AddPlant(Plant{
 			Position: plantCells[i],

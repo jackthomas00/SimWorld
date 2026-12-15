@@ -30,25 +30,59 @@ import (
 //
 // Coarse fields on the wire:
 //
-//	plant    "stage": 0 below 10 energy, 1 below 17, 2 from 17 (the sprite sizes)
-//	creature "weak": true below 5 energy, omitted otherwise
+//	plant    "stage": 0, 1 or 2 (the sprite sizes; see playRules.Stages)
+//	creature "weak": true below playRules.Weak energy, omitted otherwise
 const NearRadius = 2
 
 // DefaultViewRadius is the window's reach in cells from the player's
 // creature: 7 gives a 15x15 window.
 const DefaultViewRadius = 7
 
-func plantStage(energy int64) int64 {
+// playRules are the parts of the world's rules a client needs, to offer only
+// actions that can succeed and to draw entities. They are served at
+// /game/rules, so clients hold no copy of their own.
+type playRules struct {
+	Bite       int64 `json:"bite"`       // the most energy one feeding may take
+	BirthCost  int64 `json:"birthCost"`  // a parent needs more than this
+	CrowdLimit int32 `json:"crowdLimit"` // no births with this many neighbors; 0 is no limit
+	Upkeep     int64 `json:"upkeep"`     // a herbivore's energy per tick
+	StepCost   int64 `json:"stepCost"`   // energy per cell walked, on top of upkeep
+	Full       int64 `json:"full"`       // a well-fed herbivore's energy
+	// Weak is the energy below which a creature is drawn weak. Plants are
+	// drawn at stage 0 below Stages[0] energy and 1 below Stages[1].
+	Weak   int64    `json:"weak"`
+	Stages [2]int64 `json:"stages"`
+}
+
+func newPlayRules(rules sim.Rules, behavior sim.BehaviorRules) playRules {
+	// A plant is full grown shortly before it can seed. Worlds without
+	// seeding use the engine's default threshold.
+	grown := rules.Environment.SeedThreshold
+	if grown == 0 {
+		grown = sim.DefaultRules().Environment.SeedThreshold
+	}
+	birth := rules.Reproduction.Herbivore
+	return playRules{
+		Bite:       behavior.HerbivoreBite,
+		BirthCost:  birth.EnergyCost,
+		CrowdLimit: birth.CrowdLimit,
+		Upkeep:     rules.Metabolism.Herbivore,
+		StepCost:   rules.Movement.EnergyCost,
+		Full:       behavior.HerbivoreReproduceAt,
+		Weak:       birth.OffspringEnergy,
+		Stages:     [2]int64{grown / 2, grown * 17 / 20},
+	}
+}
+
+func (r playRules) plantStage(energy int64) int64 {
 	switch {
-	case energy < 10:
+	case energy < r.Stages[0]:
 		return 0
-	case energy < 17:
+	case energy < r.Stages[1]:
 		return 1
 	}
 	return 2
 }
-
-const weakEnergy = 5
 
 // tickView is one committed tick, prepared for every stream to cut its
 // window from. It is never modified after newTickView returns.
@@ -75,7 +109,7 @@ type viewEntity struct {
 
 func cellOf(p sim.Position, width int32) int { return int(p.Y)*int(width) + int(p.X) }
 
-func newTickView(config sim.WorldConfig, state sim.WorldState, hash sim.StateHash) *tickView {
+func newTickView(rules playRules, config sim.WorldConfig, state sim.WorldState, hash sim.StateHash) *tickView {
 	v := &tickView{
 		tick:       state.Tick,
 		hash:       hash.String(),
@@ -95,14 +129,14 @@ func newTickView(config sim.WorldConfig, state sim.WorldState, hash sim.StateHas
 		if !c.IsAlive() {
 			continue
 		}
-		all = append(all, placed{cellOf(c.Position, config.Width), viewEntity{id: id, pos: c.Position, exact: appendCreature(nil, c, true), coarse: appendCreature(nil, c, false)}})
+		all = append(all, placed{cellOf(c.Position, config.Width), viewEntity{id: id, pos: c.Position, exact: rules.appendCreature(nil, c, true), coarse: rules.appendCreature(nil, c, false)}})
 		if c.Controller != sim.NoPlayer {
 			v.controlled[id] = c.Position
 		}
 	}
 	for _, id := range state.PlantIDs {
 		p := state.Plants[id]
-		all = append(all, placed{cellOf(p.Position, config.Width), viewEntity{id: id, plant: true, pos: p.Position, exact: appendPlant(nil, p, true), coarse: appendPlant(nil, p, false)}})
+		all = append(all, placed{cellOf(p.Position, config.Width), viewEntity{id: id, plant: true, pos: p.Position, exact: rules.appendPlant(nil, p, true), coarse: rules.appendPlant(nil, p, false)}})
 	}
 	// Counting sort by cell, stable so each cell keeps creatures before
 	// plants in ID order.
@@ -125,7 +159,7 @@ func near(a, b sim.Position) bool {
 	return max(a.X-b.X, b.X-a.X, a.Y-b.Y, b.Y-a.Y) <= NearRadius
 }
 
-func appendCreature(b []byte, c sim.Creature, exact bool) []byte {
+func (r playRules) appendCreature(b []byte, c sim.Creature, exact bool) []byte {
 	b = append(b, `{"id":`...)
 	b = strconv.AppendUint(b, uint64(c.ID), 10)
 	b = append(b, `,"kind":`...)
@@ -137,7 +171,7 @@ func appendCreature(b []byte, c sim.Creature, exact bool) []byte {
 	if exact {
 		b = append(b, `,"energy":`...)
 		b = strconv.AppendInt(b, c.Energy, 10)
-	} else if c.Energy < weakEnergy {
+	} else if c.Energy < r.Weak {
 		b = append(b, `,"weak":true`...)
 	}
 	if c.Controller != sim.NoPlayer {
@@ -147,7 +181,7 @@ func appendCreature(b []byte, c sim.Creature, exact bool) []byte {
 	return append(b, '}')
 }
 
-func appendPlant(b []byte, p sim.Plant, exact bool) []byte {
+func (r playRules) appendPlant(b []byte, p sim.Plant, exact bool) []byte {
 	b = append(b, `{"id":`...)
 	b = strconv.AppendUint(b, uint64(p.ID), 10)
 	b = append(b, `,"x":`...)
@@ -159,7 +193,7 @@ func appendPlant(b []byte, p sim.Plant, exact bool) []byte {
 		b = strconv.AppendInt(b, p.Energy, 10)
 	} else {
 		b = append(b, `,"stage":`...)
-		b = strconv.AppendInt(b, plantStage(p.Energy), 10)
+		b = strconv.AppendInt(b, r.plantStage(p.Energy), 10)
 	}
 	return append(b, '}')
 }

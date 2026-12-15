@@ -45,7 +45,12 @@ func TestRegionIntentsMatchSequential(t *testing.T) {
 	wide.SenseRadius, wide.FleeRadius = 6, 4
 	// The wider sense radius checks that the halo follows the rules; one seed
 	// is enough for that.
-	for _, rules := range []BehaviorRules{DefaultBehaviorRules(), wide} {
+	// Spacing reads two cells away, so with a sense radius of 1 it, not the
+	// senses, sets the halo.
+	spaced, near := DefaultBehaviorRules(), DefaultBehaviorRules()
+	spaced.HerbivoreSpacing = 3
+	near.SenseRadius, near.FleeRadius, near.HerbivoreSpacing = 1, 1, 2
+	for _, rules := range []BehaviorRules{DefaultBehaviorRules(), wide, spaced, near} {
 		sequential, err := NewBehaviorGenerator(rules)
 		if err != nil {
 			t.Fatal(err)
@@ -56,6 +61,7 @@ func TestRegionIntentsMatchSequential(t *testing.T) {
 		}
 		for _, seed := range seeds {
 			w := hashedWorld(t, 48, seed)
+			w.generate = sequential
 			config := w.Config()
 			layouts := make([][]Region, len(regionSizes))
 			for i, size := range regionSizes {
@@ -94,7 +100,14 @@ func TestRegionIntentsMatchSequential(t *testing.T) {
 // shows HaloWidth is the real bound and not just a safe overestimate. The
 // checked GenerateRegion refuses such an input.
 func TestRegionIntentsDivergeWithNarrowHalo(t *testing.T) {
-	rules := DefaultBehaviorRules()
+	near := DefaultBehaviorRules()
+	near.SenseRadius, near.FleeRadius, near.HerbivoreSpacing = 1, 1, 2
+	t.Run("default", func(t *testing.T) { testNarrowHaloDiverges(t, DefaultBehaviorRules()) })
+	t.Run("spacing", func(t *testing.T) { testNarrowHaloDiverges(t, near) })
+}
+
+func testNarrowHaloDiverges(t *testing.T, rules BehaviorRules) {
+	t.Helper()
 	sequential, err := NewBehaviorGenerator(rules)
 	if err != nil {
 		t.Fatal(err)

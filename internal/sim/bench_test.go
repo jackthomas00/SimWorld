@@ -91,6 +91,9 @@ func BenchmarkStepPhases(b *testing.B) {
 			if err := applyEnvironment(config, &s, rules.Environment); err != nil {
 				b.Fatal(err)
 			}
+			if err := applyImmigration(config, &s, rules.Immigration); err != nil {
+				b.Fatal(err)
+			}
 			if err := applyMetabolism(&s, rules.Metabolism); err != nil {
 				b.Fatal(err)
 			}
@@ -120,6 +123,9 @@ func BenchmarkStepPhases(b *testing.B) {
 						b.Fatal(err)
 					}
 					if err := applyEnvironment(config, &s, rules.Environment); err != nil {
+						b.Fatal(err)
+					}
+					if err := applyImmigration(config, &s, rules.Immigration); err != nil {
 						b.Fatal(err)
 					}
 					if err := applyMetabolism(&s, rules.Metabolism); err != nil {

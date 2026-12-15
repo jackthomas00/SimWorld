@@ -31,6 +31,9 @@ func validateEnvironmentRules(rules EnvironmentRules) error {
 	if rules.SproutAttempts > 0 && rules.SproutEnergy <= 0 {
 		return fmt.Errorf("sprout energy must be positive: %d", rules.SproutEnergy)
 	}
+	if err := rules.Fertility.validate(); err != nil {
+		return err
+	}
 	if rules.SeedThreshold == 0 {
 		return nil
 	}
@@ -97,9 +100,14 @@ func placePlants(config WorldConfig, state *WorldState, rules EnvironmentRules) 
 		}
 	}
 
+	fertility, err := newFertilityMap(config, rules.Fertility)
+	if err != nil {
+		return err
+	}
+
 	// Pass 1: selection.
-	selected := selectSeedlings(config, state, rules, occupied)
-	selected = append(selected, selectSprouts(config, state, rules, occupied)...)
+	selected := selectSeedlings(config, state, rules, fertility, occupied)
+	selected = append(selected, selectSprouts(config, state, rules, fertility, occupied)...)
 
 	// Pass 2: allocation and application.
 	if err := checkIDAllocation(state, len(selected)); err != nil {
@@ -121,12 +129,13 @@ func placePlants(config WorldConfig, state *WorldState, rules EnvironmentRules) 
 	return nil
 }
 
-// selectSeedlings picks a free neighboring cell for each plant at or above
-// SeedThreshold, in ascending plant ID order.
+// selectSeedlings picks a free, fertile neighboring cell for each plant at or
+// above SeedThreshold, in ascending plant ID order.
 func selectSeedlings(
 	config WorldConfig,
 	state *WorldState,
 	rules EnvironmentRules,
+	fertility fertilityMap,
 	occupied map[Position]struct{},
 ) []newPlant {
 	if rules.SeedThreshold == 0 {
@@ -147,7 +156,7 @@ func selectSeedlings(
 		var free []Position
 		for _, o := range neighborOffsets {
 			p := Position{X: plant.Position.X + o[0], Y: plant.Position.Y + o[1]}
-			if _, taken := occupied[p]; !taken && p.InBounds(config.Width, config.Height) {
+			if _, taken := occupied[p]; !taken && p.InBounds(config.Width, config.Height) && fertility.fertile(p) {
 				free = append(free, p)
 			}
 		}
@@ -162,13 +171,15 @@ func selectSeedlings(
 }
 
 // selectSprouts tries SproutAttempts uniformly random cells. A cell that
-// already holds a living plant, including one selected earlier this tick, is
-// skipped. All attempts share one stream owned by the world (actor ID 0), and
-// each attempt draws exactly two values, X then Y, whether or not it succeeds.
+// already holds a living plant, including one selected earlier this tick, or
+// that is barren, is skipped. All attempts share one stream owned by the
+// world (actor ID 0), and each attempt draws exactly two values, X then Y,
+// whether or not it succeeds.
 func selectSprouts(
 	config WorldConfig,
 	state *WorldState,
 	rules EnvironmentRules,
+	fertility fertilityMap,
 	occupied map[Position]struct{},
 ) []newPlant {
 	if rules.SproutAttempts == 0 {
@@ -181,7 +192,7 @@ func selectSprouts(
 		x := rng.Uint32() % uint32(config.Width)
 		y := rng.Uint32() % uint32(config.Height)
 		to := Position{X: int32(x), Y: int32(y)}
-		if _, taken := occupied[to]; taken {
+		if _, taken := occupied[to]; taken || !fertility.fertile(to) {
 			continue
 		}
 		occupied[to] = struct{}{}
@@ -249,7 +260,7 @@ func applyAging(state *WorldState, rules AgingRules) error {
 		if !exists {
 			return fmt.Errorf("creature ID slice contains ID %d missing from creature map", id)
 		}
-		if !creature.IsAlive() {
+		if !creature.IsAlive() || (rules.SpareControlled && creature.Controller != NoPlayer) {
 			continue
 		}
 		var lifespan uint32
