@@ -160,3 +160,5 @@ A separate track builds an MMO on the engine; see [game.md](game.md). Its first 
 Engine rules added for the game, all off by default: a fertility map that limits where plants are placed, crowd limits on births, immigration that keeps each kind above a floor, herbivore spacing, which makes crowded herbivores move apart, herbivore satiation, alarm that spreads between herbivores, and an exemption from old age for creatures that players control. Spacing, satiation and alarm are behavior rules, so they changed the region task hash (v3) and the worker protocol version (3). See [game.md](game.md#a-sparser-world).
 
 G1 step 1, the engine side, is done: creature controllers, ticks that take player inputs, and an input log that replays to the same hash at every tick. G1 steps 2 and 3, the game server (`cmd/simworld-game`) and its browser client, are done too, so G1 is complete. [game.md](game.md#g1-two-players-in-one-world) lists what the first playtest showed.
+
+G2, a person who builds, is in progress; see [g2-plan.md](g2-plan.md). Step 1 is done: `TickReport` says how each player intent fared in its phase, not only whether it passed the input checks.

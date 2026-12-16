@@ -88,15 +88,21 @@ func (w *World) step(inputs TickInputs) (TickReport, error) {
 		intents = mergePlayerIntents(snapshot, intents, playerIntents)
 	}
 
-	if _, err := resolveMovement(w.config, &working, intents.Move, w.rules.Movement); err != nil {
+	moved, err := resolveMovement(w.config, &working, intents.Move, w.rules.Movement)
+	if err != nil {
 		return TickReport{}, fmt.Errorf("movement: %w", err)
 	}
-	if _, err := resolveFeeding(&working, intents.Feed, w.rules.Feeding); err != nil {
+	report.addMovement(moved)
+	fed, err := resolveFeeding(&working, intents.Feed, w.rules.Feeding)
+	if err != nil {
 		return TickReport{}, fmt.Errorf("feeding: %w", err)
 	}
-	if _, err := resolveReproduction(w.config, &working, intents.Reproduce, w.rules.Reproduction); err != nil {
+	report.addFeeding(fed)
+	born, err := resolveReproduction(w.config, &working, intents.Reproduce, w.rules.Reproduction)
+	if err != nil {
 		return TickReport{}, fmt.Errorf("reproduction: %w", err)
 	}
+	report.addReproduction(born)
 
 	removeDead(&working)
 	working.Tick = w.state.Tick + 1

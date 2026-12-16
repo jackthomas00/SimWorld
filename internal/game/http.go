@@ -47,6 +47,8 @@ type youJSON struct {
 	Outcomes []outcomeJSON `json:"outcomes,omitempty"`
 }
 
+// outcomeJSON is what happened to one input. Accepted means the action
+// happened; otherwise Result is the reason it did not.
 type outcomeJSON struct {
 	Input    string `json:"input"`
 	Result   string `json:"result"`

@@ -100,7 +100,6 @@ type session struct {
 	move      *sim.Position
 	feed      *feedRequest
 	reproduce *sim.Position
-	sentMove  *sim.Position // the move submitted to the tick being run
 
 	outcomes []outcomeJSON // results of this player's inputs in the last tick
 }
@@ -281,10 +280,6 @@ func (s *Server) collectInputs() sim.TickInputs {
 				in.Reproduce = append(in.Reproduce, sim.PlayerReproduce{Player: ses.player, Intent: sim.ReproductionIntent{ParentID: ses.creature, To: *ses.reproduce}})
 			}
 		}
-		ses.sentMove = nil
-		if ses.creature != 0 && !ses.leaving {
-			ses.sentMove = ses.move
-		}
 		ses.move, ses.feed, ses.reproduce = nil, nil, nil
 	}
 	return in
@@ -299,9 +294,9 @@ func (s *Server) applyReport(report sim.TickReport, state sim.WorldState) {
 		ses.outcomes = nil
 		byPlayer[ses.player] = ses
 	}
-	note := func(player sim.PlayerID, kind string, r sim.InputResult) {
+	note := func(player sim.PlayerID, kind, result string, happened bool) {
 		if ses := byPlayer[player]; ses != nil {
-			ses.outcomes = append(ses.outcomes, outcomeJSON{Input: kind, Result: r.String(), Accepted: r == sim.InputAccepted})
+			ses.outcomes = append(ses.outcomes, outcomeJSON{Input: kind, Result: result, Accepted: happened})
 		}
 	}
 	for _, o := range report.Joins {
@@ -311,32 +306,23 @@ func (s *Server) applyReport(report sim.TickReport, state sim.WorldState) {
 		// A failed join repeats every tick until a herbivore is free; it is
 		// not worth reporting each time.
 		if o.Result != sim.InputRejectedNoCreatureAvailable {
-			note(o.Input.Player, "join", o.Result)
+			note(o.Input.Player, "join", o.Result.String(), o.Accepted())
 		}
 	}
 	for _, o := range report.Releases {
 		if ses := byPlayer[o.Input.Player]; ses != nil && o.Accepted() {
 			ses.creature = 0
 		}
-		note(o.Input.Player, "release", o.Result)
+		note(o.Input.Player, "release", o.Result.String(), o.Accepted())
 	}
 	for _, o := range report.Move {
-		note(o.Input.Player, "move", o.Result)
-		if ses := byPlayer[o.Input.Player]; ses != nil && o.Accepted() && ses.sentMove != nil {
-			// The report covers only the input checks. A move that passed
-			// them can still lose in the movement phase: the cell was taken,
-			// or a lower ID moved into it first. The creature not being
-			// where it asked to go is how the game layer finds out.
-			if c, ok := state.Creatures[o.Input.Intent.ActorID]; ok && c.IsAlive() && c.Position != *ses.sentMove {
-				ses.outcomes = append(ses.outcomes, outcomeJSON{Input: "move", Result: moveBlocked})
-			}
-		}
+		note(o.Input.Player, "move", o.Reason(), o.Succeeded())
 	}
 	for _, o := range report.Feed {
-		note(o.Input.Player, "feed", o.Result)
+		note(o.Input.Player, "feed", o.Reason(), o.Succeeded())
 	}
 	for _, o := range report.Reproduce {
-		note(o.Input.Player, "reproduce", o.Result)
+		note(o.Input.Player, "reproduce", o.Reason(), o.Succeeded())
 	}
 
 	for token, ses := range s.sessions {
@@ -373,10 +359,6 @@ func (sub *subscriber) send(b push) bool {
 	sub.ch <- b
 	return false
 }
-
-// moveBlocked is the outcome of a move that passed the input checks but did
-// not happen.
-const moveBlocked = "blocked"
 
 var errNoSession = errors.New("unknown or expired session")
 

@@ -457,16 +457,13 @@ func (b *bot) onYou(ctx context.Context, y youEvent, at time.Time) {
 	if b.creature != 0 && y.Creature != b.creature {
 		t.deaths++
 	}
-	// One result per input kind: a move the server reports as accepted and
-	// then blocked counts as blocked.
+	// The server sends one result per input kind.
 	results := map[string]string{}
 	for _, o := range y.Outcomes {
 		if o.Input == "join" || o.Input == "release" {
 			continue
 		}
-		if _, seen := results[o.Input]; !seen || o.Result == "blocked" {
-			results[o.Input] = o.Result
-		}
+		results[o.Input] = o.Result
 	}
 	for input, result := range results {
 		t.outcomes[input+": "+result]++

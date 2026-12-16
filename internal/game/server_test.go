@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -506,7 +507,7 @@ func TestServesClient(t *testing.T) {
 }
 
 // A move that passes the input checks but loses in the movement phase is
-// reported to the player as blocked; one that happens is not.
+// reported to the player once, with the reason; one that happens is accepted.
 func TestBlockedMoveIsReported(t *testing.T) {
 	w := testWorld(t, 0)
 	h := newHarness(t, w, Options{})
@@ -563,7 +564,8 @@ func TestBlockedMoveIsReported(t *testing.T) {
 	if c, _ := w.Creature(id); c.Position == to {
 		t.Fatalf("dry run said blocked, but the creature reached %v", to)
 	}
-	if len(got) != 2 || !got[0].Accepted || got[1] != (outcomeJSON{Input: "move", Result: moveBlocked}) {
+	lost := []string{sim.MoveRejectedBlocked.String(), sim.MoveRejectedLostConflict.String(), sim.MoveRejectedCycle.String()}
+	if len(got) != 1 || got[0].Input != "move" || got[0].Accepted || !slices.Contains(lost, got[0].Result) {
 		t.Fatalf("blocked move: outcomes %+v", got)
 	}
 
@@ -574,5 +576,37 @@ func TestBlockedMoveIsReported(t *testing.T) {
 	}
 	if len(got) != 1 || !got[0].Accepted {
 		t.Fatalf("move that happened: outcomes %+v", got)
+	}
+}
+
+// A feed that passes the input checks but fails in the feeding phase reaches
+// the player with its reason.
+func TestFailedFeedIsReported(t *testing.T) {
+	w := testWorld(t, 0)
+	h := newHarness(t, w, Options{})
+	j := h.join()
+	h.tick(1)
+
+	me, _ := w.Creature(h.creatureOf(j.Token))
+	var far sim.EntityID
+	for _, p := range w.PlantList() {
+		if max(p.Position.X-me.Position.X, me.Position.X-p.Position.X) > 1 {
+			far = p.ID
+			break
+		}
+	}
+	if far == 0 {
+		t.Fatal("no plant out of reach")
+	}
+	body, _ := json.Marshal(map[string]feedRequest{"feed": {Target: far, Amount: 1}})
+	if res := h.post("/game/input", j.Token, string(body)); res.StatusCode != http.StatusAccepted {
+		t.Fatalf("input: status %d", res.StatusCode)
+	}
+	h.tick(1)
+	h.s.mu.Lock()
+	got := h.s.sessions[j.Token].outcomes
+	h.s.mu.Unlock()
+	if want := []outcomeJSON{{Input: "feed", Result: sim.FeedRejectedOutOfReach.String()}}; !slices.Equal(got, want) {
+		t.Fatalf("outcomes %+v, want %+v", got, want)
 	}
 }

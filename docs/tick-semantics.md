@@ -143,7 +143,8 @@ Control changes are checked in canonical order:
 #### Rejections and failed ticks
 
 - Every input gets an outcome in the `TickReport`, in canonical order: accepted, or rejected with a reason. An accepted join also reports the creature it was assigned, and an accepted release reports the creature it gave up.
-- The report covers only the checks on who may act. An accepted intent can still fail in its resolver (a lost cell, a plant out of reach), exactly like a generated one, and that shows only in the next state.
+- A player intent's outcome has two parts: the verdict of the input checks, which decide who may act, and, for an intent that passed them, the verdict of the phase that resolved it (a lost cell, a plant out of reach), exactly as for a generated intent. The action happened only if both accepted it.
+  - Implemented as `IntentOutcome` (`Accepted`, `Succeeded`, `Reason`). `step` copies each phase's verdicts into the report, matched by actor. That is enough because all of a controlled creature's intents come from its player, and a resolver rejects every one of an actor's duplicates alike.
 - A rejection does not fail the tick, and reports are not part of the state or its hash.
 - A failure, such as an invariant violation or an overflow, still aborts the tick and leaves the committed state unchanged. The inputs of an aborted tick are not applied and not logged. The caller may submit inputs again for the retried tick.
 

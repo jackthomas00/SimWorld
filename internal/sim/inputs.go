@@ -98,11 +98,11 @@ func (r InputResult) String() string {
 	}
 }
 
-// InputOutcome records what happened to one input.
+// InputOutcome records what happened to one control change.
 type InputOutcome[T any] struct {
 	Input T
 	// Creature is the creature an accepted join was assigned or an accepted
-	// release gave up. It is zero for intents and rejected control changes.
+	// release gave up. It is zero for a rejected one.
 	Creature EntityID
 	Result   InputResult
 }
@@ -111,15 +111,98 @@ func (o InputOutcome[T]) Accepted() bool {
 	return o.Result == InputAccepted
 }
 
-// TickReport holds one outcome per submitted input, in canonical order. An
-// accepted player intent can still fail in its resolver, exactly like a
-// generated one; the report covers only the checks on who may act.
+// IntentOutcome records what happened to one player intent: first the input
+// checks, which decide who may act, then the phase that resolves the intent.
+type IntentOutcome[T any, R interface {
+	comparable
+	fmt.Stringer
+}] struct {
+	Input T
+	// Result is the verdict of the input checks.
+	Result InputResult
+	// Phase is the resolver's verdict. It means something only when Result is
+	// InputAccepted: an intent that fails the checks never reaches its phase.
+	Phase R
+}
+
+// Accepted reports whether the intent passed the input checks. It may still
+// have failed in its phase; see Succeeded.
+func (o IntentOutcome[T, R]) Accepted() bool {
+	return o.Result == InputAccepted
+}
+
+// Succeeded reports whether the action happened.
+func (o IntentOutcome[T, R]) Succeeded() bool {
+	var accepted R // every resolver's zero verdict is acceptance
+	return o.Accepted() && o.Phase == accepted
+}
+
+// Reason says why the action did not happen, or "accepted" if it did.
+func (o IntentOutcome[T, R]) Reason() string {
+	if !o.Accepted() {
+		return o.Result.String()
+	}
+	return o.Phase.String()
+}
+
+// TickReport holds one outcome per submitted input, in canonical order.
 type TickReport struct {
 	Joins     []InputOutcome[Join]
 	Releases  []InputOutcome[Release]
-	Move      []InputOutcome[PlayerMove]
-	Feed      []InputOutcome[PlayerFeed]
-	Reproduce []InputOutcome[PlayerReproduce]
+	Move      []IntentOutcome[PlayerMove, MoveRejection]
+	Feed      []IntentOutcome[PlayerFeed, FeedRejection]
+	Reproduce []IntentOutcome[PlayerReproduce, ReproductionRejection]
+}
+
+// The add functions copy a phase's verdicts into the outcomes of the player
+// intents that reached it. Verdicts are matched by actor, which is enough: a
+// controlled creature's intents all come from its player, and when there is
+// more than one the resolver gives every one of them the same verdict,
+// duplicate.
+
+func (r *TickReport) addMovement(result MovementResult) {
+	if len(r.Move) == 0 {
+		return
+	}
+	verdicts := make(map[EntityID]MoveRejection, len(result.Outcomes))
+	for _, o := range result.Outcomes {
+		verdicts[o.Intent.ActorID] = o.Result
+	}
+	for i := range r.Move {
+		if o := &r.Move[i]; o.Accepted() {
+			o.Phase = verdicts[o.Input.Intent.ActorID]
+		}
+	}
+}
+
+func (r *TickReport) addFeeding(result FeedingResult) {
+	if len(r.Feed) == 0 {
+		return
+	}
+	verdicts := make(map[EntityID]FeedRejection, len(result.Outcomes))
+	for _, o := range result.Outcomes {
+		verdicts[o.Intent.ActorID] = o.Result
+	}
+	for i := range r.Feed {
+		if o := &r.Feed[i]; o.Accepted() {
+			o.Phase = verdicts[o.Input.Intent.ActorID]
+		}
+	}
+}
+
+func (r *TickReport) addReproduction(result ReproductionResult) {
+	if len(r.Reproduce) == 0 {
+		return
+	}
+	verdicts := make(map[EntityID]ReproductionRejection, len(result.Outcomes))
+	for _, o := range result.Outcomes {
+		verdicts[o.Intent.ParentID] = o.Result
+	}
+	for i := range r.Reproduce {
+		if o := &r.Reproduce[i]; o.Accepted() {
+			o.Phase = verdicts[o.Input.Intent.ParentID]
+		}
+	}
 }
 
 // Canonical returns a sorted copy of in, the order inputs are checked in and
@@ -184,7 +267,7 @@ func controllers(state WorldState) map[PlayerID]EntityID {
 
 // applyInputs checks inputs against snapshot (S_t), applies accepted joins
 // and releases to working, and returns the report and the accepted player
-// intents. working must still equal S_t: it runs before the environment.
+// intents. The report's phase verdicts are filled in as each phase resolves. working must still equal S_t: it runs before the environment.
 func applyInputs(
 	config WorldConfig,
 	snapshot WorldState,
@@ -284,14 +367,14 @@ func applyInputs(
 
 	var accepted Intents
 	for _, m := range in.Move {
-		o := InputOutcome[PlayerMove]{Input: m, Result: mayAct(m.Player, m.Intent.ActorID)}
+		o := IntentOutcome[PlayerMove, MoveRejection]{Input: m, Result: mayAct(m.Player, m.Intent.ActorID)}
 		if o.Accepted() {
 			accepted.Move = append(accepted.Move, m.Intent)
 		}
 		report.Move = append(report.Move, o)
 	}
 	for _, f := range in.Feed {
-		o := InputOutcome[PlayerFeed]{Input: f, Result: mayAct(f.Player, f.Intent.ActorID)}
+		o := IntentOutcome[PlayerFeed, FeedRejection]{Input: f, Result: mayAct(f.Player, f.Intent.ActorID)}
 		_, plant := snapshot.Plants[f.Intent.TargetID]
 		if o.Accepted() && plant && behavior != nil && f.Intent.Amount > behavior.HerbivoreBite {
 			o.Result = InputRejectedBiteTooLarge
@@ -306,7 +389,7 @@ func applyInputs(
 		report.Feed = append(report.Feed, o)
 	}
 	for _, r := range in.Reproduce {
-		o := InputOutcome[PlayerReproduce]{Input: r, Result: mayAct(r.Player, r.Intent.ParentID)}
+		o := IntentOutcome[PlayerReproduce, ReproductionRejection]{Input: r, Result: mayAct(r.Player, r.Intent.ParentID)}
 		if o.Accepted() {
 			accepted.Reproduce = append(accepted.Reproduce, r.Intent)
 		}

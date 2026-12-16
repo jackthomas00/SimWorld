@@ -272,7 +272,18 @@ function onTick(t) {
 
 const PLAIN = {
   "accepted": "",
-  "blocked": "blocked: the cell was taken, or a creature with a lower ID moved in first",
+  "blocked by occupant that does not vacate": "the cell is taken",
+  "lost destination conflict": "another creature moved in first",
+  "movement cycle": "you and your neighbours tried to swap places",
+  "target already depleted or consumed": "something else ate it first",
+  "plant has less energy than requested": "something else ate some of it first",
+  "unknown target": "it is gone",
+  "target out of reach": "out of reach",
+  "dead actor": "you died first",
+  "dead parent": "you died first",
+  "offspring cell occupied": "the cell for the newborn was taken",
+  "lost offspring cell conflict": "another newborn took the cell first",
+  "offspring cell not adjacent to parent": "the cell for the newborn is out of reach",
   "already full": "you are full",
   "destination is not adjacent": "you can only move one cell",
 };

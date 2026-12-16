@@ -387,3 +387,76 @@ func TestFailedTickAppliesNoInputs(t *testing.T) {
 		t.Fatalf("failed tick changed committed state:\nbefore %+v\nafter  %+v", before, after)
 	}
 }
+
+// The report says how each accepted intent fared in its phase, not only that
+// it passed the input checks.
+func TestReportCoversPhaseOutcomes(t *testing.T) {
+	// No generator, so only players act. Players 1 and 2 stand either side of
+	// an empty cell and a plant; player 3 is next to a herbivore that stays
+	// put.
+	w, _ := inputWorld(t, []Creature{
+		herbivoreAt(pos(2, 2)), herbivoreAt(pos(4, 2)), herbivoreAt(pos(8, 8)),
+	})
+	joined := stepWith(t, w, TickInputs{Joins: []Join{{Player: 1}, {Player: 2}, {Player: 3}}})
+	at := map[Position]PlayerID{}
+	actor := map[PlayerID]EntityID{}
+	for _, o := range joined.Joins {
+		c, _ := w.Creature(o.Creature)
+		at[c.Position], actor[o.Input.Player] = o.Input.Player, o.Creature
+	}
+	left, right, other := at[pos(2, 2)], at[pos(4, 2)], at[pos(8, 8)]
+	w.AddCreature(herbivoreAt(pos(8, 9)))
+	// Plants grow before feeding, so each eater asks for all of it.
+	energy := int64(9)
+	plant := w.AddPlant(Plant{Position: pos(3, 1), Energy: energy, Health: 1})
+	all := energy + DefaultRules().Environment.PlantGrowth
+
+	move := func(p PlayerID, to Position) PlayerMove {
+		return PlayerMove{Player: p, Intent: MoveIntent{ActorID: actor[p], To: to}}
+	}
+	feed := func(p PlayerID) PlayerFeed {
+		return PlayerFeed{Player: p, Intent: FeedIntent{ActorID: actor[p], TargetID: plant, Amount: all}}
+	}
+	birth := func(p PlayerID, to Position) PlayerReproduce {
+		return PlayerReproduce{Player: p, Intent: ReproductionIntent{ParentID: actor[p], To: to}}
+	}
+	report := stepWith(t, w, TickInputs{
+		Move:      []PlayerMove{move(left, pos(3, 2)), move(right, pos(3, 2)), move(other, pos(8, 9))},
+		Feed:      []PlayerFeed{feed(left), feed(right)},
+		Reproduce: []PlayerReproduce{birth(left, pos(2, 1)), birth(right, pos(5, 5)), birth(other, pos(7, 7)), birth(other, pos(9, 9)), birth(99, pos(0, 0))},
+	})
+
+	// left's creature has the lower ID, so it wins both contests.
+	moves := map[PlayerID]MoveRejection{}
+	for _, o := range report.Move {
+		if !o.Accepted() || o.Succeeded() != (o.Phase == MoveAccepted) {
+			t.Fatalf("move outcome %+v: accepted %v, succeeded %v", o, o.Accepted(), o.Succeeded())
+		}
+		moves[o.Input.Player] = o.Phase
+	}
+	if want := map[PlayerID]MoveRejection{left: MoveAccepted, right: MoveRejectedLostConflict, other: MoveRejectedBlocked}; !reflect.DeepEqual(moves, want) {
+		t.Fatalf("moves = %v, want %v", moves, want)
+	}
+	feeds := map[PlayerID]FeedRejection{}
+	for _, o := range report.Feed {
+		feeds[o.Input.Player] = o.Phase
+	}
+	if want := map[PlayerID]FeedRejection{left: FeedAccepted, right: FeedRejectedTargetDepleted}; !reflect.DeepEqual(feeds, want) {
+		t.Fatalf("feeds = %v, want %v", feeds, want)
+	}
+	births := map[PlayerID][]string{}
+	for _, o := range report.Reproduce {
+		births[o.Input.Player] = append(births[o.Input.Player], o.Reason())
+		if want := o.Input.Player == left; o.Succeeded() != want {
+			t.Fatalf("birth %+v succeeded = %v, want %v", o, o.Succeeded(), want)
+		}
+	}
+	if want := map[PlayerID][]string{
+		left:  {"accepted"},
+		right: {ReproductionRejectedOutOfReach.String()},
+		other: {ReproductionRejectedDuplicate.String(), ReproductionRejectedDuplicate.String()},
+		99:    {InputRejectedUnknownActor.String()},
+	}; !reflect.DeepEqual(births, want) {
+		t.Fatalf("births = %v, want %v", births, want)
+	}
+}

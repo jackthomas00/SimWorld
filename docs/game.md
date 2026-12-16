@@ -2,17 +2,18 @@
 
 SimWorld has two tracks. The **engine** is everything [roadmap.md](roadmap.md) describes: atomic ticks, reproducible runs, checkpoints and replay, and a world partitioned across workers that matches a single process. The **game** is an MMO built on that engine. Its purpose is to learn the system design tradeoffs real-time multiplayer forces on you, such as latency against consistency, what each player gets sent, and how much progress a crash may lose.
 
-The direction is set (see [Vision and cap](#vision-and-cap)), but the detailed mechanics are not. The first version is picked to exercise the infrastructure: each player controls one creature in the live ecosystem. G1 is built; see [G1](#g1-two-players-in-one-world).
+The direction is set (see [Vision and cap](#vision-and-cap)), but the detailed mechanics are not. The first version is picked to exercise the infrastructure: each player controls one creature in the live ecosystem. G1 is built; see [G1](#g1-two-players-in-one-world). In G1 that creature is a herbivore. Next, the player becomes a person who can gather and build; see [Next slice](#next-slice-a-person-who-builds).
 
 ## Vision and cap
 
 The long-range goal is a sandbox where players can do almost anything: survive in the ecosystem, build, settle together and govern. Games like this get there through a few deep systems that combine, not through many separate features, so players invent the activities themselves. The ecosystem already works that way. **The cap is on the number of systems, not on the number of activities.**
 
-The systems form a ladder. Each rung has to be fun in playtests before work on the next one starts.
+**The player is a person**, not an animal. People eat plants, hunt, carry things and build. The ecosystem is the world they live in: herds are food or livestock, predators are a reason to build walls, and grass makes location matter. Depth comes from systems that combine with the ecosystem, not from adding more species.
 
-1. **Survive.** A player is a creature in the ecosystem (G1).
-   - Quests are generated from world state, such as a predator boom, a collapsing grassland or a species near extinction. They live in the game layer and cost the engine nothing.
-   - Progression could live on the player's account (game layer), on the creature (engine state, so death matters), or in a lineage where offspring inherit traits through the existing reproduction phase. That choice is open.
+The systems form a ladder. Rungs 1 and 2 are tested together, because moving, eating and avoiding predators is not enough of a game alone. After that, each rung has to be fun in playtests before work on the next one starts.
+
+1. **Survive.** A person finds food, hunts and avoids predators. G1 built the foundation, with the player as a herbivore.
+   - Progression could live on the player's account (game layer), on the creature (engine state, so death matters), or in a lineage where offspring inherit traits. That choice is open.
 2. **Shape the land.** Gather, build and plant: walls that block predators, farms that feed herds.
    - Structures are a new entity kind that occupies cells and blocks movement. This is the first substantial engine change, and the point at which entity storage probably becomes generic.
    - Structures outlive sessions, so world persistence starts to matter to players.
@@ -21,6 +22,23 @@ The systems form a ladder. Each rung has to be fun in playtests before work on t
    - A law is a filter on which intents are accepted in a region. That is the same validation that player inputs already need, so governance can be mostly game-layer data that drives intent validation, not a new simulation system.
 
 **The cap.** Rungs 1-2 are the game being built. Rungs 3-4 are the direction it is headed. Nothing is built for rungs 3-4 until players are building things on rung 2.
+
+### Next slice: a person who builds
+
+In progress; the plan and its status are in [g2-plan.md](g2-plan.md). The smallest version worth playing is to gather one material, build one kind of wall from it, and have the wall block movement. Shelters, pens and traps should all be possible from that without designing any of them separately.
+
+It needs these engine changes, each through the engine's process (see [Boundaries](#boundaries)):
+
+- **A person kind.** A join spawns a person instead of assigning a free herbivore, so joining allocates an entity ID.
+- **A material and an inventory.** Something to gather, and state for what a person carries.
+- **Walls.** Structures that occupy cells and block movement for every creature.
+
+### Quests
+
+Quests wait until building works. Teaching quests written now would teach systems that are about to change, and world quests need players to have several ways to respond. Quests are optional: they suggest what to do, and the sandbox has to be a full game without them. They live in the game layer. There are two kinds:
+
+- **Teaching quests** are written by hand and introduce the systems, such as "eat before your energy runs out" or "build a wall that closes a gap".
+- **World quests** are generated from what is happening in the simulation. If predators multiply and the herds shrink, the server might ask players to help the herd in the north meadow recover. Players could wall it off, hunt the predators or plant food. The result stays in the world and can lead to the next quest. Population floors mean no kind goes extinct for good, so these quests are about recovery, not last chances.
 
 ### AI-controlled NPCs
 
@@ -47,7 +65,7 @@ What the engine needs to support this:
 - **Player-controlled creatures.** A new creature field records which player, if any, controls the creature. The behavior generator skips controlled creatures. Random streams are keyed by actor, so skipping one creature does not shift the draws of any other.
   - This is a state layout change. It needs the `hash.go` encoding plus a domain-tag version bump, `clone`, `validateState` and the checkpoint JSON. The golden hash changes because the layout changes, not the rules, and the commit should say so.
 - **External intents per tick.** The caller supplies player intents for tick T as data. Before any phase runs, the engine checks that each intent's actor exists, is alive and is controlled by the submitting player. It then merges the player intents with the generator's intents in actor-ID order. Duplicate intents and failed actions are then rejected by the resolvers, exactly as for AI intents. A rejected input is reported to the caller and does not fail the tick.
-- **Joins as inputs.** A join names no creature. The engine assigns the player a free herbivore by a seeded draw, so two players joining at once never contend for one. Leaving releases the creature back to the AI. Joins and releases are inputs applied at a tick boundary, just like intents. Taking over existing herbivores avoids spawning in the first version, so the game never allocates entity IDs. When a player's creature dies, the player joins again.
+- **Joins as inputs.** A join names no creature. The engine assigns the player a free herbivore by a seeded draw, so two players joining at once never contend for one. Leaving releases the creature back to the AI. Joins and releases are inputs applied at a tick boundary, just like intents. Taking over existing herbivores avoids spawning in the first version, so the game never allocates entity IDs. When a player's creature dies, the player joins again. (This describes G1. The [next slice](#next-slice-a-person-who-builds) spawns a person instead.)
 - **An input log.** Every tick's submitted external inputs (joins, releases, intents) are recorded, rejected ones included. A checkpoint plus the log from its tick onward must replay to the same hash at every tick. Unlike a `WithIntentGenerator` func, these inputs are plain data, so worlds with players can still be checkpointed.
 
 Late input is a game-layer decision. The game server collects inputs for tick T until a deadline, then calls the engine with whatever has arrived. A missing input means "no action". The engine never waits on a player.
@@ -89,7 +107,7 @@ G1 comes before milestone 5 step 2. The two are independent: milestone 5 changes
    - `GET /game/state`, the latest tick as JSON.
    - `GET /game/rules`, what clients need of the world's rules: bite size, birth cost and crowd limit, upkeep and step cost, and the energy levels used for drawing. Added with [Pace](#pace); the client and the bots keep no copies of these.
    - Idle expiry: a session with no open event stream and no input for 150 ticks (`Options.IdleTicks`) leaves, releasing its creature. Without it a closed tab would hold a creature, and take a new one after every death, forever.
-   - Blocked moves: the engine's `TickReport` covers only the input checks, so a move that passes them and then loses in the movement phase (the cell stayed taken, or a lower ID moved in first) is not in it. The server reports such a move as `blocked` when the creature is not where it asked to go. Feeds and births that fail in their phase are not reported yet; doing that properly means the engine reporting each player's phase outcomes.
+   - Action results: each input gets one result, taken from the engine's `TickReport`: it happened, or the reason it did not, whether that came from the input checks or from the phase (a cell that stayed taken, a plant someone else ate, a crowded birth). G1 first guessed at blocked moves from the creature's position and did not report failed feeds and births; step 1 of [G2](g2-plan.md#steps) replaced that.
    - On disk, in `-dir`: the input log (`inputs.jsonl`, synced every `-sync-every` ticks) and a checkpoint at the start and every `-checkpoint-every` ticks. A failed tick stops the server, since it would fail again every tick.
    - *Exit met:* `internal/game` tests cover join, input, leave, re-join after death, the event stream and a race-checked run with concurrent clients. `TestSessionReplaysFromServerFiles` replays the server's own log from each of its checkpoints to the live world's hash. A live run of `cmd/simworld-game` driven with curl replayed 739 ticks from its files with every hash matching.
 3. **Client.** Done: `internal/game/static/index.html`, served at `/` by the game server. It borrows the viewer's sprites; the viewer stays a separate engine tool. WASD or the arrow keys move (two held keys make a diagonal), Space eats the best plant within reach of where the creature will be after its queued move, and R gives birth into a free neighbor. The player's creature is outlined and labelled "you", other players' creatures "P2", "P3" and so on, and rejected or blocked inputs appear in a "What happened" list. The session token is kept in `sessionStorage`, so each tab is its own player and keeps it across reloads. `cmd/simworld -resume <checkpoint> -log <inputs.jsonl>` replays a recorded session and checks every tick's hash.
@@ -186,7 +204,7 @@ Four engine rules, all off by default so the engine's `DefaultRules`, its golden
 - **Immigration** (`Rules.Immigration`), a floor. While fewer than `Floor` creatures of a kind are alive, up to `PerTick` arrive each tick on random free cells. It is the ecological version of an MMO's respawn, and does for animals what sprouting does for plants.
 - **Herbivore spacing** (`BehaviorRules.HerbivoreSpacing`). An AI herbivore with at least that many neighbors steps to its least crowded free neighbor, and eats what it can reach there, instead of grazing in place. It opens up the inside of a herd, which the ceilings do not.
 
-The game's settings live in `internal/game/world.go` (`WorldSettings`, `DefaultWorldSettings`): a 64x64 world, fertility scale 10 and threshold 500 (about half the cells fertile), herbivore spacing of 3, crowd limits of 1 for herbivores (they breed only when alone) and 3 for predators (spacing is now 1; see [Loose herds](#loose-herds)), and floors of 10 herbivores and 2 predators per 1000 cells (40 and 8 on 64x64), with at most 4 herbivores and 1 predator arriving per tick. The client checks the crowd limit before sending a birth, because births that fail inside the reproduction phase are not yet reported to players.
+The game's settings live in `internal/game/world.go` (`WorldSettings`, `DefaultWorldSettings`): a 64x64 world, fertility scale 10 and threshold 500 (about half the cells fertile), herbivore spacing of 3, crowd limits of 1 for herbivores (they breed only when alone) and 3 for predators (spacing is now 1; see [Loose herds](#loose-herds)), and floors of 10 herbivores and 2 predators per 1000 cells (40 and 8 on 64x64), with at most 4 herbivores and 1 predator arriving per tick. The client checks the crowd limit before sending a birth, so the player hears at once rather than a tick later.
 
 Measured on 64x64 worlds, seeds 1-6 (`SWEEP=1 go test ./internal/game -run TestSweep -v` prints averages):
 
@@ -220,7 +238,7 @@ The last column counts either kind, except in the last row, which counts herbivo
 
 Three tests pin this: `TestDefaultWorldIsDeterministicInEveryMode` (sequential, parallel and distributed runs of this world match hash for hash after a checkpoint file), `TestDefaultWorldIsSparse` (at most 5% boxed in, 15% occupied and 25% of neighboring cells taken, over 600 ticks) and `TestDefaultWorldKeepsBothKinds` (neither kind ever absent, never below its floor for more than 50 ticks, over 1500 ticks).
 
-Still open: a player loses every contest for a cell to a creature with a lower ID (see [Where the tracks meet](#where-the-tracks-meet-player-intents)), which now matters less because contests are rarer. Births that fail inside the reproduction phase are still not reported to players.
+Still open: a player loses every contest for a cell to a creature with a lower ID (see [Where the tracks meet](#where-the-tracks-meet-player-intents)), which now matters less because contests are rarer.
 
 ### Pace
 
@@ -282,4 +300,4 @@ Averages over 3000 ticks on 64x64 worlds, sampled every 100. Touching means at l
 ## Open decisions
 
 - **Transport.** Decided for G1: standard library only, server-sent events for state and POST for input. One request per input costs more than a WebSocket frame, and SSE is one-way, but neither matters at G1's tick rates. Revisit with numbers from the bot load tests; a WebSocket dependency would still be confined to the game layer.
-- **What the game is, in detail.** The direction is set in [Vision and cap](#vision-and-cap). The mechanics within rung 1 (quest shapes, where progression lives, whether combat comes first) are decided after G1 playtests.
+- **What the game is, in detail.** The direction is set in [Vision and cap](#vision-and-cap). Decided: the player is a person, rungs 1 and 2 are tested together, gathering and walls come next, and quests wait until building works. Still open: where progression lives, how hunting and combat work, what the first material is, and what happens to a person when their player leaves or they die.
