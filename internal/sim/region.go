@@ -80,7 +80,8 @@ func GridRegions(width, height, regionWidth, regionHeight int32) ([]Region, erro
 
 // HaloWidth is how far beyond its region a worker must see for its intents to
 // match the sequential generator's. A creature reads the cells within
-// SenseRadius of itself (food, prey and predators) and its eight neighbors
+// SenseRadius of itself (food, prey, predators and people, whose
+// PersonFleeRadius is no larger) and its eight neighbors
 // (free cells), and SenseRadius is at least 1, so it reads nothing farther.
 // With HerbivoreSpacing on, a herbivore also reads its neighbors' neighbors,
 // two cells away, and with HerbivoreAlarmRadius on, the predators within

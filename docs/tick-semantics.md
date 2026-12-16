@@ -82,7 +82,7 @@ Occupancy and resource availability are released at the points defined by the ph
 
 ### External Inputs
 
-**Status: specified for game slice G1 ([game.md](game.md)) and implemented.** The scheduler and the HTTP API do not take inputs yet. That comes with the game server.
+**Status: implemented. Specified for game slice G1 ([game.md](game.md)); G2 replaced player-controlled herbivores with people.** The scheduler and the HTTP API do not take inputs yet. That comes with the game server.
 
 Implementation details (`internal/sim/inputs.go`, `World.StepWith` in `internal/sim/transition.go`):
 - `StepWith(TickInputs)` runs a tick with inputs and returns a `TickReport`. `Step()` is `StepWith` with no inputs.
@@ -97,29 +97,29 @@ External inputs let players act in the world. A tick is a pure function of the c
 - Player IDs are assigned by the game layer. The engine only compares them.
 - `Controller` is part of the state. It is hashed, cloned, validated and checkpointed.
 - New invariant: no two living creatures share a nonzero controller.
-- Newborns start with controller `0`, whatever their parent's controller.
-- A controlled creature that dies is removed at cleanup as usual. From the next state on, its player controls nothing.
+- New invariant: every living person (`KindPerson`) has a nonzero controller, and no other kind has one. Players play people, and a person exists only while a player controls it.
+- A person who dies is removed at cleanup as usual, with the wood they carried. From the next state on, its player controls nothing.
 
-Implementation details: `Creature.Controller` is a `PlayerID`, and `NoPlayer` is `0` (`internal/sim/entity.go`). `validateState` rejects two living creatures that share a nonzero controller. A dead creature awaiting cleanup is not checked, because control belongs to the living. `clone` copies creatures by value, so it needs no change. In checkpoint JSON and API responses, the field is `controller`.
+Implementation details: `Creature.Controller` is a `PlayerID`, and `NoPlayer` is `0` (`internal/sim/entity.go`). `validateState` rejects two living creatures that share a nonzero controller, a living person without one, and any other living creature with one. A dead creature awaiting cleanup is not checked, because control belongs to the living. `clone` copies creatures by value, so it needs no change. In checkpoint JSON and API responses, the field is `controller`.
 
 #### Inputs
 
 | Input | Fields | Effect |
 | --- | --- | --- |
-| Join | player | The engine assigns the player a free herbivore, controlled from S_{t+1} on. |
-| Release | player | The player's creature returns to the generator from S_{t+1} on. |
-| Intent | player, and one move, feed or reproduction intent | An action for the player's creature in this tick. |
+| Join | player | The engine places a new person for the player, who acts from S_{t+1} on. |
+| Release | player | The player's person is removed from the world, with the wood they carry. |
+| Intent | player, and one move or feeding intent | An action for the player's person in this tick. |
 
 **Every input is validated against S_t, and control changes take effect in S_{t+1}.**
-- A creature assigned by a join in tick t is still driven by the generator during tick t. Its player's intents are accepted from tick t+1 on.
-- A release works the same way in reverse.
+- A person placed by a join in tick t is not in S_t. Its player's intents are accepted from tick t+1 on, and nothing the generator does in tick t takes the person into account, though it does hold its cell.
+- A release works the same way: the player's intents of tick t are still checked against S_t, where the person exists, and then fail in their phase as a dead actor's.
 
 Because of this, intent generation and input validation read the same immutable S_t, and joining costs one tick of latency.
 
 **Canonical order.** Inputs are sorted before validation, so submission order never matters:
 - joins by player ID;
 - releases by player ID;
-- intents by kind (move, feed, reproduction), then actor ID, then the fields the kind's resolver sorts by, then player ID.
+- intents by kind (move, feed), then actor ID, then the fields the kind's resolver sorts by, then player ID.
 
 Rejections are reported in this order, and the input log stores inputs in this order.
 
@@ -129,14 +129,17 @@ Control changes are checked in canonical order:
 
 - A player may submit at most one control change (a join or a release) per tick. If a player submits more, all of that player's control changes are rejected. This guards against a caller that sends contradictory inputs. It is not a rule for contention between players.
 - A join is valid if the player ID is nonzero and the player controls no creature in S_t.
-- **A join names no creature, so players never contend for one.** The engine assigns each valid join a creature:
-  - The eligible creatures are the living herbivores in S_t with controller `0`, in `CreatureIDs` order. Herbivores are the only kind players control in G1.
-  - Valid joins are assigned in canonical order (ascending player ID). Each join draws exactly one value from its join-assignment stream: world seed, S_t's tick, actor `0`, decision kind `7`, and as ordinal the join's index among all of the tick's joins in canonical order, counting from `0`.
-  - The join takes the eligible creature at index `draw mod remaining`, and that creature leaves the eligible list. Two joins in one tick therefore always get different creatures.
-  - The draw is taken even when no eligible creature remains, so a join's stream never depends on the others. A join that finds none left is rejected as "no creature available".
-- **Scarcity is the only case where ID order matters.** When there are more valid joins than free herbivores, the joins with lower player IDs are served first. Admission under scarcity, such as a queue or a population cap, is a game-layer decision, and the game server can avoid sending more joins than there are free herbivores.
-- A release is valid if the player controls a creature in S_t.
-- Accepted control changes are applied to the working state before the environment phase. Each one sets `Controller` and increments the creature's `Version`. They do not change that tick's intent generation, which reads S_t.
+- **A join names no cell, so players never contend for one.** The engine places a person for each valid join:
+  - The candidate cells are those with no living creature and no structure in S_t. A plant does not matter. They form two lists, each starting in row-major order: cells with no living predator within `PersonRules.SpawnClearance` (Chebyshev distance), and the rest.
+  - Valid joins are served in canonical order (ascending player ID). Each draws exactly one value from its spawn stream: world seed, S_t's tick, actor `0`, decision kind `11`, and as ordinal the join's index among all of the tick's joins in canonical order, counting from `0`.
+  - The join takes the cell at index `draw mod length` of the first list while it has cells, and then of the second. The list's last cell takes the place of the one removed. Two joins in one tick therefore never get the same cell.
+  - The draw is taken even when no cell remains. Such a join is rejected as "no free cell for a new person". That is the only case where ID order matters.
+  - A person starts with `PersonRules.Energy` energy, no wood, age `0` and version `0`. IDs are allocated in the same order, before anything else in the tick allocates one, and proven free first: a failed allocation aborts the tick. Rejected joins consume no ID.
+  - In a world whose `PersonRules.Energy` is `0`, every join is rejected as "this world takes no people".
+- A release is valid if the player controls a person in S_t. The person dies at once: they neither act nor hold their cell in that tick, nobody can eat them, and cleanup removes them.
+- Accepted control changes are applied to the working state before the environment phase. They do not change that tick's intent generation, which reads S_t.
+
+Implementation details: `PersonRules` and the candidate cells are in `internal/sim/people.go`. Decision kind `7`, which assigned a joining player a herbivore before people existed, is retired and must not be reused.
 
 #### Player intents
 
@@ -144,8 +147,8 @@ Control changes are checked in canonical order:
   - the player ID is nonzero;
   - the actor exists and is alive in S_t;
   - the actor's controller in S_t is the player.
-- A plant-feeding intent (its target is a plant in S_t) must request no more than `BehaviorRules.HerbivoreBite`, so a player cannot out-eat an AI herbivore. The cap applies only in a world built with behavior rules (`WithBehavior`). A world with a custom generator has no `HerbivoreBite`, and there the amount is left to the feeding resolver.
-- When `BehaviorRules.HerbivoreSatedAt` is positive, a plant-feeding intent of a creature whose S_t energy is at least that is rejected as "already full". AI herbivores stop eating at the same level.
+- A plant-feeding intent (its target is a plant in S_t) must request no more than `PersonRules.Bite`.
+- When `PersonRules.Full` is positive, any feeding intent of a person whose S_t energy is at least that is rejected as "already full". One meal, a herbivore above all, may carry a person past the level.
 - These checks decide who may act. Whether an action succeeds is decided by the resolvers, exactly as for generated intents: bounds, reach, energy, conflicts, and the rule that all of an actor's duplicate intents of one kind are rejected. A creature that dies in metabolism after its intent was accepted is rejected by the resolvers, as today.
 - **Movement has an adjacency rule for every actor** (implemented; see [Movement](#movement)). The destination must be within Chebyshev distance 1 of the actor's current cell. This stops a player from moving a creature more than one cell per tick. The generator already moved only to neighbors, and the golden hash did not change when the rule landed.
 - Resolver tie-breaks are unchanged in G1. When two players' creatures contest a cell or a plant, the lower creature ID still wins. G1 accepts this. A fairer rule is an open decision for the first mechanic in which players fight each other ([game.md](game.md)).
@@ -154,7 +157,7 @@ Control changes are checked in canonical order:
 
 - The generator skips every creature whose controller in S_t is nonzero. It produces no intents for such a creature and draws no random values for it.
   - Streams are keyed by actor, so the draws of every other creature are unchanged.
-  - Controlled creatures are still visible to other creatures: predators hunt them like any herbivore.
+  - Controlled creatures are still visible to other creatures: predators hunt people as they hunt herbivores, and herbivores flee them.
   - Region inputs carry the field, so `GenerateRegion` skips controlled creatures in the same way.
   - Implemented in `generateFor` (`internal/sim/behavior.go`), which the sequential, parallel and region generators all use. `TestGeneratorsSkipControlledCreatures` checks that, for all three, controlling a herbivore and a predator removes exactly their intents and leaves every other creature's intents unchanged.
 - **A generated intent whose actor is controlled in S_t is dropped** before the merge. The behavior generator never produces one, but a custom generator or a faulty distributed worker might, and a player's creature must act only on its player's intents.
@@ -184,7 +187,7 @@ Implementation details:
   - `World.StepRecorded(inputs)` runs a tick like `StepWith` and returns its `TickRecord` (S_t's tick, the canonical inputs, the hash of S_{t+1}). The record is built under the same lock as the tick. A failed tick returns no record.
   - `sim.Replay(world, records)` returns the number of ticks that matched. It fails with `ErrLogGap` when the records do not continue from the world's tick, and with `ErrReplayDiverged` on a hash mismatch.
 - **The log file** (`internal/inputlog`):
-  - JSON Lines, format version `1`: a header line with the format and world ID, then one line per record with its tick, hex hash and inputs.
+  - JSON Lines, format version `2`: a header line with the format and world ID, then one line per record with its tick, hex hash and inputs.
   - `Create` refuses an existing path and syncs the header and the directory entry. `Append` writes each record as one write ending in a newline and refuses a tick that does not follow the previous one. Records are durable only after `Sync`.
   - **How often to sync is left to the caller,** because it decides how many ticks a crash may lose. That is a game-layer decision.
   - `Load` rejects an unknown format, malformed lines, bad hashes and non-consecutive records. A final line without a newline is a write the crash interrupted: `Load` drops it and sets `Log.Torn`, because that tick was never durable.
@@ -194,7 +197,7 @@ Implementation details:
 
 Implemented.
 
-This is the history of the state layout. The current hash domain tag is `simworld/state/v3` and the current checkpoint `Format` is `3`.
+This is the history of the state layout. The current hash domain tag is `simworld/state/v3` and the current checkpoint `Format` is `4`. Format 4 changed the rules stored beside the state (people came, `AgingRules.SpareControlled` went), not the state's layout, so the hash tag and the golden hash stayed. Input logs moved to format 2 with it, because a join now means something else and player births are gone.
 
 **Version 3: structures and wood.**
 
@@ -270,11 +273,11 @@ Implementation details (`resolveFeeding` in `internal/sim/feeding.go`):
 
 - Intents are sorted by actor ID, then target ID, then amount, and resolved one at a time in that order. Each intent is fully validated before any of its effects apply, and its effects are visible to every later intent.
 - An actor that submitted more than one feeding intent has all of them rejected.
-- Diet: herbivores eat plants; predators eat herbivores. Every other pairing is rejected.
+- Diet: herbivores eat plants, predators eat herbivores and people, and people eat plants and herbivores. Every other pairing is rejected.
 - Reach: the target must be in the actor's cell or one of its eight neighbors (Chebyshev distance at most 1).
 - Each accepted intent charges a flat `FeedingRules.EnergyCost`, which must be non-negative. The actor needs strictly more energy than the cost, so feeding never kills the creature that feeds. Rejected intents are free.
 - Plant intents carry a positive `Amount`. The plant must hold at least that much energy; a plant drained to zero is depleted.
-- Prey is consumed whole: the predator gains all of the prey's current energy, including anything the prey ate earlier in the same phase, and the prey dies.
+- Prey is consumed whole: the eater gains all of the prey's current energy, including anything the prey ate earlier in the same phase, and the prey dies.
 - An energy overflow on the actor is treated as an invariant violation and aborts the tick.
 
 
@@ -324,12 +327,13 @@ Decision-kind IDs are stable:
 | Plant seeding       | `4` |
 | Plant sprouting     | `5` |
 | Initial placement   | `6` |
-| Join assignment (see [External Inputs](#external-inputs)) | `7` |
+| Join assignment (retired; do not reuse) | `7` |
 | Fertility map lattice | `8` |
 | Immigration | `9` |
 | Tree growth | `10` |
+| Person spawn (see [External Inputs](#external-inputs)) | `11` |
 
-Sprouting, initial placement, join assignment, the fertility map, immigration and tree growth are not per-entity decisions. They use actor ID `0`, which is never a valid entity ID, as the world's own actor.
+Sprouting, initial placement, person spawns, the fertility map, immigration and tree growth are not per-entity decisions. They use actor ID `0`, which is never a valid entity ID, as the world's own actor.
 
 
 The decision ordinal is a zero-based unsigned 64-bit integer. If an entity can make only one decision of a given kind during a tick, the ordinal is `0`. If an entity can make multiple same-kind decisions in one tick, the ordinal must be assigned by an explicit deterministic rule for that decision kind.
@@ -425,13 +429,14 @@ Implementation details (`World.Step` in `internal/sim/transition.go`):
   - If the best cell has strictly fewer neighbors than the herbivore has now, it moves there, eats the nearest plant in reach of that cell (lowest ID on ties), and does not reproduce. Otherwise it behaves as with spacing off.
 - Shared alarm (`BehaviorRules.HerbivoreAlarmRadius`, between `0` and `64`; `0`, the default, turns it off). It applies to a herbivore with no predator within `FleeRadius` of itself. If another living herbivore within `HerbivoreAlarmRadius` has a predator within its own `FleeRadius` in S_t, the herbivore flees as if it had seen the danger: it moves to the free neighbor farthest from the nearest predator within `HerbivoreAlarmRadius + FleeRadius`, if that is farther than its own cell, and does nothing else. If no neighbor is farther it carries on as if there were no alarm. Alarm travels one herbivore per tick, because it depends on predators and not on others fleeing.
 - Herbivore satiation (`BehaviorRules.HerbivoreSatedAt`, non-negative; `0`, the default, turns it off). A herbivore with at least that much energy in S_t never emits a feeding intent, also after a spacing move. After fleeing, alarm and spacing it reproduces if it has the energy and a free neighbor, and otherwise rests. One bite may carry a herbivore past the level.
+- People in the generator: predators treat living people as prey exactly like herbivores, going for the nearest of either with ties to the lowest ID. A herbivore with a person within `BehaviorRules.PersonFleeRadius` (between `0` and `SenseRadius`; `2` by default, `0` turns it off) in S_t flees as from a predator, from every predator it senses and every person within that radius. A person never raises the shared alarm. The generator makes no intents for people.
 - Parallel intent generation (`internal/sim/parallel.go`, `WithParallelism`): with more than one worker, the shared index is built once and living creatures are grouped by the square tile (`TileSize`, default 32) their S_t position falls in, ascending ID within each tile. Workers take whole tiles, and each tile writes only its own result. The per-tile lists are then concatenated and stably sorted by actor ID, which reproduces the sequential output element for element, since the sequential generator emits in ascending actor order and all of a creature's intents come from one tile. A creature's decision reads only the shared index and its own random streams, keyed by actor ID, so neither the tiling nor the worker count can change it. Parallelism is an execution setting: it is not part of the config, the hash or checkpoints, and `Restore` takes it as an option.
 - Region intent generation (`internal/sim/region.go`), the basis for distributed workers. `GridRegions` partitions the world into rectangles in row-major order; edge regions are cut short. A creature belongs to the region holding its S_t position. `NewRegionInputs` cuts, for each region, a `RegionInput` from S_t: the region, its window (the region grown by a halo and clipped to the world), and the living creatures and plants inside the window in ID-slice order. `GenerateRegion` indexes only the window and returns the intents of the region's own creatures in ascending actor ID order. Merging every region's output, as the parallel generator merges tiles, reproduces the sequential intents element for element.
-  - The halo is `HaloWidth(rules)`, which is `SenseRadius`, or at least 2 when `HerbivoreSpacing` is on, because a crowded herbivore reads its neighbors' neighbors, and at least `HerbivoreAlarmRadius + FleeRadius` when alarm is on. With both off, a creature reads cells within `SenseRadius` (food, prey, predators) and its eight neighbors (free cells), and `SenseRadius` is at least 1, so it reads nothing farther. Inside the generator, a cell outside the window is unseen: scans skip it and a neighbor there counts as free. With the full halo that case is never reached for a region's own creatures. A halo one cell narrower changes intents, and the tests check both.
-  - Distributed generation (`internal/distrib`) plugs in with `WithBehaviorExecutor`, a function from (config, behavior rules, S_t) to intents that replaces the built-in generator of a `WithBehavior` world. Like parallelism it is an execution setting, outside the config, the hash and checkpoints; the rules are validated before it is called, and its error fails the tick. The engine does not check that an executor's intents equal the built-in generator's; `internal/distrib` checks each region's result against S_t and its tests check the equality. Work identity uses two more canonical encodings in `internal/sim/region_hash.go`: `HashRegionTask` (domain `simworld/region-task/v3`: config, behavior rules, then the region input with entities in the state hash layout) and `HashIntents` (domain `simworld/intents/v1`).
+  - The halo is `HaloWidth(rules)`, which is `SenseRadius`, or at least 2 when `HerbivoreSpacing` is on, because a crowded herbivore reads its neighbors' neighbors, and at least `HerbivoreAlarmRadius + FleeRadius` when alarm is on. With both off, a creature reads cells within `SenseRadius` (food, prey, predators, people) and its eight neighbors (free cells), and `SenseRadius` is at least 1, so it reads nothing farther. Inside the generator, a cell outside the window is unseen: scans skip it and a neighbor there counts as free. With the full halo that case is never reached for a region's own creatures. A halo one cell narrower changes intents, and the tests check both.
+  - Distributed generation (`internal/distrib`) plugs in with `WithBehaviorExecutor`, a function from (config, behavior rules, S_t) to intents that replaces the built-in generator of a `WithBehavior` world. Like parallelism it is an execution setting, outside the config, the hash and checkpoints; the rules are validated before it is called, and its error fails the tick. The engine does not check that an executor's intents equal the built-in generator's; `internal/distrib` checks each region's result against S_t and its tests check the equality. Work identity uses two more canonical encodings in `internal/sim/region_hash.go`: `HashRegionTask` (domain `simworld/region-task/v6`: config, behavior rules, then the region input with entities in the state hash layout) and `HashIntents` (domain `simworld/intents/v1`).
   - `GenerateRegion` rejects malformed input instead of producing different intents: invalid rules, a window that does not cover the halo, a region outside its window or a window outside the world, entity ID `0`, an ID used twice, a dead creature or depleted plant, an entity outside the window, and two creatures in one cell.
 - Environment, order: aging, then plant growth, then seeding and sprouting, then immigration, then tree growth, then metabolism.
-- Environment, aging: every living plant (in `PlantIDs` order) and creature (in `CreatureIDs` order) ages by one tick, and its `Version` increments. One whose age reaches its kind's `AgingRules` lifespan dies; a lifespan of `0` means no limit. Age saturates at the maximum `uint32` value instead of overflowing. With `AgingRules.SpareControlled` (off by default), a creature whose controller is nonzero is skipped: its age and `Version` do not change and it cannot die of age. Control changes are applied before aging, so a creature is spared from the tick of its join and ages again from the tick of its release, continuing from the age it had. Aging runs first, so cells of plants that die of age are free for that tick's seedlings and sprouts, and cells of creatures that die of age are free for movement. Entities created later in the tick start at age `0`.
+- Environment, aging: every living plant (in `PlantIDs` order) and creature (in `CreatureIDs` order) ages by one tick, and its `Version` increments. One whose age reaches its kind's `AgingRules` lifespan dies; a lifespan of `0` means no limit. Age saturates at the maximum `uint32` value instead of overflowing. People are skipped: their age and `Version` do not change and they cannot die of age. Aging runs first, so cells of plants that die of age are free for that tick's seedlings and sprouts, and cells of creatures that die of age are free for movement. Entities created later in the tick start at age `0`.
 - Environment, growth: every living plant gains `EnvironmentRules.PlantGrowth` (non-negative) in `PlantIDs` order. Growth is uncapped. Depleted plants do not regrow. Energy overflow aborts the tick.
 - Environment, seeding (`internal/sim/environment.go`): enabled when `SeedThreshold` is positive. After growth, each living plant with at least `SeedThreshold` energy places one seedling, using the same two passes as reproduction:
   1. Plants are visited in ascending ID order. Each eligible plant draws exactly one value from its plant-seeding stream (seed tuple: world seed, S_t's tick, plant ID, `4`, `0`) and picks uniformly among its in-bounds, fertile neighbors with no living plant. Cells claimed by lower-ID plants this tick are excluded. Creatures and depleted plants do not block a cell. A plant with no free neighbor does not seed and pays nothing.

@@ -28,9 +28,10 @@ func measure(w *sim.World, s WorldSettings) sweepStats {
 	for _, c := range st.Creatures {
 		if c.IsAlive() {
 			occ[c.Position] = true
-			if c.Kind == sim.KindHerbivore {
+			switch c.Kind {
+			case sim.KindHerbivore:
 				r.herbivores++
-			} else {
+			case sim.KindPredator:
 				r.predators++
 			}
 		}

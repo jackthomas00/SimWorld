@@ -11,6 +11,9 @@ const (
 	KindPlant EntityKind = iota + 1
 	KindHerbivore
 	KindPredator
+	// KindPerson is a player's creature. Every living person has a
+	// controller, and nothing else does.
+	KindPerson
 )
 
 var (
@@ -31,8 +34,9 @@ type Creature struct {
 	Kind     EntityKind `json:"kind"`
 	Position Position   `json:"position"`
 
-	// Controller is the player controlling this creature, or NoPlayer. The
-	// generator produces no intents for a controlled creature.
+	// Controller is the player controlling this person, and NoPlayer for
+	// every other kind. The generator produces no intents for a controlled
+	// creature.
 	Controller PlayerID `json:"controller"`
 
 	Energy int64  `json:"energy"`

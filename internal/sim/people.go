@@ -1,0 +1,111 @@
+package sim
+
+import "fmt"
+
+// PersonRules configure people, the creatures players control. A person
+// exists only while a player controls it: a join places one and a release
+// removes it. The zero value is a world that takes no people.
+type PersonRules struct {
+	// Energy is what a new person starts with. Zero refuses every join. It
+	// must be non-negative, and the other fields are checked only when it is
+	// positive.
+	Energy int64
+	// Bite is the most energy a person may request from a plant in one
+	// feeding. It must be positive.
+	Bite int64
+	// Full, when positive, is the energy at which a person cannot eat, plants
+	// or prey. One meal may carry it past this. Zero disables it.
+	Full int64
+	// SpawnClearance is the distance within which a new person should have no
+	// predator. It gives way when no such cell is free. It must be between 0
+	// and MaxSenseRadius.
+	SpawnClearance int32
+}
+
+func (r PersonRules) validate() error {
+	if r.Energy < 0 {
+		return fmt.Errorf("person energy must be non-negative: %d", r.Energy)
+	}
+	if r.Energy == 0 {
+		return nil
+	}
+	if r.Bite <= 0 {
+		return fmt.Errorf("person bite must be positive: %d", r.Bite)
+	}
+	if r.Full < 0 {
+		return fmt.Errorf("person full level must be non-negative: %d", r.Full)
+	}
+	if r.SpawnClearance < 0 || r.SpawnClearance > MaxSenseRadius {
+		return fmt.Errorf("person spawn clearance must be between 0 and %d: %d", MaxSenseRadius, r.SpawnClearance)
+	}
+	return nil
+}
+
+// spawnCells are the cells a new person may be placed on: those with no
+// living creature and no structure, each list in row-major order to start
+// with. clear ones have no living predator within the clearance.
+type spawnCells struct {
+	clear, near []Position
+}
+
+func newSpawnCells(config WorldConfig, state WorldState, clearance int32) *spawnCells {
+	const (
+		open = iota
+		nearby
+		taken
+	)
+	world := worldRect(config)
+	width := int(config.Width)
+	marks := make([]uint8, width*int(config.Height))
+	for _, id := range state.CreatureIDs {
+		c := state.Creatures[id]
+		if c.Kind != KindPredator || !c.IsAlive() {
+			continue
+		}
+		for y := max(c.Position.Y-clearance, 0); y <= min(c.Position.Y+clearance, world.MaxY-1); y++ {
+			for x := max(c.Position.X-clearance, 0); x <= min(c.Position.X+clearance, world.MaxX-1); x++ {
+				marks[int(y)*width+int(x)] = nearby
+			}
+		}
+	}
+	for _, id := range state.CreatureIDs {
+		if c := state.Creatures[id]; c.IsAlive() {
+			marks[int(c.Position.Y)*width+int(c.Position.X)] = taken
+		}
+	}
+	for _, id := range state.StructureIDs {
+		p := state.Structures[id].Position
+		marks[int(p.Y)*width+int(p.X)] = taken
+	}
+
+	s := &spawnCells{}
+	for i, m := range marks {
+		p := Position{X: int32(i % width), Y: int32(i / width)}
+		switch m {
+		case open:
+			s.clear = append(s.clear, p)
+		case nearby:
+			s.near = append(s.near, p)
+		}
+	}
+	return s
+}
+
+// take removes and returns the cell a draw picks: from the clear cells while
+// there are any, then from the others. The last cell of the list takes the
+// place of the one removed. It reports false when no cell is left.
+func (s *spawnCells) take(draw uint32) (Position, bool) {
+	list := &s.clear
+	if len(*list) == 0 {
+		list = &s.near
+	}
+	n := len(*list)
+	if n == 0 {
+		return Position{}, false
+	}
+	k := int(uint64(draw) % uint64(n))
+	p := (*list)[k]
+	(*list)[k] = (*list)[n-1]
+	*list = (*list)[:n-1]
+	return p, true
+}

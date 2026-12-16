@@ -209,8 +209,8 @@ func selectSprouts(
 // applyMetabolism charges each living creature its kind's upkeep, in
 // CreatureIDs order.
 func applyMetabolism(state *WorldState, rules MetabolismRules) error {
-	if rules.Herbivore < 0 || rules.Predator < 0 {
-		return fmt.Errorf("metabolism must be non-negative: herbivore %d, predator %d", rules.Herbivore, rules.Predator)
+	if rules.Herbivore < 0 || rules.Predator < 0 || rules.Person < 0 {
+		return fmt.Errorf("metabolism must be non-negative: herbivore %d, predator %d, person %d", rules.Herbivore, rules.Predator, rules.Person)
 	}
 
 	for _, id := range state.CreatureIDs {
@@ -227,6 +227,8 @@ func applyMetabolism(state *WorldState, rules MetabolismRules) error {
 			upkeep = rules.Herbivore
 		case KindPredator:
 			upkeep = rules.Predator
+		case KindPerson:
+			upkeep = rules.Person
 		}
 		if upkeep == 0 {
 			continue
@@ -265,7 +267,7 @@ func applyAging(state *WorldState, rules AgingRules) error {
 		if !exists {
 			return fmt.Errorf("creature ID slice contains ID %d missing from creature map", id)
 		}
-		if !creature.IsAlive() || (rules.SpareControlled && creature.Controller != NoPlayer) {
+		if !creature.IsAlive() || creature.Kind == KindPerson {
 			continue
 		}
 		var lifespan uint32

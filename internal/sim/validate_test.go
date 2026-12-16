@@ -94,6 +94,16 @@ func TestValidateStateRejectsLivingCreatureCollision(t *testing.T) {
 	}
 }
 
+// Every living person has a controller and nothing else does.
+func TestValidateStatePairsPeopleWithControllers(t *testing.T) {
+	for _, bad := range []Creature{personAt(pos(1, 1), NoPlayer), {Kind: KindHerbivore, Position: pos(1, 1), Energy: 1, Health: 1, Controller: 3}} {
+		w, _ := inputWorld(t, []Creature{bad})
+		if err := validateState(w.Config(), w.State()); err == nil || !strings.Contains(err.Error(), "people have a controller") {
+			t.Errorf("%+v: %v", bad, err)
+		}
+	}
+}
+
 func TestValidateStateRejectsSharedController(t *testing.T) {
 	state := validValidationState()
 	var living []EntityID
@@ -107,7 +117,7 @@ func TestValidateStateRejectsSharedController(t *testing.T) {
 	}
 	for _, id := range living[:2] {
 		c := state.Creatures[id]
-		c.Controller = 7
+		c.Kind, c.Controller = KindPerson, 7
 		state.Creatures[id] = c
 	}
 

@@ -33,13 +33,18 @@ type BehaviorRules struct {
 	// It must be at most 8. Zero disables it.
 	HerbivoreSpacing int32
 	// HerbivoreSatedAt, when positive, is the energy at which a herbivore is
-	// full: it stops eating, and a full player's feeding intents are refused. One
-	// bite may carry it past this. Zero lets herbivores eat without end.
+	// full and stops eating. One bite may carry it past this. Zero lets
+	// herbivores eat without end.
 	HerbivoreSatedAt int64
 	// HerbivoreAlarmRadius, when positive, makes alarm spread: a herbivore
 	// also flees when another one within this distance has a predator within
 	// FleeRadius. Zero disables it.
 	HerbivoreAlarmRadius int32
+	// PersonFleeRadius, when positive, is the distance at which a herbivore
+	// flees a person, as FleeRadius is for predators. People do not raise the
+	// alarm. It must be at most SenseRadius. Zero means herbivores ignore
+	// people.
+	PersonFleeRadius int32
 }
 
 // MaxSenseRadius bounds the square each creature scans per tick.
@@ -53,6 +58,7 @@ func DefaultBehaviorRules() BehaviorRules {
 		HerbivoreReproduceAt: 40,
 		PredatorReproduceAt:  80,
 		PredatorSatedAt:      30,
+		PersonFleeRadius:     2,
 	}
 }
 
@@ -79,6 +85,9 @@ func (rules BehaviorRules) Validate() error {
 	if rules.HerbivoreAlarmRadius < 0 || rules.HerbivoreAlarmRadius > MaxSenseRadius {
 		return fmt.Errorf("herbivore alarm radius must be between 0 and %d: %d", MaxSenseRadius, rules.HerbivoreAlarmRadius)
 	}
+	if rules.PersonFleeRadius < 0 || rules.PersonFleeRadius > rules.SenseRadius {
+		return fmt.Errorf("person flee radius must be between 0 and sense radius %d: %d", rules.SenseRadius, rules.PersonFleeRadius)
+	}
 	if rules.HerbivoreReproduceAt <= 0 || rules.PredatorReproduceAt <= 0 {
 		return fmt.Errorf("reproduction thresholds must be positive: herbivore %d, predator %d",
 			rules.HerbivoreReproduceAt, rules.PredatorReproduceAt)
@@ -91,8 +100,10 @@ func (rules BehaviorRules) Validate() error {
 // predators. Intents depend only on the snapshot, the config and the rules.
 //
 // Herbivores, in priority order:
-//  1. If a predator is within FleeRadius, flee: move to the free neighbor farthest from
-//     the nearest sensed predator, if that improves on staying. Nothing else.
+//  1. If a predator is within FleeRadius, or a person within
+//     PersonFleeRadius, flee: move to the free neighbor farthest from the
+//     nearest sensed predator or such person, if that improves on staying.
+//     Nothing else.
 //     With HerbivoreAlarmRadius on, one that sees another herbivore in that
 //     danger flees from the same predators, if it can get farther from them.
 //     Then, with HerbivoreSpacing on, one with that many neighbors moves to
@@ -107,7 +118,8 @@ func (rules BehaviorRules) Validate() error {
 //     the destination will be in reach.
 //  5. Otherwise wander.
 //
-// Predators follow the same steps 2-5 with herbivores as food, and do not flee.
+// Predators follow the same steps 2-5 with herbivores and people as food, and
+// do not flee.
 // A predator at or above PredatorSatedAt only reproduces or rests.
 //
 // Structures block all of this: a creature never steps into one or through a
@@ -292,8 +304,12 @@ func (b *behavior) generateFor(ids []EntityID, out *Intents) {
 
 func (b *behavior) herbivore(c Creature, moveDraw, birthDraw uint32, out *Intents) {
 	predators := b.kindAt(KindPredator)
-	if b.anyWithin(c.Position, b.rules.FleeRadius, predators) {
-		threats := b.within(c.Position, b.rules.SenseRadius, predators)
+	var people []Position
+	if b.rules.PersonFleeRadius > 0 {
+		people = b.within(c.Position, b.rules.PersonFleeRadius, b.kindAt(KindPerson))
+	}
+	if len(people) > 0 || b.anyWithin(c.Position, b.rules.FleeRadius, predators) {
+		threats := append(b.within(c.Position, b.rules.SenseRadius, predators), people...)
 		if to, ok := b.flee(c.Position, threats, moveDraw); ok {
 			out.Move = append(out.Move, MoveIntent{ActorID: c.ID, To: to})
 		}
@@ -340,7 +356,7 @@ func (b *behavior) predator(c Creature, moveDraw, birthDraw uint32, out *Intents
 	feed := func(target EntityID) FeedIntent {
 		return FeedIntent{ActorID: c.ID, TargetID: target}
 	}
-	b.forage(c, b.rules.PredatorReproduceAt, b.kindAt(KindHerbivore), feed, moveDraw, birthDraw, out)
+	b.forage(c, b.rules.PredatorReproduceAt, b.kindAt(KindHerbivore, KindPerson), feed, moveDraw, birthDraw, out)
 }
 
 // forage implements the shared steps: reproduce, eat in reach, approach food,
@@ -496,8 +512,8 @@ func (b *behavior) wander(from Position, draw uint32) (Position, bool) {
 
 // freeNeighbors lists in-bounds neighbors that a creature at from could step
 // to: no living creature or structure holds them and no closed corner is in
-// the way. They are in neighborOffsets order. A neighbor outside the window is unseen and counts
-// as free.
+// the way. They are in neighborOffsets order. A neighbor outside the window is
+// unseen and counts as free.
 func (b *behavior) freeNeighbors(from Position) []Position {
 	free := make([]Position, 0, len(neighborOffsets))
 	for _, o := range neighborOffsets {
@@ -581,13 +597,17 @@ func (b *behavior) scan(from Position, radius int32, visit func(Position) bool) 
 	}
 }
 
-// kindAt returns the living creature of kind in a cell, as a slice that
-// shares the grid's storage, so the lookup does not allocate. Callers must
-// not modify it.
-func (b *behavior) kindAt(kind EntityKind) func(Position) []EntityID {
+// kindAt returns the living creature in a cell if it is one of kinds, as a
+// slice that shares the grid's storage, so the lookup does not allocate.
+// Callers must not modify it.
+func (b *behavior) kindAt(kinds ...EntityKind) func(Position) []EntityID {
+	var wanted uint64 // a bit per kind
+	for _, k := range kinds {
+		wanted |= 1 << k
+	}
 	return func(p Position) []EntityID {
 		i := b.cell(p)
-		if b.creatureAt[i] == 0 || b.creatureKind[i] != kind {
+		if b.creatureAt[i] == 0 || wanted>>b.creatureKind[i]&1 == 0 {
 			return nil
 		}
 		return b.creatureAt[i : i+1 : i+1]

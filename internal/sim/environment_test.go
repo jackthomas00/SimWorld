@@ -444,43 +444,18 @@ func TestAgingKillsAtEachKindsLifespan(t *testing.T) {
 	}
 }
 
-func TestAgingSparesControlledCreatures(t *testing.T) {
-	start := func() WorldState {
-		mine, wild := herbivore(1, pos(0, 0), 5), herbivore(2, pos(1, 0), 5)
-		mine.Age, mine.Controller, wild.Age = 9, 7, 9
-		return feedingState([]Creature{mine, wild}, nil)
-	}
-
-	state := start()
-	rules := AgingRules{Herbivore: 10, SpareControlled: true}
-	if err := applyAging(&state, rules); err != nil {
+func TestPeopleDoNotAge(t *testing.T) {
+	person, wild := personAt(pos(0, 0), 7), herbivore(2, pos(1, 0), 5)
+	person.ID, person.Age, wild.Age = 1, 9, 9
+	state := feedingState([]Creature{person, wild}, nil)
+	if err := applyAging(&state, AgingRules{Herbivore: 10, Predator: 10}); err != nil {
 		t.Fatal(err)
 	}
-	if got, want := state.Creatures[1], start().Creatures[1]; got != want {
-		t.Fatalf("controlled creature = %+v, want it untouched: %+v", got, want)
+	if got := state.Creatures[1]; got != person {
+		t.Fatalf("person = %+v, want it untouched: %+v", got, person)
 	}
 	if state.Creatures[2].IsAlive() {
-		t.Fatal("an uncontrolled creature outlived its lifespan")
-	}
-
-	// Released, it ages again from where it stopped.
-	released := state.Creatures[1]
-	released.Controller = NoPlayer
-	state.Creatures[1] = released
-	if err := applyAging(&state, rules); err != nil {
-		t.Fatal(err)
-	}
-	if state.Creatures[1].IsAlive() {
-		t.Fatal("a released creature did not resume aging")
-	}
-
-	state = start()
-	rules.SpareControlled = false
-	if err := applyAging(&state, rules); err != nil {
-		t.Fatal(err)
-	}
-	if state.Creatures[1].IsAlive() {
-		t.Fatal("a controlled creature was spared with the rule off")
+		t.Fatal("a herbivore outlived its lifespan")
 	}
 }
 

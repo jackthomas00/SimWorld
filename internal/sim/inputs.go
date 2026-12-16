@@ -10,18 +10,17 @@ import (
 // in docs/tick-semantics.md. Every input is checked against S_t; accepted
 // control changes take effect in S_{t+1}.
 
-// Join asks the engine to assign the player a free herbivore.
+// Join asks the engine to place a new person for the player.
 type Join struct {
 	Player PlayerID `json:"player"`
 }
 
-// Release returns the player's creature to the intent generator.
+// Release removes the player's person from the world, with what they carry.
 type Release struct {
 	Player PlayerID `json:"player"`
 }
 
-// PlayerMove, PlayerFeed and PlayerReproduce are intents a player submits for
-// the creature they control.
+// PlayerMove and PlayerFeed are intents a player submits for their person.
 type PlayerMove struct {
 	Player PlayerID   `json:"player"`
 	Intent MoveIntent `json:"intent"`
@@ -32,24 +31,18 @@ type PlayerFeed struct {
 	Intent FeedIntent `json:"intent"`
 }
 
-type PlayerReproduce struct {
-	Player PlayerID           `json:"player"`
-	Intent ReproductionIntent `json:"intent"`
-}
-
 // TickInputs holds every external input for one tick. Order within each list
 // does not matter: inputs are sorted into canonical order before checking.
 type TickInputs struct {
-	Joins     []Join            `json:"joins,omitempty"`
-	Releases  []Release         `json:"releases,omitempty"`
-	Move      []PlayerMove      `json:"move,omitempty"`
-	Feed      []PlayerFeed      `json:"feed,omitempty"`
-	Reproduce []PlayerReproduce `json:"reproduce,omitempty"`
+	Joins    []Join       `json:"joins,omitempty"`
+	Releases []Release    `json:"releases,omitempty"`
+	Move     []PlayerMove `json:"move,omitempty"`
+	Feed     []PlayerFeed `json:"feed,omitempty"`
 }
 
 func (in TickInputs) empty() bool {
 	return len(in.Joins) == 0 && len(in.Releases) == 0 &&
-		len(in.Move) == 0 && len(in.Feed) == 0 && len(in.Reproduce) == 0
+		len(in.Move) == 0 && len(in.Feed) == 0
 }
 
 // InputResult says whether an input was accepted, and why not.
@@ -60,7 +53,8 @@ const (
 	InputRejectedNoPlayer
 	InputRejectedMultipleControlChanges
 	InputRejectedAlreadyControls
-	InputRejectedNoCreatureAvailable
+	InputRejectedNoPeople
+	InputRejectedNoFreeCell
 	InputRejectedControlsNothing
 	InputRejectedUnknownActor
 	InputRejectedDeadActor
@@ -79,8 +73,10 @@ func (r InputResult) String() string {
 		return "more than one join or release from this player"
 	case InputRejectedAlreadyControls:
 		return "player already controls a creature"
-	case InputRejectedNoCreatureAvailable:
-		return "no creature available"
+	case InputRejectedNoPeople:
+		return "this world takes no people"
+	case InputRejectedNoFreeCell:
+		return "no free cell for a new person"
 	case InputRejectedControlsNothing:
 		return "player controls no creature"
 	case InputRejectedUnknownActor:
@@ -90,7 +86,7 @@ func (r InputResult) String() string {
 	case InputRejectedNotController:
 		return "actor is not controlled by this player"
 	case InputRejectedBiteTooLarge:
-		return "bite exceeds HerbivoreBite"
+		return "bite is too large"
 	case InputRejectedFull:
 		return "already full"
 	default:
@@ -101,8 +97,8 @@ func (r InputResult) String() string {
 // InputOutcome records what happened to one control change.
 type InputOutcome[T any] struct {
 	Input T
-	// Creature is the creature an accepted join was assigned or an accepted
-	// release gave up. It is zero for a rejected one.
+	// Creature is the person an accepted join placed or an accepted release
+	// removed. It is zero for a rejected one.
 	Creature EntityID
 	Result   InputResult
 }
@@ -147,11 +143,10 @@ func (o IntentOutcome[T, R]) Reason() string {
 
 // TickReport holds one outcome per submitted input, in canonical order.
 type TickReport struct {
-	Joins     []InputOutcome[Join]
-	Releases  []InputOutcome[Release]
-	Move      []IntentOutcome[PlayerMove, MoveRejection]
-	Feed      []IntentOutcome[PlayerFeed, FeedRejection]
-	Reproduce []IntentOutcome[PlayerReproduce, ReproductionRejection]
+	Joins    []InputOutcome[Join]
+	Releases []InputOutcome[Release]
+	Move     []IntentOutcome[PlayerMove, MoveRejection]
+	Feed     []IntentOutcome[PlayerFeed, FeedRejection]
 }
 
 // The add functions copy a phase's verdicts into the outcomes of the player
@@ -190,30 +185,14 @@ func (r *TickReport) addFeeding(result FeedingResult) {
 	}
 }
 
-func (r *TickReport) addReproduction(result ReproductionResult) {
-	if len(r.Reproduce) == 0 {
-		return
-	}
-	verdicts := make(map[EntityID]ReproductionRejection, len(result.Outcomes))
-	for _, o := range result.Outcomes {
-		verdicts[o.Intent.ParentID] = o.Result
-	}
-	for i := range r.Reproduce {
-		if o := &r.Reproduce[i]; o.Accepted() {
-			o.Phase = verdicts[o.Input.Intent.ParentID]
-		}
-	}
-}
-
 // Canonical returns a sorted copy of in, the order inputs are checked in and
 // stored in the input log. The caller's slices are untouched.
 func (in TickInputs) Canonical() TickInputs {
 	out := TickInputs{
-		Joins:     slices.Clone(in.Joins),
-		Releases:  slices.Clone(in.Releases),
-		Move:      slices.Clone(in.Move),
-		Feed:      slices.Clone(in.Feed),
-		Reproduce: slices.Clone(in.Reproduce),
+		Joins:    slices.Clone(in.Joins),
+		Releases: slices.Clone(in.Releases),
+		Move:     slices.Clone(in.Move),
+		Feed:     slices.Clone(in.Feed),
 	}
 	slices.SortStableFunc(out.Joins, func(a, b Join) int { return cmp.Compare(a.Player, b.Player) })
 	slices.SortStableFunc(out.Releases, func(a, b Release) int { return cmp.Compare(a.Player, b.Player) })
@@ -230,14 +209,6 @@ func (in TickInputs) Canonical() TickInputs {
 			cmp.Compare(a.Intent.ActorID, b.Intent.ActorID),
 			cmp.Compare(a.Intent.TargetID, b.Intent.TargetID),
 			cmp.Compare(a.Intent.Amount, b.Intent.Amount),
-			cmp.Compare(a.Player, b.Player),
-		)
-	})
-	slices.SortStableFunc(out.Reproduce, func(a, b PlayerReproduce) int {
-		return cmp.Or(
-			cmp.Compare(a.Intent.ParentID, b.Intent.ParentID),
-			cmp.Compare(a.Intent.To.X, b.Intent.To.X),
-			cmp.Compare(a.Intent.To.Y, b.Intent.To.Y),
 			cmp.Compare(a.Player, b.Player),
 		)
 	})
@@ -267,24 +238,21 @@ func controllers(state WorldState) map[PlayerID]EntityID {
 
 // applyInputs checks inputs against snapshot (S_t), applies accepted joins
 // and releases to working, and returns the report and the accepted player
-// intents. The report's phase verdicts are filled in as each phase resolves. working must still equal S_t: it runs before the environment.
+// intents. The report's phase verdicts are filled in as each phase resolves.
+// working must still equal S_t: it runs before the environment.
 func applyInputs(
 	config WorldConfig,
 	snapshot WorldState,
 	working *WorldState,
-	behavior *BehaviorRules,
+	people PersonRules,
 	inputs TickInputs,
-) (TickReport, Intents) {
+) (TickReport, Intents, error) {
+	if err := people.validate(); err != nil {
+		return TickReport{}, Intents{}, err
+	}
 	in := inputs.Canonical()
 	controlledBy := controllers(snapshot)
 	var report TickReport
-
-	setController := func(id EntityID, player PlayerID) {
-		c := working.Creatures[id]
-		c.Controller = player
-		c.Version++
-		working.Creatures[id] = c
-	}
 
 	// A player gets at most one control change per tick.
 	changes := make(map[PlayerID]int)
@@ -295,15 +263,10 @@ func applyInputs(
 		changes[r.Player]++
 	}
 
-	// Joins name no creature: each valid one takes a free herbivore by a
-	// seeded draw, so two joins in one tick never contend for a creature.
-	var eligible []EntityID
-	for _, id := range snapshot.CreatureIDs {
-		c, ok := snapshot.Creatures[id]
-		if ok && c.IsAlive() && c.Kind == KindHerbivore && c.Controller == NoPlayer {
-			eligible = append(eligible, id)
-		}
-	}
+	// A join names no cell: each valid one gets a free cell of S_t by a seeded
+	// draw, so two joins in one tick never contend for one.
+	var cells *spawnCells
+	var spawned []Creature
 	for i, j := range in.Joins {
 		o := InputOutcome[Join]{Input: j}
 		_, controls := controlledBy[j.Player]
@@ -314,21 +277,36 @@ func applyInputs(
 			o.Result = InputRejectedMultipleControlChanges
 		case controls:
 			o.Result = InputRejectedAlreadyControls
+		case people.Energy == 0:
+			o.Result = InputRejectedNoPeople
 		default:
+			if cells == nil {
+				cells = newSpawnCells(config, snapshot, people.SpawnClearance)
+			}
 			// The ordinal is the join's index among all of the tick's joins,
-			// and the draw is taken even when nothing is left to assign.
-			rng := NewDecisionRandom(config.Seed, snapshot.Tick, 0, DecisionKindJoinAssignment, uint64(i))
-			draw := rng.Uint32()
-			if len(eligible) == 0 {
-				o.Result = InputRejectedNoCreatureAvailable
+			// so a join's draw never depends on the others' verdicts.
+			rng := NewDecisionRandom(config.Seed, snapshot.Tick, 0, DecisionKindPersonSpawn, uint64(i))
+			at, ok := cells.take(rng.Uint32())
+			if !ok {
+				o.Result = InputRejectedNoFreeCell
 				break
 			}
-			k := int(uint64(draw) % uint64(len(eligible)))
-			o.Creature = eligible[k]
-			eligible = slices.Delete(eligible, k, k+1)
-			setController(o.Creature, j.Player)
+			o.Creature = working.NextEntity + EntityID(len(spawned))
+			spawned = append(spawned, Creature{
+				ID: o.Creature, Kind: KindPerson, Position: at,
+				Controller: j.Player, Energy: people.Energy, Health: 1,
+			})
 		}
 		report.Joins = append(report.Joins, o)
+	}
+	// As for births, IDs are proven free before anything is created.
+	if err := checkIDAllocation(working, len(spawned)); err != nil {
+		return TickReport{}, Intents{}, fmt.Errorf("joins: %w", err)
+	}
+	for _, c := range spawned {
+		working.NextEntity++
+		working.Creatures[c.ID] = c
+		working.CreatureIDs = append(working.CreatureIDs, c.ID)
 	}
 
 	for _, r := range in.Releases {
@@ -343,7 +321,11 @@ func applyInputs(
 			o.Result = InputRejectedControlsNothing
 		default:
 			o.Creature = id
-			setController(id, NoPlayer)
+			// Dead at once, so it neither acts nor blocks this tick, and
+			// removed with the rest of the dead.
+			c := working.Creatures[id]
+			c.Kill()
+			working.Creatures[id] = c
 		}
 		report.Releases = append(report.Releases, o)
 	}
@@ -376,11 +358,10 @@ func applyInputs(
 	for _, f := range in.Feed {
 		o := IntentOutcome[PlayerFeed, FeedRejection]{Input: f, Result: mayAct(f.Player, f.Intent.ActorID)}
 		_, plant := snapshot.Plants[f.Intent.TargetID]
-		if o.Accepted() && plant && behavior != nil && f.Intent.Amount > behavior.HerbivoreBite {
+		if o.Accepted() && plant && f.Intent.Amount > people.Bite {
 			o.Result = InputRejectedBiteTooLarge
 		}
-		if o.Accepted() && plant && behavior != nil && behavior.HerbivoreSatedAt > 0 &&
-			snapshot.Creatures[f.Intent.ActorID].Energy >= behavior.HerbivoreSatedAt {
+		if o.Accepted() && people.Full > 0 && snapshot.Creatures[f.Intent.ActorID].Energy >= people.Full {
 			o.Result = InputRejectedFull
 		}
 		if o.Accepted() {
@@ -388,15 +369,7 @@ func applyInputs(
 		}
 		report.Feed = append(report.Feed, o)
 	}
-	for _, r := range in.Reproduce {
-		o := IntentOutcome[PlayerReproduce, ReproductionRejection]{Input: r, Result: mayAct(r.Player, r.Intent.ParentID)}
-		if o.Accepted() {
-			accepted.Reproduce = append(accepted.Reproduce, r.Intent)
-		}
-		report.Reproduce = append(report.Reproduce, o)
-	}
-
-	return report, accepted
+	return report, accepted, nil
 }
 
 // mergePlayerIntents combines generated intents with accepted player intents. A
@@ -416,7 +389,6 @@ func mergePlayerIntents(snapshot WorldState, generated, player Intents) Intents 
 	}
 	out.Move = append(out.Move, player.Move...)
 	out.Feed = append(out.Feed, player.Feed...)
-	out.Reproduce = append(out.Reproduce, player.Reproduce...)
 	slices.SortStableFunc(out.Move, func(a, b MoveIntent) int { return cmp.Compare(a.ActorID, b.ActorID) })
 	slices.SortStableFunc(out.Feed, func(a, b FeedIntent) int { return cmp.Compare(a.ActorID, b.ActorID) })
 	slices.SortStableFunc(out.Reproduce, func(a, b ReproductionIntent) int { return cmp.Compare(a.ParentID, b.ParentID) })

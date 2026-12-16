@@ -95,6 +95,9 @@ func validateCreatures(
 			}
 			creaturePositions[creature.Position] = id
 
+			if person := creature.Kind == KindPerson; person != (creature.Controller != NoPlayer) {
+				return fmt.Errorf("living creature %d has kind %d and controller %d: people have a controller and nothing else does", id, creature.Kind, creature.Controller)
+			}
 			if creature.Controller != NoPlayer {
 				if other, taken := controlled[creature.Controller]; taken {
 					return fmt.Errorf("living creatures %d and %d share controller %d", min(other, id), max(other, id), creature.Controller)

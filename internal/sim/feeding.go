@@ -160,7 +160,7 @@ func validateFeedIntent(state *WorldState, structures structureCells, intent Fee
 	}
 
 	if plant, isPlant := state.Plants[intent.TargetID]; isPlant {
-		if actor.Kind != KindHerbivore {
+		if !eatsPlants(actor.Kind) {
 			return FeedRejectedWrongDiet
 		}
 		if !withinReach(actor.Position, plant.Position) {
@@ -182,7 +182,7 @@ func validateFeedIntent(state *WorldState, structures structureCells, intent Fee
 	}
 
 	if prey, isCreature := state.Creatures[intent.TargetID]; isCreature {
-		if actor.Kind != KindPredator || prey.Kind != KindHerbivore {
+		if !hunts(actor.Kind, prey.Kind) {
 			return FeedRejectedWrongDiet
 		}
 		if !withinReach(actor.Position, prey.Position) {
@@ -198,6 +198,22 @@ func validateFeedIntent(state *WorldState, structures structureCells, intent Fee
 	}
 
 	return FeedRejectedUnknownTarget
+}
+
+// eatsPlants and hunts are the diet: herbivores eat plants, predators eat
+// herbivores and people, and people eat plants and herbivores.
+func eatsPlants(kind EntityKind) bool {
+	return kind == KindHerbivore || kind == KindPerson
+}
+
+func hunts(kind, prey EntityKind) bool {
+	switch kind {
+	case KindPredator:
+		return prey == KindHerbivore || prey == KindPerson
+	case KindPerson:
+		return prey == KindHerbivore
+	}
+	return false
 }
 
 // applyFeedIntent applies an intent that validateFeedIntent accepted and

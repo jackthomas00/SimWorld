@@ -148,7 +148,7 @@ func TestReplayWithStructures(t *testing.T) {
 	var records []TickRecord
 	for _, in := range []TickInputs{
 		{Joins: []Join{{Player: 1}}},
-		{Move: []PlayerMove{{Player: 1, Intent: MoveIntent{ActorID: 1, To: pos(1, 2)}}}},
+		{},
 		{Releases: []Release{{Player: 1}}},
 	} {
 		rec, _, err := live.StepRecorded(in)

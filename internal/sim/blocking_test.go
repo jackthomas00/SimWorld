@@ -251,9 +251,9 @@ func woodedWorld(t testing.TB, size int32, seed uint64, density int, rules Behav
 }
 
 // The sequential, parallel and region generators agree in a world full of
-// structures, under rules that read every distance the halo covers, and the
+// structures and people, under rules that read every distance the halo covers, and the
 // generator never asks for something a structure blocks.
-func TestGeneratorsAgreeAmongStructures(t *testing.T) {
+func TestGeneratorsAgreeAmongStructuresAndPeople(t *testing.T) {
 	seeds, ticks := []uint64{1, 2, 3}, 60
 	if testing.Short() {
 		seeds, ticks = seeds[:1], 15
@@ -265,6 +265,7 @@ func TestGeneratorsAgreeAmongStructures(t *testing.T) {
 		}
 		for _, seed := range seeds {
 			w := woodedWorld(t, 32, seed, 200, rules)
+			rng := rand.New(rand.NewPCG(seed, 2))
 			for range ticks {
 				snapshot := w.State()
 				want, err := sequential(w.Config(), snapshot)
@@ -315,7 +316,19 @@ func TestGeneratorsAgreeAmongStructures(t *testing.T) {
 						t.Fatalf("seed %d tick %d: birth from %v blocked at %v", seed, snapshot.Tick, from, r.To)
 					}
 				}
-				if err := w.Step(); err != nil {
+				// Twelve people walk about at random, and come back when they die.
+				var in TickInputs
+				walking := controllers(snapshot)
+				for player := PlayerID(1); player <= 12; player++ {
+					id, ok := walking[player]
+					if !ok {
+						in.Joins = append(in.Joins, Join{Player: player})
+						continue
+					}
+					at, o := snapshot.Creatures[id].Position, neighborOffsets[rng.IntN(len(neighborOffsets))]
+					in.Move = append(in.Move, PlayerMove{Player: player, Intent: MoveIntent{ActorID: id, To: pos(at.X+o[0], at.Y+o[1])}})
+				}
+				if _, err := w.StepWith(in); err != nil {
 					t.Fatal(err)
 				}
 			}

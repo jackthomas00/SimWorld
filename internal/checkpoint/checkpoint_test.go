@@ -118,7 +118,7 @@ func TestEncodePreservesController(t *testing.T) {
 	cp := checkpointOf(t, w)
 	id := cp.State.CreatureIDs[0]
 	c := cp.State.Creatures[id]
-	c.Controller = 42
+	c.Kind, c.Controller = sim.KindPerson, 42
 	cp.State.Creatures[id] = c
 
 	var buf bytes.Buffer

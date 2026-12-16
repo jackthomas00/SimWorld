@@ -69,6 +69,8 @@ type joinJSON struct {
 	Player sim.PlayerID `json:"player"`
 }
 
+// feedRequest names a plant and how much of it to eat, or a herbivore, which
+// is eaten whole: Amount is then ignored.
 type feedRequest struct {
 	Target sim.EntityID `json:"target"`
 	Amount int64        `json:"amount"`
@@ -77,9 +79,8 @@ type feedRequest struct {
 // inputRequest is one POST /game/input. Each field is optional; a field
 // replaces any earlier input of the same kind queued for the next tick.
 type inputRequest struct {
-	Move      *sim.Position `json:"move"`
-	Feed      *feedRequest  `json:"feed"`
-	Reproduce *sim.Position `json:"reproduce"`
+	Move *sim.Position `json:"move"`
+	Feed *feedRequest  `json:"feed"`
 }
 
 const maxInputBytes = 4 << 10
@@ -88,7 +89,7 @@ const maxInputBytes = 4 << 10
 //
 //	POST /game/join      start a session; returns {"token", "player"}
 //	POST /game/input     queue inputs for the next tick (bearer token)
-//	POST /game/leave     release the creature and end the session (bearer token)
+//	POST /game/leave     remove the person and end the session (bearer token)
 //	GET  /game/events    server-sent events: "tick" (the world) and "you"
 //	                     (this player) after every tick (?token=, because
 //	                     EventSource cannot send headers)
@@ -146,8 +147,8 @@ func (s *Server) handleInput(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, fmt.Errorf("decode input: %w", err))
 		return
 	}
-	if req.Move == nil && req.Feed == nil && req.Reproduce == nil {
-		writeError(w, http.StatusBadRequest, errors.New("input has no move, feed or reproduce"))
+	if req.Move == nil && req.Feed == nil {
+		writeError(w, http.StatusBadRequest, errors.New("input has no move or feed"))
 		return
 	}
 
@@ -159,7 +160,7 @@ func (s *Server) handleInput(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if ses.creature == 0 {
-		writeError(w, http.StatusConflict, errors.New("no creature yet: the player joins at the next tick a herbivore is free"))
+		writeError(w, http.StatusConflict, errors.New("no person yet: one appears at the next tick with a free cell"))
 		return
 	}
 	if req.Move != nil {
@@ -167,9 +168,6 @@ func (s *Server) handleInput(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.Feed != nil {
 		ses.feed = req.Feed
-	}
-	if req.Reproduce != nil {
-		ses.reproduce = req.Reproduce
 	}
 	ses.lastSeen = s.frameTick
 	w.WriteHeader(http.StatusAccepted)

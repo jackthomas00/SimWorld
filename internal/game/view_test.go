@@ -99,10 +99,10 @@ func decodeViewEvent(t *testing.T, event []byte) viewEventJSON {
 }
 
 // The test worlds use the engine's default rules.
-var testPlayRules = newPlayRules(sim.DefaultRules(), sim.DefaultBehaviorRules())
+var testPlayRules = newPlayRules(sim.DefaultRules())
 
 func TestPlayRulesFollowTheWorld(t *testing.T) {
-	want := playRules{Bite: 3, BirthCost: 10, StepCost: 1, Full: 40, Weak: 5, Stages: [2]int64{10, 17}}
+	want := playRules{Bite: 3, Upkeep: 1, StepCost: 1, Full: 40, Weak: 5, Stages: [2]int64{10, 17}}
 	if testPlayRules != want {
 		t.Fatalf("default rules: %+v, want %+v", testPlayRules, want)
 	}
@@ -124,8 +124,7 @@ func TestPlayRulesFollowTheWorld(t *testing.T) {
 	}
 	s := DefaultWorldSettings()
 	want = playRules{
-		Bite: 3 * EnergyScale, BirthCost: s.HerbivoreBirthCost, CrowdLimit: s.HerbivoreCrowdLimit,
-		Upkeep: s.HerbivoreUpkeep, StepCost: s.StepCost, Full: 40 * EnergyScale,
+		Bite: s.PersonBite, Upkeep: s.PersonUpkeep, StepCost: s.StepCost, Full: s.PersonFull,
 		Weak: 5 * EnergyScale, Stages: [2]int64{10 * EnergyScale, 17 * EnergyScale},
 	}
 	if res.Code != 200 || got != want {
@@ -245,7 +244,7 @@ func window(state sim.WorldState, center sim.Position, radius int32, own sim.Ent
 // player loses and regains a creature, including when the stream skips
 // ticks as it does for a slow reader.
 func TestChangeEventsRebuildTheWindow(t *testing.T) {
-	w := withTrees(t, testWorld(t, 25), 40)
+	w := withTrees(t, testWorld(t), 40)
 	structuresSeen := 0
 	const player = sim.PlayerID(1)
 	v := newViewer(3, false)
@@ -293,7 +292,7 @@ func TestChangeEventsRebuildTheWindow(t *testing.T) {
 		}
 
 		// Walk the player's creature west and east; join at the start and
-		// again after it dies (the herbivore lifespan is 25).
+		// again after it dies (a person starts with 30 energy).
 		in := sim.TickInputs{}
 		if creature == 0 {
 			in.Joins = []sim.Join{{Player: player}}
@@ -320,7 +319,7 @@ func TestChangeEventsRebuildTheWindow(t *testing.T) {
 }
 
 func TestWholeWorldView(t *testing.T) {
-	w := withTrees(t, testWorld(t, 0), 20)
+	w := withTrees(t, testWorld(t), 20)
 	state := w.State()
 	e := decodeViewEvent(t, newViewer(-1, false).event(newTickView(testPlayRules, w.Config(), state, state.Hash()), 0))
 	var c client
@@ -337,7 +336,7 @@ func TestWholeWorldView(t *testing.T) {
 // Several plants can share a cell (nothing forbids it), and the index keeps
 // them all.
 func TestViewIndexKeepsSharedCells(t *testing.T) {
-	w := testWorld(t, 0)
+	w := testWorld(t)
 	state := w.State()
 	var plantID sim.EntityID
 	for _, id := range state.PlantIDs {
@@ -362,7 +361,7 @@ func TestViewIndexKeepsSharedCells(t *testing.T) {
 
 // With FullUpdates every event is a whole window, not just the first.
 func TestFullUpdatesSendWholeWindowEveryTick(t *testing.T) {
-	w := testWorld(t, 0)
+	w := testWorld(t)
 	v := newViewer(4, true)
 	for range 3 {
 		state := w.State()

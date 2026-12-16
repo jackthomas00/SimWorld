@@ -46,8 +46,8 @@ type WorldSettings struct {
 	// HerbivoreSpacing is the number of neighbors at which an AI herbivore
 	// moves apart instead of grazing in place. Zero disables it.
 	HerbivoreSpacing int32
-	// HerbivoreFull is the energy at which a herbivore, a player's included,
-	// stops eating, in game units.
+	// HerbivoreFull is the energy at which a herbivore stops eating, in game
+	// units.
 	HerbivoreFull int64
 	// Trees per 1000 cells, all on barren ground. One that is used up is
 	// replaced somewhere else. TreeWood is the wood each holds.
@@ -56,6 +56,14 @@ type WorldSettings struct {
 	// AlarmRadius is how near another herbivore must be for its fright of a
 	// predator to spread. Zero disables it.
 	AlarmRadius int32
+	// People are what players play: what one starts with, pays per tick to
+	// live, may bite off a plant and is full at, in game units, and how far
+	// from predators one appears when there is room. Each pays StepCost too.
+	PersonEnergy, PersonUpkeep, PersonBite, PersonFull int64
+	SpawnClearance                                     int32
+	// PersonFleeRadius is how near a person may come before herbivores run.
+	// Zero means they never do.
+	PersonFleeRadius int32
 }
 
 // DefaultWorldSettings are the settings cmd/simworld-game serves.
@@ -92,6 +100,15 @@ func DefaultWorldSettings() WorldSettings {
 		// Roughly one barren cell in sixteen: a tree is always a short walk
 		// from a meadow, and there is room to walk between them.
 		Trees: 30, TreeWood: 10,
+		// A person lives as a herbivore does, 300 ticks sitting still from
+		// the start, and can hunt as well as graze.
+		PersonEnergy: 300, PersonUpkeep: 1, PersonBite: 30, PersonFull: 400,
+		// Predators see 3 cells, so one 6 away is neither a surprise nor
+		// already hunting you.
+		SpawnClearance: 6,
+		// Catching a herbivore takes about 18 ticks of chasing at 2, against
+		// 5 at 0 and 27 at 3.
+		PersonFleeRadius: 2,
 	}
 }
 
@@ -114,9 +131,9 @@ func NewWorld(seed uint64, size int32, s WorldSettings) (*sim.World, error) {
 	config.Seed = seed
 	rules, behavior, initial := e.Rules, e.Behavior, e.Initial
 	scaleEnergy(&rules, &behavior, &initial)
-	rules.Metabolism = sim.MetabolismRules{Herbivore: s.HerbivoreUpkeep, Predator: s.PredatorUpkeep}
+	rules.Metabolism = sim.MetabolismRules{Herbivore: s.HerbivoreUpkeep, Predator: s.PredatorUpkeep, Person: s.PersonUpkeep}
+	rules.People = sim.PersonRules{Energy: s.PersonEnergy, Bite: s.PersonBite, Full: s.PersonFull, SpawnClearance: s.SpawnClearance}
 	rules.Movement.EnergyCost = s.StepCost
-	rules.Aging.SpareControlled = true
 	rules.Reproduction.Herbivore.EnergyCost = s.HerbivoreBirthCost
 	rules.Reproduction.Predator.EnergyCost = s.PredatorBirthCost
 	behavior.PredatorReproduceAt = s.PredatorBirthAt
@@ -136,12 +153,13 @@ func NewWorld(seed uint64, size int32, s WorldSettings) (*sim.World, error) {
 	behavior.HerbivoreSpacing = s.HerbivoreSpacing
 	behavior.HerbivoreSatedAt = s.HerbivoreFull
 	behavior.HerbivoreAlarmRadius = s.AlarmRadius
+	behavior.PersonFleeRadius = s.PersonFleeRadius
 	return sim.NewPopulatedWorld(fmt.Sprintf("game-seed-%d", seed), config, initial, sim.WithRules(rules), sim.WithBehavior(behavior))
 }
 
 // scaleEnergy converts every amount of energy in the engine's default rules
-// to game units. WorldSettings sets the rest: upkeep, steps and herbivore
-// births.
+// to game units. WorldSettings sets the rest: upkeep, steps, people and
+// herbivore births.
 func scaleEnergy(rules *sim.Rules, behavior *sim.BehaviorRules, initial *sim.InitialEnergy) {
 	env, births := &rules.Environment, &rules.Reproduction
 	for _, v := range []*int64{

@@ -46,41 +46,35 @@ const DefaultViewRadius = 7
 // actions that can succeed and to draw entities. They are served at
 // /game/rules, so clients hold no copy of their own.
 type playRules struct {
-	Bite       int64 `json:"bite"`       // the most energy one feeding may take
-	BirthCost  int64 `json:"birthCost"`  // a parent needs more than this
-	CrowdLimit int32 `json:"crowdLimit"` // no births with this many neighbors; 0 is no limit
-	Upkeep     int64 `json:"upkeep"`     // a herbivore's energy per tick
-	StepCost   int64 `json:"stepCost"`   // energy per cell walked, on top of upkeep
-	Full       int64 `json:"full"`       // a herbivore at this energy cannot eat more
+	Bite     int64 `json:"bite"`     // the most energy one feeding may take from a plant
+	Upkeep   int64 `json:"upkeep"`   // a person's energy per tick
+	StepCost int64 `json:"stepCost"` // energy per cell walked, on top of upkeep
+	Full     int64 `json:"full"`     // a person at this energy cannot eat
 	// Weak is the energy below which a creature is drawn weak. Plants are
 	// drawn at stage 0 below Stages[0] energy and 1 below Stages[1].
 	Weak   int64    `json:"weak"`
 	Stages [2]int64 `json:"stages"`
 }
 
-func newPlayRules(rules sim.Rules, behavior sim.BehaviorRules) playRules {
+func newPlayRules(rules sim.Rules) playRules {
 	// A plant is full grown shortly before it can seed. Worlds without
 	// seeding use the engine's default threshold.
 	grown := rules.Environment.SeedThreshold
 	if grown == 0 {
 		grown = sim.DefaultRules().Environment.SeedThreshold
 	}
-	birth := rules.Reproduction.Herbivore
-	// Where herbivores never fill up, the energy at which they breed stands
-	// in for a full one.
-	full := behavior.HerbivoreSatedAt
+	// Where people never fill up, what they start with stands in for full.
+	full := rules.People.Full
 	if full == 0 {
-		full = behavior.HerbivoreReproduceAt
+		full = rules.People.Energy
 	}
 	return playRules{
-		Bite:       behavior.HerbivoreBite,
-		BirthCost:  birth.EnergyCost,
-		CrowdLimit: birth.CrowdLimit,
-		Upkeep:     rules.Metabolism.Herbivore,
-		StepCost:   rules.Movement.EnergyCost,
-		Full:       full,
-		Weak:       birth.OffspringEnergy,
-		Stages:     [2]int64{grown / 2, grown * 17 / 20},
+		Bite:     rules.People.Bite,
+		Upkeep:   rules.Metabolism.Person,
+		StepCost: rules.Movement.EnergyCost,
+		Full:     full,
+		Weak:     rules.Reproduction.Herbivore.OffspringEnergy,
+		Stages:   [2]int64{grown / 2, grown * 17 / 20},
 	}
 }
 

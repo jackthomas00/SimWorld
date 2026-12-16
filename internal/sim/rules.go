@@ -14,6 +14,8 @@ type Rules struct {
 	// Trees keeps trees standing on barren ground. The zero value disables
 	// it.
 	Trees TreeRules
+	// People configures players' creatures. The zero value takes none.
+	People PersonRules
 }
 
 // EnvironmentRules configures the environment phase.
@@ -50,24 +52,21 @@ type EnvironmentRules struct {
 // AgingRules sets each kind's lifespan in ticks; zero means no limit. At the
 // start of the environment phase every living plant and creature ages by one
 // tick, and one whose age reaches its kind's lifespan dies. Age saturates at
-// the maximum uint32 value rather than overflowing.
+// the maximum uint32 value rather than overflowing. People do not age.
 type AgingRules struct {
 	Plant     uint32
 	Herbivore uint32
 	Predator  uint32
-	// SpareControlled stops creatures that a player controls from aging, so
-	// a player never dies of old age. Their age resumes from where it was
-	// when they are released. False ages every creature alike.
-	SpareControlled bool
 }
 
 // MetabolismRules sets the energy each living creature spends every tick just
 // to stay alive, whether or not it acts. It is charged in the environment
 // phase, after plants grow. A creature whose energy reaches zero dies and
-// cannot act later in the tick. Both values must be non-negative.
+// cannot act later in the tick. Every value must be non-negative.
 type MetabolismRules struct {
 	Herbivore int64
 	Predator  int64
+	Person    int64
 }
 
 // MaxSproutAttempts bounds the per-tick work spent on sprouting.
@@ -87,12 +86,13 @@ func DefaultRules() Rules {
 			SproutEnergy:   5,
 		},
 		Aging:      AgingRules{Herbivore: 400, Predator: 800},
-		Metabolism: MetabolismRules{Herbivore: 0, Predator: 1},
+		Metabolism: MetabolismRules{Herbivore: 0, Predator: 1, Person: 1},
 		Movement:   MovementRules{EnergyCost: 1},
 		Feeding:    FeedingRules{EnergyCost: 0},
 		Reproduction: ReproductionRules{
 			Herbivore: BirthRules{EnergyCost: 10, OffspringEnergy: 5, OffspringHealth: 1},
 			Predator:  BirthRules{EnergyCost: 50, OffspringEnergy: 25, OffspringHealth: 1},
 		},
+		People: PersonRules{Energy: 30, Bite: 3, Full: 40, SpawnClearance: 5},
 	}
 }

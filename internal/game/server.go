@@ -1,5 +1,5 @@
 // Package game is the G1 game server (see docs/game.md): players join over
-// HTTP, each controls one herbivore in a live world, and every tick's state
+// HTTP, each controls one person in a live world, and every tick's state
 // is pushed to them as server-sent events.
 //
 // One goroutine owns the world, as in internal/scheduler. HTTP handlers never
@@ -95,11 +95,10 @@ type session struct {
 	lastSeen sim.Tick // the latest tick at which the player was active
 
 	// What the player asked for since the last tick. A newer input of the
-	// same kind replaces an older one: a player gets one move, one feed and
-	// one birth per tick, and the last one sent wins.
-	move      *sim.Position
-	feed      *feedRequest
-	reproduce *sim.Position
+	// same kind replaces an older one: a player gets one move and one feed
+	// per tick, and the last one sent wins.
+	move *sim.Position
+	feed *feedRequest
 
 	outcomes []outcomeJSON // results of this player's inputs in the last tick
 }
@@ -149,14 +148,10 @@ func New(w *sim.World, opts Options) (*Server, error) {
 		return nil, fmt.Errorf("game: %w", err)
 	}
 
-	var behavior sim.BehaviorRules // a world without AI has none
-	if cp.Behavior != nil {
-		behavior = *cp.Behavior
-	}
 	s := &Server{
 		world:    w,
 		opts:     opts,
-		rules:    newPlayRules(cp.Rules, behavior),
+		rules:    newPlayRules(cp.Rules),
 		log:      log,
 		sessions: map[string]*session{},
 		subs:     map[*subscriber]struct{}{},
@@ -253,9 +248,9 @@ func (s *Server) Tick() error {
 }
 
 // collectInputs turns every session's queue into this tick's inputs and
-// clears the queues. A player without a creature joins, and keeps joining
-// every tick until a herbivore is free, including after their creature
-// dies. Idle sessions leave. The caller holds s.mu.
+// clears the queues. A player without a person joins, and keeps joining every
+// tick until there is a free cell, so one who dies starts over at the next
+// tick. Idle sessions leave. The caller holds s.mu.
 func (s *Server) collectInputs() sim.TickInputs {
 	var in sim.TickInputs
 	for _, ses := range s.sessions {
@@ -276,17 +271,14 @@ func (s *Server) collectInputs() sim.TickInputs {
 			if ses.feed != nil {
 				in.Feed = append(in.Feed, sim.PlayerFeed{Player: ses.player, Intent: sim.FeedIntent{ActorID: ses.creature, TargetID: ses.feed.Target, Amount: ses.feed.Amount}})
 			}
-			if ses.reproduce != nil {
-				in.Reproduce = append(in.Reproduce, sim.PlayerReproduce{Player: ses.player, Intent: sim.ReproductionIntent{ParentID: ses.creature, To: *ses.reproduce}})
-			}
 		}
-		ses.move, ses.feed, ses.reproduce = nil, nil, nil
+		ses.move, ses.feed = nil, nil
 	}
 	return in
 }
 
-// applyReport updates sessions from a committed tick: assigned and released
-// creatures, deaths, departures, and each player's outcomes. The caller
+// applyReport updates sessions from a committed tick: new and removed people,
+// deaths, departures, and each player's outcomes. The caller
 // holds s.mu.
 func (s *Server) applyReport(report sim.TickReport, state sim.WorldState) {
 	byPlayer := make(map[sim.PlayerID]*session, len(s.sessions))
@@ -303,9 +295,9 @@ func (s *Server) applyReport(report sim.TickReport, state sim.WorldState) {
 		if ses := byPlayer[o.Input.Player]; ses != nil && o.Accepted() {
 			ses.creature = o.Creature
 		}
-		// A failed join repeats every tick until a herbivore is free; it is
+		// A failed join repeats every tick until a cell is free; it is
 		// not worth reporting each time.
-		if o.Result != sim.InputRejectedNoCreatureAvailable {
+		if o.Result != sim.InputRejectedNoFreeCell {
 			note(o.Input.Player, "join", o.Result.String(), o.Accepted())
 		}
 	}
@@ -320,9 +312,6 @@ func (s *Server) applyReport(report sim.TickReport, state sim.WorldState) {
 	}
 	for _, o := range report.Feed {
 		note(o.Input.Player, "feed", o.Reason(), o.Succeeded())
-	}
-	for _, o := range report.Reproduce {
-		note(o.Input.Player, "reproduce", o.Reason(), o.Succeeded())
 	}
 
 	for token, ses := range s.sessions {

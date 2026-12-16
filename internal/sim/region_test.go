@@ -49,7 +49,7 @@ func TestRegionIntentsMatchSequential(t *testing.T) {
 	// senses, sets the halo.
 	spaced, near := DefaultBehaviorRules(), DefaultBehaviorRules()
 	spaced.HerbivoreSpacing = 3
-	near.SenseRadius, near.FleeRadius, near.HerbivoreSpacing = 1, 1, 2
+	near.SenseRadius, near.FleeRadius, near.PersonFleeRadius, near.HerbivoreSpacing = 1, 1, 1, 2
 	for _, rules := range []BehaviorRules{DefaultBehaviorRules(), wide, spaced, near, herdRules()} {
 		sequential, err := NewBehaviorGenerator(rules)
 		if err != nil {
@@ -101,7 +101,7 @@ func TestRegionIntentsMatchSequential(t *testing.T) {
 // checked GenerateRegion refuses such an input.
 func TestRegionIntentsDivergeWithNarrowHalo(t *testing.T) {
 	near := DefaultBehaviorRules()
-	near.SenseRadius, near.FleeRadius, near.HerbivoreSpacing = 1, 1, 2
+	near.SenseRadius, near.FleeRadius, near.PersonFleeRadius, near.HerbivoreSpacing = 1, 1, 1, 2
 	t.Run("default", func(t *testing.T) { testNarrowHaloDiverges(t, DefaultBehaviorRules()) })
 	t.Run("spacing", func(t *testing.T) { testNarrowHaloDiverges(t, near) })
 	alarm := DefaultBehaviorRules()

@@ -18,9 +18,9 @@ import (
 	"github.com/jackthomas00/simworld/internal/sim"
 )
 
-// testWorld is a 24x24 default ecosystem. herbivoreLifespan, when non-zero,
-// shortens herbivore lives so a player's creature dies during a test.
-func testWorld(t *testing.T, herbivoreLifespan uint32) *sim.World {
+// testWorld is a 24x24 default ecosystem. People start with 30 energy there,
+// so one that does not eat starves during a test.
+func testWorld(t *testing.T) *sim.World {
 	t.Helper()
 	e := sim.DefaultExperiment()
 	config := e.Config
@@ -31,9 +31,6 @@ func testWorld(t *testing.T, herbivoreLifespan uint32) *sim.World {
 	config.Width, config.Height, config.RegionWidth, config.RegionHeight = 24, 24, 24, 24
 	config.Seed = 5
 	rules := e.Rules
-	if herbivoreLifespan > 0 {
-		rules.Aging.Herbivore = herbivoreLifespan
-	}
 	w, err := sim.NewPopulatedWorld("game-test", config, e.Initial, sim.WithRules(rules), sim.WithBehavior(e.Behavior))
 	if err != nil {
 		t.Fatal(err)
@@ -141,7 +138,7 @@ func freeNeighbor(t *testing.T, w *sim.World, id sim.EntityID) sim.Position {
 }
 
 func TestJoinGetsCreatureAtNextTick(t *testing.T) {
-	w := testWorld(t, 0)
+	w := testWorld(t)
 	h := newHarness(t, w, Options{})
 	a, b := h.join(), h.join()
 	if a.Player == b.Player || a.Token == b.Token {
@@ -156,13 +153,13 @@ func TestJoinGetsCreatureAtNextTick(t *testing.T) {
 	if ca == 0 || cb == 0 || ca == cb {
 		t.Fatalf("creatures after one tick: %d and %d", ca, cb)
 	}
-	if c, _ := w.Creature(ca); c.Controller != a.Player || c.Kind != sim.KindHerbivore {
+	if c, _ := w.Creature(ca); c.Controller != a.Player || c.Kind != sim.KindPerson {
 		t.Fatalf("player %d's creature: %+v", a.Player, c)
 	}
 }
 
 func TestInputDrivesCreatureAndLastInputWins(t *testing.T) {
-	w := testWorld(t, 0)
+	w := testWorld(t)
 	h := newHarness(t, w, Options{})
 	j := h.join()
 	if res := h.post("/game/input", j.Token, `{"move":{"x":0,"y":0}}`); res.StatusCode != http.StatusConflict {
@@ -191,7 +188,7 @@ func TestInputDrivesCreatureAndLastInputWins(t *testing.T) {
 }
 
 func TestInputRequiresSessionAndValidBody(t *testing.T) {
-	h := newHarness(t, testWorld(t, 0), Options{})
+	h := newHarness(t, testWorld(t), Options{})
 	j := h.join()
 	h.tick(1)
 	for _, tt := range []struct {
@@ -210,8 +207,8 @@ func TestInputRequiresSessionAndValidBody(t *testing.T) {
 	}
 }
 
-func TestLeaveReleasesCreatureAndEndsSession(t *testing.T) {
-	w := testWorld(t, 0)
+func TestLeaveRemovesPersonAndEndsSession(t *testing.T) {
+	w := testWorld(t)
 	h := newHarness(t, w, Options{})
 	j := h.join()
 	h.tick(1)
@@ -221,23 +218,23 @@ func TestLeaveReleasesCreatureAndEndsSession(t *testing.T) {
 		t.Fatalf("leave: status %d", res.StatusCode)
 	}
 	h.tick(1)
-	if c, ok := w.Creature(id); ok && c.Controller != sim.NoPlayer {
-		t.Fatalf("creature %d still controlled by %d after leave", id, c.Controller)
+	if _, ok := w.Creature(id); ok {
+		t.Fatalf("person %d is still in the world after leaving", id)
 	}
 	if res := h.post("/game/input", j.Token, `{"move":{"x":1,"y":1}}`); res.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("input after leave: status %d, want 401", res.StatusCode)
 	}
 }
 
-// When a player's creature dies, the player joins again with another one.
+// When a player's person dies, the player gets a new one.
 func TestPlayerRejoinsAfterDeath(t *testing.T) {
-	w := testWorld(t, 8)
+	w := testWorld(t)
 	h := newHarness(t, w, Options{})
 	j := h.join()
 	h.tick(1)
 	first := h.creatureOf(j.Token)
 
-	for range 20 {
+	for range 40 {
 		h.tick(1)
 		if id := h.creatureOf(j.Token); id != 0 && id != first {
 			if _, alive := w.Creature(first); alive {
@@ -261,7 +258,7 @@ func loadLog(t *testing.T, dir string) inputlog.Log {
 // The server's own files replay a session: every checkpoint it wrote, plus
 // its input log, reaches the live world's hash.
 func TestSessionReplaysFromServerFiles(t *testing.T) {
-	w := testWorld(t, 15)
+	w := testWorld(t)
 	h := newHarness(t, w, Options{CheckpointEvery: 10})
 	a, b := h.join(), h.join()
 	for i := range 35 {
@@ -308,7 +305,7 @@ func TestNewRefusesExistingLog(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, LogFile), []byte("x"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := New(testWorld(t, 0), Options{Dir: dir}); err == nil {
+	if _, err := New(testWorld(t), Options{Dir: dir}); err == nil {
 		t.Fatal("New reused a directory that already holds an input log")
 	}
 }
@@ -341,7 +338,7 @@ func readEvent(t *testing.T, r *bufio.Reader) event {
 // A subscriber gets the current world at once, then a tick and a you event
 // after every tick.
 func TestEventsStreamTicks(t *testing.T) {
-	w := testWorld(t, 0)
+	w := testWorld(t)
 	h := newHarness(t, w, Options{})
 	j := h.join()
 
@@ -400,7 +397,7 @@ func TestEventsStreamTicks(t *testing.T) {
 // Run ticks on its own while clients act concurrently; with -race this checks
 // that handlers and the tick never share unguarded state.
 func TestRunWithConcurrentClients(t *testing.T) {
-	w := testWorld(t, 10)
+	w := testWorld(t)
 	h := newHarness(t, w, Options{})
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
@@ -438,9 +435,9 @@ func (h *harness) get(path, token string) *http.Response {
 }
 
 // A session with no event stream and no input for IdleTicks ticks ends and
-// releases its creature; one with an open stream stays however long it idles.
+// removes its person; one with an open stream stays however long it idles.
 func TestIdleSessionLeaves(t *testing.T) {
-	w := testWorld(t, 0)
+	w := testWorld(t)
 	h := newHarness(t, w, Options{IdleTicks: 5})
 	idle, watching := h.join(), h.join()
 
@@ -466,8 +463,8 @@ func TestIdleSessionLeaves(t *testing.T) {
 	if res := h.get("/game/session", idle.Token); res.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("idle session still open: status %d", res.StatusCode)
 	}
-	if c, ok := w.Creature(id); ok && c.Controller != sim.NoPlayer {
-		t.Fatalf("idle player's creature %d is still controlled", id)
+	if _, ok := w.Creature(id); ok {
+		t.Fatalf("idle player's person %d is still in the world", id)
 	}
 	h.tick(10)
 	if res := h.get("/game/session", watching.Token); res.StatusCode != http.StatusOK {
@@ -476,7 +473,7 @@ func TestIdleSessionLeaves(t *testing.T) {
 }
 
 func TestSessionEndpointReportsCreature(t *testing.T) {
-	h := newHarness(t, testWorld(t, 0), Options{})
+	h := newHarness(t, testWorld(t), Options{})
 	j := h.join()
 	h.tick(1)
 	res := h.get("/game/session", j.Token)
@@ -494,7 +491,7 @@ func TestSessionEndpointReportsCreature(t *testing.T) {
 }
 
 func TestServesClient(t *testing.T) {
-	h := newHarness(t, testWorld(t, 0), Options{})
+	h := newHarness(t, testWorld(t), Options{})
 	res := h.get("/", "")
 	defer res.Body.Close()
 	var b strings.Builder
@@ -509,16 +506,21 @@ func TestServesClient(t *testing.T) {
 // A move that passes the input checks but loses in the movement phase is
 // reported to the player once, with the reason; one that happens is accepted.
 func TestBlockedMoveIsReported(t *testing.T) {
-	w := testWorld(t, 0)
+	w := testWorld(t)
 	h := newHarness(t, w, Options{})
 	j := h.join()
 	h.tick(1)
 
 	// findMove dry-runs every neighbor move on a copy of the world and
-	// returns one that ends blocked (or not), ticking on until one exists.
+	// returns one that ends blocked (or not) with the person alive, ticking on
+	// until one exists.
 	findMove := func(wantBlocked bool) (sim.EntityID, sim.Position) {
 		for range 200 {
 			id := h.creatureOf(j.Token)
+			if id == 0 { // died; a new person comes next tick
+				h.tick(1)
+				continue
+			}
 			cp, err := w.Checkpoint()
 			if err != nil {
 				t.Fatal(err)
@@ -538,7 +540,7 @@ func TestBlockedMoveIsReported(t *testing.T) {
 					if _, _, err := trial.StepRecorded(in); err != nil {
 						t.Fatal(err)
 					}
-					if c, _ := trial.Creature(id); (c.Position != to) == wantBlocked {
+					if c, alive := trial.Creature(id); alive && (c.Position != to) == wantBlocked {
 						return id, to
 					}
 				}
@@ -582,7 +584,7 @@ func TestBlockedMoveIsReported(t *testing.T) {
 // A feed that passes the input checks but fails in the feeding phase reaches
 // the player with its reason.
 func TestFailedFeedIsReported(t *testing.T) {
-	w := testWorld(t, 0)
+	w := testWorld(t)
 	h := newHarness(t, w, Options{})
 	j := h.join()
 	h.tick(1)

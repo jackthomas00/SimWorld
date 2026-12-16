@@ -6,8 +6,8 @@ import (
 	"testing"
 )
 
-// sessionWorld is a 24x24 default ecosystem in which herbivores live only 30
-// ticks, so controlled creatures die during a short session.
+// sessionWorld is a 24x24 default ecosystem. People start with 30 energy
+// there, so they starve or are eaten during a short session.
 func sessionWorld(t *testing.T) *World {
 	t.Helper()
 	e := DefaultExperiment()
@@ -18,10 +18,8 @@ func sessionWorld(t *testing.T) *World {
 	config.InitialPredators = scale(config.InitialPredators)
 	config.Width, config.Height, config.RegionWidth, config.RegionHeight = 24, 24, 24, 24
 	config.Seed = 11
-	rules := e.Rules
-	rules.Aging.Herbivore = 30
 
-	w, err := NewPopulatedWorld("session", config, e.Initial, WithRules(rules), WithBehavior(e.Behavior))
+	w, err := NewPopulatedWorld("session", config, e.Initial, WithRules(e.Rules), WithBehavior(e.Behavior))
 	if err != nil {
 		t.Fatalf("NewPopulatedWorld: %v", err)
 	}
@@ -32,13 +30,14 @@ type session struct {
 	records     []TickRecord
 	checkpoints map[Tick]Checkpoint
 	joins       int // accepted
-	deaths      int // controlled creatures that died
+	deaths      int // people who died
+	hunted      int // herbivores people ate
 	moves       int // accepted player moves
 }
 
 // playSession drives three players the way a game server would: a player
-// with no creature joins, a player with one moves it and eats, and player 3
-// releases its creature every 25 ticks. Some inputs are invalid on purpose.
+// with no person joins, a player with one walks and eats, herbivores before
+// plants, and player 3 leaves every 25 ticks. Some inputs are invalid on purpose.
 // Every tick is recorded, and a checkpoint is kept at each tick in keep.
 func playSession(t *testing.T, w *World, ticks int, keep ...Tick) session {
 	t.Helper()
@@ -74,7 +73,18 @@ func playSession(t *testing.T, w *World, ticks int, keep ...Tick) session {
 			c := state.Creatures[id]
 			o := neighborOffsets[rng.IntN(len(neighborOffsets))]
 			in.Move = append(in.Move, PlayerMove{Player: player, Intent: MoveIntent{ActorID: id, To: pos(c.Position.X+o[0], c.Position.Y+o[1])}})
+			fed := false
+			for _, hid := range state.CreatureIDs {
+				if h := state.Creatures[hid]; h.Kind == KindHerbivore && withinReach(c.Position, h.Position) {
+					in.Feed = append(in.Feed, PlayerFeed{Player: player, Intent: FeedIntent{ActorID: id, TargetID: hid}})
+					fed = true
+					break
+				}
+			}
 			for _, pid := range state.PlantIDs {
+				if fed {
+					break
+				}
 				if p := state.Plants[pid]; p.IsAlive() && withinReach(c.Position, p.Position) {
 					in.Feed = append(in.Feed, PlayerFeed{Player: player, Intent: FeedIntent{ActorID: id, TargetID: pid, Amount: 3}})
 					break
@@ -98,6 +108,11 @@ func playSession(t *testing.T, w *World, ticks int, keep ...Tick) session {
 		for _, o := range report.Move {
 			if o.Accepted() {
 				s.moves++
+			}
+		}
+		for _, o := range report.Feed {
+			if o.Succeeded() && o.Input.Intent.Amount == 0 {
+				s.hunted++
 			}
 		}
 		released := map[PlayerID]bool{}
@@ -124,14 +139,14 @@ func restoreForTest(t *testing.T, cp Checkpoint) *World {
 	return w
 }
 
-// The G1 exit: a scripted session with joins, intents, releases, deaths and
-// re-joins replays from a checkpoint plus its records to the same hash at
+// The exit test of G1 and of G2's people: a scripted session with joins,
+// hunting, deaths, respawns and leaving replays from a checkpoint plus its records to the same hash at
 // every tick, from the start and from a checkpoint taken mid-session.
 func TestReplayReproducesSession(t *testing.T) {
 	w := sessionWorld(t)
 	s := playSession(t, w, 120, 0, 60)
-	if s.deaths == 0 || s.joins <= 3 || s.moves == 0 {
-		t.Fatalf("session too tame to test replay: %d deaths, %d accepted joins, %d accepted moves", s.deaths, s.joins, s.moves)
+	if s.deaths == 0 || s.joins <= 3 || s.moves == 0 || s.hunted == 0 {
+		t.Fatalf("session too tame to test replay: %d deaths, %d accepted joins, %d accepted moves, %d herbivores eaten", s.deaths, s.joins, s.moves, s.hunted)
 	}
 	for i, rec := range s.records {
 		if rec.Tick != Tick(i) {
@@ -170,7 +185,7 @@ func TestReplayDetectsBadLogs(t *testing.T) {
 			r[30].Hash[0] ^= 1
 			return r
 		}, ErrReplayDiverged, 30},
-		// A join for a new player takes a herbivore, which changes state.
+		// A join for a new player adds a person, which changes state.
 		{"tampered inputs", func() []TickRecord {
 			r := clone()
 			r[30].Inputs.Joins = append(append([]Join(nil), r[30].Inputs.Joins...), Join{Player: 99})

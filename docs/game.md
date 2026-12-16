@@ -2,7 +2,7 @@
 
 SimWorld has two tracks. The **engine** is everything [roadmap.md](roadmap.md) describes: atomic ticks, reproducible runs, checkpoints and replay, and a world partitioned across workers that matches a single process. The **game** is an MMO built on that engine. Its purpose is to learn the system design tradeoffs real-time multiplayer forces on you, such as latency against consistency, what each player gets sent, and how much progress a crash may lose.
 
-The direction is set (see [Vision and cap](#vision-and-cap)), but the detailed mechanics are not. The first version is picked to exercise the infrastructure: each player controls one creature in the live ecosystem. G1 is built; see [G1](#g1-two-players-in-one-world). In G1 that creature is a herbivore. Next, the player becomes a person who can gather and build; see [Next slice](#next-slice-a-person-who-builds).
+The direction is set (see [Vision and cap](#vision-and-cap)), but the detailed mechanics are not. The first version is picked to exercise the infrastructure: each player controls one creature in the live ecosystem. G1 is built; see [G1](#g1-two-players-in-one-world). In G1 that creature was a herbivore. Now it is a person (see [People](#people)), who will soon gather and build; see [Next slice](#next-slice-a-person-who-builds).
 
 ## Vision and cap
 
@@ -29,7 +29,7 @@ In progress; the plan and its status are in [g2-plan.md](g2-plan.md). The smalle
 
 It needs these engine changes, each through the engine's process (see [Boundaries](#boundaries)):
 
-- **A person kind.** A join spawns a person instead of assigning a free herbivore, so joining allocates an entity ID.
+- **A person kind.** Done; see [People](#people).
 - **A material and an inventory.** Something to gather, and state for what a person carries.
 - **Walls.** Structures that occupy cells and block movement for every creature.
 
@@ -65,7 +65,7 @@ What the engine needs to support this:
 - **Player-controlled creatures.** A new creature field records which player, if any, controls the creature. The behavior generator skips controlled creatures. Random streams are keyed by actor, so skipping one creature does not shift the draws of any other.
   - This is a state layout change. It needs the `hash.go` encoding plus a domain-tag version bump, `clone`, `validateState` and the checkpoint JSON. The golden hash changes because the layout changes, not the rules, and the commit should say so.
 - **External intents per tick.** The caller supplies player intents for tick T as data. Before any phase runs, the engine checks that each intent's actor exists, is alive and is controlled by the submitting player. It then merges the player intents with the generator's intents in actor-ID order. Duplicate intents and failed actions are then rejected by the resolvers, exactly as for AI intents. A rejected input is reported to the caller and does not fail the tick.
-- **Joins as inputs.** A join names no creature. The engine assigns the player a free herbivore by a seeded draw, so two players joining at once never contend for one. Leaving releases the creature back to the AI. Joins and releases are inputs applied at a tick boundary, just like intents. Taking over existing herbivores avoids spawning in the first version, so the game never allocates entity IDs. When a player's creature dies, the player joins again. (This describes G1. The [next slice](#next-slice-a-person-who-builds) spawns a person instead.)
+- **Joins as inputs.** A join names no creature. The engine assigns the player a free herbivore by a seeded draw, so two players joining at once never contend for one. Leaving releases the creature back to the AI. Joins and releases are inputs applied at a tick boundary, just like intents. Taking over existing herbivores avoids spawning in the first version, so the game never allocates entity IDs. When a player's creature dies, the player joins again. (This describes G1. Since G2 a join [places a new person](#people) and leaving removes it.)
 - **An input log.** Every tick's submitted external inputs (joins, releases, intents) are recorded, rejected ones included. A checkpoint plus the log from its tick onward must replay to the same hash at every tick. Unlike a `WithIntentGenerator` func, these inputs are plain data, so worlds with players can still be checkpointed.
 
 Late input is a game-layer decision. The game server collects inputs for tick T until a deadline, then calls the engine with whatever has arrived. A missing input means "no action". The engine never waits on a player.
@@ -236,7 +236,7 @@ The last column counts either kind, except in the last row, which counts herbivo
 - **The birth limit does most of the work.** On its own it takes 43% down to 24%. Spacing adds the rest, clears the dense knots (5% to 1% with five or more neighbors), and does it with more herbivores in the world.
 - **Arrivals have to outpace predators.** After a predator boom, herbivores arriving one per tick were eaten as they came, and one world stayed below its floor for 72 ticks.
 
-Three tests pin this: `TestDefaultWorldIsDeterministicInEveryMode` (sequential, parallel and distributed runs of this world match hash for hash after a checkpoint file), `TestDefaultWorldIsSparse` (at most 5% boxed in, 15% occupied and 25% of neighboring cells taken, over 600 ticks) and `TestDefaultWorldKeepsBothKinds` (neither kind ever absent, never below its floor for more than 50 ticks, over 1500 ticks).
+Three tests pin this: `TestDefaultWorldIsDeterministicInEveryMode` (sequential, parallel and distributed runs of this world match hash for hash after a checkpoint file), `TestDefaultWorldIsSparse` (at most 5% boxed in, 15% occupied and 28% of neighboring cells taken, trees included, over 600 ticks) and `TestDefaultWorldKeepsBothKinds` (neither kind ever absent, never below its floor for more than 50 ticks, over 1500 ticks).
 
 Still open: a player loses every contest for a cell to a creature with a lower ID (see [Where the tracks meet](#where-the-tracks-meet-player-intents)), which now matters less because contests are rarer.
 
@@ -246,7 +246,7 @@ The rules were tuned for populations, not for someone playing one animal. At 5 t
 
 - **Finer energy.** Energy is whole numbers and a step already cost the minimum of 1, so the game multiplies the engine's energy amounts by 10 (`EnergyScale`) instead of adding fractions.
 - **Being alive costs energy, walking a little more.** A herbivore pays 1 a tick, plus 1 for each step. A well-fed one (400) lasts 80 seconds sitting still or 40 walking, about 200 cells. Predators kept paying 10 a tick, as before in the new units (now 8), but their steps dropped from 10 to 1.
-- **Players do not die of old age** (`AgingRules.SpareControlled`, off by default in the engine). What kills a player should be something they could have avoided. A creature ages again once its player leaves.
+- **Players do not die of old age.** What kills a player should be something they could have avoided. (People do not age at all, so the rule this first needed, `AgingRules.SpareControlled`, is gone.)
 - **Births cost 300, not 100.** Cheaper walking feeds AI herbivores better, and at the old price their booms were bigger and denser.
 
 Averages over 3000 ticks on 64x64 worlds, sampled every 100. The settings were chosen on seeds 1-12 and checked on 13-24:
@@ -304,6 +304,23 @@ Averages over 3000 ticks on 64x64 worlds, sampled every 100. Neighboring cells t
 
 Trees hardly change the ecosystem. The cost is tighter worst moments: one sample on the checking seeds had 12% of herbivores boxed in, against 8% without trees.
 
+### People
+
+Players are people now, not borrowed herbivores (`Rules.People`, rules in [tick-semantics.md](tick-semantics.md#external-inputs)). You appear on a free cell with no predator within 6 cells, start with 300 energy and are full at 400. You eat plants, 30 at a bite, and herbivores, whole. Predators hunt you, herbivores run when you come within 2 cells, and you cannot fight back. When you die you start over somewhere else at the next tick. When you leave, your person is gone. Nobody gives birth any more.
+
+Scripted players on 64x64 worlds, seeds 1-12, 2000 ticks, four players at a time. All but the careless one run from predators within 4 cells. Runs vary a good deal, so read these as rough:
+
+| Player | Lives for | Killed by a predator | Herbivores eaten per 1000 ticks |
+| --- | --- | --- | --- |
+| Stands still | 137 ticks | 88% | 0 |
+| Eats plants, ignores predators | 104 ticks | 97% | 0 |
+| Eats plants, runs | 500-800 ticks | 77-89% | 0 |
+| Hunts, runs | about 1000 ticks | 96% | 8 |
+
+- **Predators are the danger, not hunger.** Someone who watches for them lives 2 to 3 minutes at 5 ticks a second, and someone who does not about 20 seconds. That is what a shelter is for.
+- **Hunting in the open works, which was not the plan.** Herbivores run as fast as people, but get caught at the world's edge, against each other, or between a person and a predator, and one that is already next to you cannot get away. A kill takes about 18 ticks of chasing (5 if herbivores ignore people, 27 if they run at 3 cells), and one meal fills you. So there is no need to build a pen yet. The numbers stay until the [playtest](g2-plan.md#what-the-playtest-should-answer).
+- **People feed predators.** Each new person brings 300 energy into the world. Predators went from 24 to about 30-37 with 4 players, and to 51 with 20. At 60 players herbivores also fell from 277 to 209.
+
 ## Later, roughly in order
 
 - **Interest management.** Done; see [Interest management](#interest-management). Next, if needed: a minimap on a slower update, and a bigger window for faster creatures.
@@ -317,4 +334,4 @@ Trees hardly change the ecosystem. The cost is tighter worst moments: one sample
 ## Open decisions
 
 - **Transport.** Decided for G1: standard library only, server-sent events for state and POST for input. One request per input costs more than a WebSocket frame, and SSE is one-way, but neither matters at G1's tick rates. Revisit with numbers from the bot load tests; a WebSocket dependency would still be confined to the game layer.
-- **What the game is, in detail.** The direction is set in [Vision and cap](#vision-and-cap). Decided: the player is a person, rungs 1 and 2 are tested together, gathering and walls come next, and quests wait until building works. Still open: where progression lives, how hunting and combat work, what the first material is, and what happens to a person when their player leaves or they die.
+- **What the game is, in detail.** The direction is set in [Vision and cap](#vision-and-cap). Decided: the player is a person, rungs 1 and 2 are tested together, gathering and walls come next, and quests wait until building works. Still open: where progression lives, how combat works, and whether hunting should be harder (see [People](#people)).

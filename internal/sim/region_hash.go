@@ -18,7 +18,7 @@ func (d Digest) String() string {
 
 // Domain tags. Bump a version whenever its layout changes.
 const (
-	regionTaskDomain = "simworld/region-task/v5"
+	regionTaskDomain = "simworld/region-task/v6"
 	intentsDomain    = "simworld/intents/v1"
 )
 
@@ -31,7 +31,8 @@ const (
 //	  InitialPlants i64, InitialHerbivores i64, InitialPredators i64, Seed u64
 //	rules: SenseRadius i32, FleeRadius i32, HerbivoreBite i64,
 //	  HerbivoreReproduceAt i64, PredatorReproduceAt i64, PredatorSatedAt i64,
-//	  HerbivoreSpacing i32, HerbivoreSatedAt i64, HerbivoreAlarmRadius i32
+//	  HerbivoreSpacing i32, HerbivoreSatedAt i64, HerbivoreAlarmRadius i32,
+//	  PersonFleeRadius i32
 //	input: Tick u64, Region.ID u32, Region.Bounds 4 x i32, Window 4 x i32,
 //	  len(Creatures) u64, each creature in the state hash layout,
 //	  len(Plants) u64, each plant in the state hash layout,
@@ -52,7 +53,7 @@ func HashRegionTask(config WorldConfig, rules BehaviorRules, in RegionInput) Dig
 	}
 	buf = appendI32(buf, rules.HerbivoreSpacing)
 	buf = binary.BigEndian.AppendUint64(buf, uint64(rules.HerbivoreSatedAt))
-	buf = appendI32(buf, rules.HerbivoreAlarmRadius)
+	buf = appendI32(buf, rules.HerbivoreAlarmRadius, rules.PersonFleeRadius)
 
 	buf = binary.BigEndian.AppendUint64(buf, uint64(in.Tick))
 	buf = binary.BigEndian.AppendUint32(buf, uint32(in.Region.ID))

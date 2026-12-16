@@ -488,9 +488,6 @@ func TestGeneratorsSkipControlledCreatures(t *testing.T) {
 	if len(controlled) != 2 {
 		t.Fatalf("expected an acting herbivore and predator at tick %d, controlled %d", state.Tick, len(controlled))
 	}
-	if err := validateState(config, state); err != nil {
-		t.Fatal(err)
-	}
 	want := withoutActors(base, controlled)
 	if equalIntents(want, base) {
 		t.Fatal("controlled creatures had no intents to remove")
@@ -646,5 +643,57 @@ func TestBehaviorAlarmSpreadsOneHerbivoreFar(t *testing.T) {
 	intents = generateForTest(t, behaviorConfig(), state, rules)
 	if len(movesOf(intents, 1)) != 0 || len(feedsOf(intents, 1)) != 1 {
 		t.Errorf("alarm off: %+v, want herbivore 1 to go on eating", intents)
+	}
+}
+
+// Herbivores run from a person within PersonFleeRadius and from nobody
+// farther; predators hunt people; neither raises or hears an alarm about one.
+func TestBehaviorTowardPeople(t *testing.T) {
+	config := stepConfig()
+	person := func(p Position) Creature {
+		c := personAt(p, 1)
+		c.ID = 9
+		return c
+	}
+	rules := DefaultBehaviorRules()
+	rules.HerbivoreAlarmRadius = 3
+	plants := []Plant{{ID: 20, Position: pos(5, 5), Energy: 10, Health: 1}}
+
+	for d, flees := range map[int32]bool{1: true, 2: true, 3: false} {
+		state := feedingState([]Creature{herbivore(1, pos(5, 5), 10), person(pos(5-d, 5))}, plants)
+		in := generateForTest(t, config, state, rules)
+		if flees && (len(in.Move) != 1 || in.Move[0].To.X != 6 || len(in.Feed) != 0) {
+			t.Errorf("person %d away: %+v, want a step away", d, in)
+		}
+		if !flees && (len(in.Move) != 0 || len(in.Feed) != 1) {
+			t.Errorf("person %d away: %+v, want it to graze on", d, in)
+		}
+	}
+	off := rules
+	off.PersonFleeRadius = 0
+	state := feedingState([]Creature{herbivore(1, pos(5, 5), 10), person(pos(4, 5))}, plants)
+	if in := generateForTest(t, config, state, off); len(in.Feed) != 1 {
+		t.Errorf("with the radius at 0: %+v, want it to graze", in)
+	}
+
+	// A herbivore between a person and a predator runs from both.
+	state = feedingState([]Creature{herbivore(1, pos(5, 5), 10), person(pos(4, 5)), predator(3, pos(7, 5), 50)}, nil)
+	if in := generateForTest(t, config, state, rules); len(in.Move) != 0 {
+		t.Errorf("caught between two threats: %+v, want it to stay: no neighbor is farther from both", in)
+	}
+
+	// A neighbor's fright of a person does not spread.
+	state = feedingState([]Creature{herbivore(1, pos(5, 5), 10), person(pos(3, 5)), herbivore(2, pos(6, 5), 10)},
+		append(plants, Plant{ID: 21, Position: pos(6, 5), Energy: 10, Health: 1}))
+	in := generateForTest(t, config, state, rules)
+	if len(in.Feed) != 1 || in.Feed[0].ActorID != 2 {
+		t.Errorf("next to a frightened herbivore: %+v, want creature 2 to graze", in)
+	}
+
+	// Predators go for the nearest prey, people included.
+	state = feedingState([]Creature{predator(3, pos(5, 5), 10), person(pos(5, 6)), herbivore(1, pos(5, 3), 10)}, nil)
+	in = generateForTest(t, config, state, rules)
+	if i := slices.IndexFunc(in.Feed, func(f FeedIntent) bool { return f.ActorID == 3 }); i < 0 || in.Feed[i].TargetID != 9 {
+		t.Errorf("predator beside a person: %+v, want it to eat them", in)
 	}
 }

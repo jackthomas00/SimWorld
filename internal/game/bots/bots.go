@@ -3,8 +3,9 @@
 // events API, with their own copy of the wire types, as any client would.
 //
 // Each bot joins, reads the event stream and keeps one input in flight:
-// after a tick it decides (eat if hungry and a plant is in reach, otherwise
-// step to a random free neighbor), sends the input, and waits for its
+// after a tick it decides (run from a predator it can see close by, else eat
+// if hungry and a herbivore or a plant is in reach, else step to a random free
+// neighbor), sends the input, and waits for its
 // outcome before deciding again. Optional one-way latency, with jitter, is
 // added to both directions.
 //
@@ -21,6 +22,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"math"
 	"math/rand/v2"
 	"net/http"
 	"slices"
@@ -199,8 +201,19 @@ type tickEvent struct {
 	Removed    []uint64    `json:"removed"`
 }
 
+// The creature kinds a bot cares about (sim.EntityKind).
+const (
+	kindHerbivore = 2
+	kindPredator  = 3
+)
+
+// wary is how near a predator may come before a bot runs: one step more than
+// predators see.
+const wary = 4
+
 type creature struct {
 	ID     uint64 `json:"id"`
+	Kind   uint8  `json:"kind"`
 	X      int32  `json:"x"`
 	Y      int32  `json:"y"`
 	Energy *int64 `json:"energy"`
@@ -526,8 +539,13 @@ func (b *bot) decide(ctx context.Context, tick uint64) {
 	}
 	me := &mine
 	taken := make(map[position]bool, len(b.creatures))
+	var predators []position
 	for _, c := range b.creatures {
-		taken[position{c.X, c.Y}] = true
+		at := position{c.X, c.Y}
+		taken[at] = true
+		if c.Kind == kindPredator && distance(at, position{me.X, me.Y}) <= wary {
+			predators = append(predators, at)
+		}
 	}
 	filled := make(map[position]bool, len(b.structures))
 	for _, s := range b.structures {
@@ -541,7 +559,13 @@ func (b *bot) decide(ctx context.Context, tick uint64) {
 
 	var input any
 	kind := ""
-	if *me.Energy < b.hungry {
+	if *me.Energy < b.hungry && len(predators) == 0 {
+		var prey uint64
+		for _, c := range b.creatures {
+			if c.Kind == kindHerbivore && abs(c.X-me.X) <= 1 && abs(c.Y-me.Y) <= 1 && open(c.X, c.Y) && (prey == 0 || c.ID < prey) {
+				prey = c.ID
+			}
+		}
 		var best *plant
 		for _, p := range b.plants {
 			if abs(p.X-me.X) <= 1 && abs(p.Y-me.Y) <= 1 && p.Energy != nil && *p.Energy > 0 && open(p.X, p.Y) &&
@@ -549,7 +573,10 @@ func (b *bot) decide(ctx context.Context, tick uint64) {
 				best = &p
 			}
 		}
-		if best != nil {
+		if prey != 0 {
+			kind = "feed"
+			input = map[string]any{"feed": map[string]any{"target": prey}}
+		} else if best != nil {
 			kind = "feed"
 			input = map[string]any{"feed": map[string]any{"target": best.ID, "amount": min(b.bite, *best.Energy)}}
 		}
@@ -566,6 +593,21 @@ func (b *bot) decide(ctx context.Context, tick uint64) {
 		}
 		if len(free) == 0 {
 			return // boxed in: try again next tick
+		}
+		if len(predators) > 0 {
+			// Keep only the cells farthest from the nearest predator.
+			safety := func(p position) int32 {
+				nearest := int32(math.MaxInt32)
+				for _, q := range predators {
+					nearest = min(nearest, distance(p, q))
+				}
+				return nearest
+			}
+			best := int32(0)
+			for _, p := range free {
+				best = max(best, safety(p))
+			}
+			free = slices.DeleteFunc(free, func(p position) bool { return safety(p) < best })
 		}
 		kind = "move"
 		input = map[string]any{"move": free[b.rng.IntN(len(free))]}
@@ -638,3 +680,5 @@ func (r Report) Summary() string {
 	}
 	return sb.String()
 }
+
+func distance(a, b position) int32 { return max(abs(a.X-b.X), abs(a.Y-b.Y)) }

@@ -75,12 +75,12 @@ func TestDefaultWorldIsDeterministicInEveryMode(t *testing.T) {
 // TestPlayerPace pins how long a player lasts without eating: one energy a
 // tick sitting still, twice that walking, and never dying of old age.
 func TestPlayerPace(t *testing.T) {
-	// lifetime plays the only creature in an otherwise empty world, for at
+	// lifetime plays a person in a world with no other creature, for at
 	// most limit ticks, and returns its energy when the player got it and
 	// the number of ticks it then lived.
 	lifetime := func(s WorldSettings, walk bool, limit int) (energy int64, lived int) {
 		t.Helper()
-		s.Herbivores, s.Predators, s.HerbivoreFloor, s.PredatorFloor = 1, 0, 0, 0
+		s.Herbivores, s.Predators, s.HerbivoreFloor, s.PredatorFloor = 0, 0, 0, 0
 		w, err := NewWorld(1, 32, s)
 		if err != nil {
 			t.Fatal(err)
@@ -122,7 +122,7 @@ func TestPlayerPace(t *testing.T) {
 	if energy, lived := lifetime(s, true, 2000); lived != int(energy+1)/2 {
 		t.Errorf("walking, %d energy lasted %d ticks, want %d", energy, lived, (energy+1)/2)
 	}
-	s.HerbivoreUpkeep = 0
+	s.PersonUpkeep = 0
 	if _, lived := lifetime(s, false, 1000); lived != 1000 {
 		t.Errorf("with no upkeep a player died after %d ticks; AI herbivores die of age at 400", lived)
 	}

@@ -60,7 +60,10 @@ func (w *World) step(inputs TickInputs) (TickReport, error) {
 	var report TickReport
 	var playerIntents Intents
 	if !inputs.empty() {
-		report, playerIntents = applyInputs(w.config, snapshot, &working, w.behavior, inputs)
+		var err error
+		if report, playerIntents, err = applyInputs(w.config, snapshot, &working, w.rules.People, inputs); err != nil {
+			return TickReport{}, fmt.Errorf("inputs: %w", err)
+		}
 	}
 
 	if err := applyAging(&working, w.rules.Aging); err != nil {
@@ -101,11 +104,9 @@ func (w *World) step(inputs TickInputs) (TickReport, error) {
 		return TickReport{}, fmt.Errorf("feeding: %w", err)
 	}
 	report.addFeeding(fed)
-	born, err := resolveReproduction(w.config, &working, intents.Reproduce, w.rules.Reproduction)
-	if err != nil {
+	if _, err := resolveReproduction(w.config, &working, intents.Reproduce, w.rules.Reproduction); err != nil {
 		return TickReport{}, fmt.Errorf("reproduction: %w", err)
 	}
-	report.addReproduction(born)
 
 	removeDead(&working)
 	working.Tick = w.state.Tick + 1

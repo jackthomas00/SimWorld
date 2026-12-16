@@ -82,7 +82,7 @@
   </div>
 
   <section>
-    <h2>Your herbivore</h2>
+    <h2>You</h2>
     <div class="big" id="energy">–</div>
     <div class="bar" id="energyBar"><div></div></div>
     <div class="muted" id="where" style="margin-top:6px">&nbsp;</div>
@@ -92,10 +92,10 @@
     <h2>Controls</h2>
     <div class="keys">
       <span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></span><span>move one cell; hold two for a diagonal (arrows work too)</span>
-      <span><kbd>Space</kbd></span><span>eat the best plant within reach</span>
-      <span><kbd>R</kbd></span><span>give birth next to you<span id="birthCost"></span></span>
+      <span><kbd>Space</kbd></span><span>eat what is in reach: a herbivore, or else the best plant</span>
     </div>
     <p class="muted" style="margin:8px 0 0">The world ticks a few times a second. Whatever you press before a tick goes into it, and the last move before the tick wins. <span id="costs"></span></p>
+    <p class="muted" style="margin:8px 0 0">Herbivores run from you, so corner them. Red predators hunt you, and you can't fight back: keep away.</p>
   </section>
 
   <section>
@@ -123,6 +123,7 @@ const PALETTE = {
   S: "#5b7a2e", g: "#7cc25a", G: "#3f8f3a", F: "#f3d34a", f: "#e98ab0",
   B: "#d9a441", b: "#b57f2a", W: "#fff6e0", K: "#2b2a26",
   L: "#4f8a4a", l: "#2f6136", D: "#6b4a2b", d: "#4a3220", N: "#b98a56",
+  H: "#5a3a22", s: "#e3b184", C: "#3f74b8", c: "#2f5a92", J: "#474b57",
   P: "#c0483b", p: "#8e2f27", Y: "#ffd23f", T: "#ffffff",
 };
 const SPRITES = {
@@ -132,6 +133,7 @@ const SPRITES = {
   tree:       ["..lLLl..", ".lLLLLl.", "lLLLlLLl", "lLlLLLLl", ".lLLlLl.", "..lDDl..", "...Dd...", "..dDDd.."],
   wall:       ["DNNDDNND", "DNNDDNND", "dddddddd", "NDDNNDDN", "NDDNNDDN", "dddddddd", "DNNDDNND", "DNNDDNND"],
   herbivore:  [".b....b.", ".Bb..bB.", ".BBBBBB.", "BBKBBBKB", "BBBBBBBB", "BWWWKWWB", ".BWWWWB.", ".b....b."],
+  person:     ["..HHHH..", "..HHHHH.", "..ssKsK.", "..sssss.", ".cCCCC..", ".sCCCCs.", "..JJJJ..", "..J..J.."],
   predator:   ["p......p", "Pp....pP", "PPPPPPPP", "PYKPPYKP", "PPPPPPPP", "pPTpTpPp", ".pPPPPp.", ".p....p."],
 };
 function buildSprite(rows, flip) {
@@ -157,7 +159,7 @@ const structureSprite = (s) => s.kind === STRUCTURE_WALL ? SPR.wall : SPR.tree;
 const plantSprite = (p) => [SPR.plantSmall, SPR.plantMid, SPR.plantBig][stageOf(p)];
 
 // ---------- Game API ----------
-const KIND_PREDATOR = 3; // sim.EntityKind
+const KIND_HERBIVORE = 2, KIND_PREDATOR = 3, KIND_PERSON = 4; // sim.EntityKind
 const STRUCTURE_WALL = 2; // sim.StructureKind
 const TOKEN_KEY = "simworld-game-token"; // sessionStorage: one session per tab, kept across reloads
 
@@ -173,7 +175,7 @@ let structures = new Map();    // id -> tree or wall
 let facing = new Map();        // id -> {x, flip}
 let queuedMove = null;         // where we asked to move this tick
 let es = null;
-let hadCreature = false;
+let lastEnergy = 0;             // your energy when last seen, to say what killed you
 
 const $ = (id) => document.getElementById(id);
 const grid = $("grid"), gctx = grid.getContext("2d");
@@ -204,14 +206,13 @@ async function ensureSession() {
   token = data.token;
   me = { player: data.player, creature: 0 };
   sessionStorage.setItem(TOKEN_KEY, token);
-  note(`Joined as player ${me.player}. You get a herbivore at the next tick.`);
+  note(`Joined as player ${me.player}. You appear at the next tick.`);
 }
 
 async function loadRules() {
   const { status, data } = await call("GET", "/game/rules");
   if (status !== 200) throw new Error("rules failed: " + status);
   rules = data;
-  $("birthCost").textContent = ` (costs ${rules.birthCost} energy)`;
   $("costs").textContent = `Staying alive costs ${rules.upkeep} energy a tick, and each step ${rules.stepCost}${rules.upkeep ? " more" : ""}.`;
 }
 
@@ -288,22 +289,18 @@ const PLAIN = {
   "target already depleted or consumed": "something else ate it first",
   "plant has less energy than requested": "something else ate some of it first",
   "unknown target": "it is gone",
-  "target out of reach": "out of reach",
+  "target out of reach": "it got out of reach",
   "dead actor": "you died first",
-  "dead parent": "you died first",
-  "offspring cell occupied": "the cell for the newborn was taken",
-  "lost offspring cell conflict": "another newborn took the cell first",
-  "offspring cell not adjacent to parent": "the cell for the newborn is out of reach",
   "already full": "you are full",
   "destination is not adjacent": "you can only move one cell",
 };
 function onYou(y) {
   me.player = y.player;
+  if (me.creature && !y.creature) note(lastEnergy <= rules.upkeep + rules.stepCost ? "You starved." : "A predator ate you.", true, y.tick);
   me.creature = y.creature || 0;
-  if (me.creature) hadCreature = true;
   for (const o of y.outcomes || []) {
-    if (o.input === "join" && o.accepted) note(`You control herbivore #${me.creature}.`);
-    else if (o.input === "release" && o.accepted) note("You let go of your herbivore.");
+    if (o.input === "join" && o.accepted) note(lastEnergy ? "You start over as a new person, somewhere else." : "You are in the world. Find food, and watch for predators.");
+    else if (o.input === "release" && o.accepted) note("You left the world.");
     else if (!o.accepted) note(`${o.input}: ${PLAIN[o.result] || o.result}`, true, y.tick);
   }
   updatePanel();
@@ -347,38 +344,22 @@ function move(dx, dy) {
 
 // Feeding is checked after movement, so reach is measured from where the
 // creature will be once any queued move lands.
+// A herbivore is eaten whole, so one in reach beats any plant.
 function eat() {
   const c = myCreature();
   if (!c) return;
   if (c.energy >= rules.full) { note("You are full.", true); return; }
   const from = queuedMove || c;
-  let best = null;
   const filled = filledCells();
+  const prey = [...creatures.values()].find((o) => o.kind === KIND_HERBIVORE && Math.abs(o.x - from.x) <= 1 && Math.abs(o.y - from.y) <= 1 && !cornerClosed(from, o.x, o.y, filled));
+  if (prey) { send({ feed: { target: prey.id, amount: 0 } }); return; }
+  let best = null;
   for (const p of plants.values()) {
     if (cornerClosed(from, p.x, p.y, filled)) continue;
     if (Math.abs(p.x - from.x) <= 1 && Math.abs(p.y - from.y) <= 1 && p.energy > 0 && (!best || p.energy > best.energy)) best = p;
   }
   if (!best) { note("Nothing to eat within reach.", true); return; }
   send({ feed: { target: best.id, amount: Math.min(rules.bite, best.energy) } });
-}
-
-function reproduce() {
-  const c = myCreature();
-  if (!c) return;
-  if (c.energy <= rules.birthCost) { note(`Not enough energy to give birth (needs more than ${rules.birthCost}).`, true); return; }
-  // Births are checked after movement, so count neighbours where the
-  // creature will be once any queued move lands.
-  const at = queuedMove || c;
-  const neighbours = [...creatures.values()].filter((o) => o.id !== c.id && Math.max(Math.abs(o.x - at.x), Math.abs(o.y - at.y)) === 1).length;
-  if (rules.crowdLimit && neighbours >= rules.crowdLimit) { note(`Too crowded to give birth: ${neighbours} neighbour${neighbours === 1 ? "" : "s"} (${rules.crowdLimit === 1 ? "you must be alone" : "needs fewer than " + rules.crowdLimit}).`, true); return; }
-  const taken = new Set([...creatures.values(), ...structures.values()].map((o) => o.x + "," + o.y));
-  const filled = filledCells();
-  if (queuedMove) taken.add(queuedMove.x + "," + queuedMove.y);
-  for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, 1], [1, -1], [-1, -1]]) {
-    const x = at.x + dx, y = at.y + dy;
-    if (inWorld(x, y) && !taken.has(x + "," + y) && !cornerClosed(at, x, y, filled)) { send({ reproduce: { x, y } }); return; }
-  }
-  note("No free cell next to you.", true);
 }
 
 const held = new Set();
@@ -396,7 +377,6 @@ window.addEventListener("keydown", (ev) => {
     for (const k of held) { dx += DIRS[k][0]; dy += DIRS[k][1]; }
     move(Math.sign(dx), Math.sign(dy));
   } else if (key === " ") { ev.preventDefault(); if (!ev.repeat) eat(); }
-  else if (key === "r") { if (!ev.repeat) reproduce(); }
 });
 window.addEventListener("keyup", (ev) => held.delete(ev.key.length === 1 ? ev.key.toLowerCase() : ev.key));
 window.addEventListener("blur", () => held.clear());
@@ -407,7 +387,6 @@ $("leave").onclick = async () => {
     $("leave").textContent = "Leave";
     token = null;
     sessionStorage.removeItem(TOKEN_KEY);
-    hadCreature = false;
     connect();
     return;
   }
@@ -537,7 +516,7 @@ function updateCamera(now, dt) {
 }
 
 function drawCreatureSprite(c, x, y, flip, alpha, hop) {
-  const base = c.kind === KIND_PREDATOR ? "predator" : "herbivore";
+  const base = c.kind === KIND_PREDATOR ? "predator" : c.kind === KIND_PERSON ? "person" : "herbivore";
   const pad = cell >= 8 ? Math.round(cell / 10) : 0, size = cell - pad * 2;
   // Shadow on the ground; it shrinks a little while the creature is in the air.
   gctx.globalAlpha = alpha * 0.22;
@@ -667,16 +646,17 @@ function updatePanel() {
   $("tick").textContent = world.tick;
   const c = myCreature();
   if (c) {
+    lastEnergy = c.energy;
     $("energy").textContent = `${c.energy} energy`;
     $("energyBar").firstElementChild.style.width = Math.min(100, (100 * c.energy) / rules.full) + "%";
     $("energyBar").classList.toggle("low", c.energy < rules.full / 5);
-    $("where").textContent = `herbivore #${c.id} at (${c.x}, ${c.y})`;
+    $("where").textContent = `at (${c.x}, ${c.y})`;
     banner("");
   } else {
     $("energy").textContent = "–";
     $("energyBar").firstElementChild.style.width = "0";
     $("where").innerHTML = "&nbsp;";
-    if (token && es) banner(hadCreature ? "Your herbivore died. Waiting for a free one…" : "Waiting for a free herbivore…");
+    if (token && es) banner("Finding you a place in the world…");
   }
   // Only players inside your window are known, and only your own energy.
   const players = [...creatures.values()].filter((x) => x.controller).sort((a, b) => a.controller - b.controller);

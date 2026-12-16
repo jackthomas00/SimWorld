@@ -26,7 +26,7 @@ import (
 
 // Format is the file format version. Bump it whenever a line changes shape or
 // a type it embeds changes its JSON encoding.
-const Format = 1
+const Format = 2
 
 var (
 	ErrFormat = errors.New("unsupported input log format")

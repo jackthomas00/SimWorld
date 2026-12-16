@@ -1,6 +1,6 @@
 # G2 plan: a person who builds
 
-Status: steps 1 to 3 are done. This is the plan for the next slice in [game.md](game.md#next-slice-a-person-who-builds). Every number here is a starting value to be tuned in playtests.
+Status: steps 1 to 4 are done. This is the plan for the next slice in [game.md](game.md#next-slice-a-person-who-builds). Every number here is a starting value to be tuned in playtests.
 
 **The goal.** You spawn as a person, take wood from trees, and build walls that block everything. Shelters, pens and traps should all work without any of them being a feature.
 
@@ -13,7 +13,7 @@ Status: steps 1 to 3 are done. This is the plan for the next slice in [game.md](
 | Building | One kind of wall, 2 wood, on a neighboring cell. A person carries at most 10 wood. | Four walls close a shelter (see [Corners](#corners)), so one full load is enough. |
 | Taking walls down | The same action as gathering: taking the last wood from a wall removes it | No separate demolish action, and nobody can be walled in for good. Anyone can take down any wall until ownership arrives on rung 3. |
 | Hunting | Eat a neighboring herbivore in one action, as predators do | It reuses the feeding phase. There is no health or weapon system yet. |
-| Herbivores and people | Herbivores flee people within 2 cells | Chasing in the open then rarely works, but you can drive a herd against a wall. Hunting becomes a reason to build. |
+| Herbivores and people | Herbivores flee people within 2 cells | The plan was that chasing in the open rarely works, so hunting becomes a reason to build. Step 4 measured otherwise: it works, only more slowly. Step 7 decides what to do about it. |
 | Predators and people | Predators hunt people as they hunt herbivores. People cannot fight back yet. | It makes walls matter. Fighting comes later, as its own decision. |
 | People and people | No direct harm | The fairness of player fights stays an open decision. |
 | Dying | You respawn at once elsewhere and lose the wood you carried. Walls stay. | Death costs something, but not what you built. |
@@ -56,7 +56,7 @@ Work is the first thing two players will contest directly: the last wood in a tr
 | Trees | Placed at the start, then a floor with a few new trees per tick, like immigration. Off by default. |
 | Intent generator | Reads structures and the corner rule, and has a radius at which herbivores fear people |
 | Distributed workers | Region inputs carry structures: region task hash v5, worker protocol 5 (step 2 took version 4 of both for `Wood`). The halo must also cover the fear radius. |
-| Inputs | Gather and build inputs, input log format 2. Old recordings no longer replay. |
+| Inputs | Gather and build inputs, input log format 3. (Step 4 took format 2, and checkpoint format 4, for joins that place people.) Old recordings no longer replay. |
 
 `DefaultRules` worlds have no people and no structures, so their simulation results must not change. The golden hash moves once, for the layout.
 
@@ -70,14 +70,14 @@ One commit each. The game stays playable after every step.
    - *Exit:* the golden hash moves for the layout only. Checkpoint, replay and rollback tests cover structures. Met: the old layout still gives the old golden hash, and `structure_test.go` and `TestEncodePreservesStructures` cover the rest.
 3. **Structures block.** Done. The corner rule in every phase and in the generator, structures in region inputs, and trees in the game world. Sending structures to players and drawing them moved here from step 6, since trees nobody can see would be invisible walls.
    - *Exit:* sequential, parallel and distributed runs match hash for hash in a world full of trees and walls. A creature enclosed by four walls never leaves and cannot be eaten from outside. The sparse-world tests still pass with trees. Met: `blocking_test.go` covers the rules, the shelter and the generators, and `TestDistributedAmongStructuresMatchesSequential` the workers. Trees now count as taken cells in the sparse-world test, so its limit on those went from 25% to 28%; game.md has the numbers.
-4. **People replace player herbivores**: spawning, removal on leaving, diet, being hunted and being feared. Includes a person sprite and new client texts.
-   - *Exit:* a scripted session with joins, hunting, a death, a respawn and a leave replays to the same hash at every tick, including from a mid-session checkpoint.
+4. **People replace player herbivores.** Done: spawning, removal on leaving, diet, being hunted and being feared, with a person sprite and new client texts. Space already eats a herbivore in reach, since hunting needs it.
+   - *Exit:* a scripted session with joins, hunting, a death, a respawn and a leave replays to the same hash at every tick, including from a mid-session checkpoint. Met: `TestReplayReproducesSession`. [game.md](game.md#people) has what playing a person is like in numbers.
 5. **Gather and build**: the work phase, its inputs and the drawn tie-break.
    - *Exit:* a session that gathers, builds and takes down walls replays the same way. Two people who repeatedly contest a cell each win a fair share. Wood is conserved: every unit that leaves a tree or wall ends up with a person, in a wall, or lost by a documented rule.
 6. **Server and client.**
-   - Click a neighboring tree or wall to take wood, and an empty cell to build. Space eats the best food in reach, including a herbivore. The panel shows your wood.
+   - Click a neighboring tree or wall to take wood, and an empty cell to build. The panel shows your wood.
    - Bots gather and build, so load tests cover the new inputs.
-   - *Exit:* two browser tabs each build a shelter and see the other's walls. Bytes per player per tick are measured against the 0.96 KB baseline at 1000 bots.
+   - *Exit:* two browser tabs each build a shelter and see the other's walls. Bytes per player per tick are measured against step 4's baseline at 1000 bots, 1.9 KB. The earlier 0.96 KB was with most bots sharing a few hundred herbivores; people add to the population, and 1000 of them fill a quarter of a 64x64 world.
 7. **Playtest and tune**, with the results written up in game.md.
 
 ## What the playtest should answer
@@ -85,6 +85,7 @@ One commit each. The game stays playable after every step.
 - Do you build a second thing without being told to?
 - Is a shelter worth its wood, and do you have a reason to leave it?
 - Can you pen herbivores or trap a predator using only walls?
+- Is hunting too easy? Simulated hunters need about 18 ticks of chasing per herbivore, for a meal worth ten times what the chase costs.
 - Is food alone too easy? A person with a plant inside a sealed shelter may be able to live there forever.
 - Do trees and walls break the population limits, or starve predators at pens?
 

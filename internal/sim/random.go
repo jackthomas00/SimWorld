@@ -9,10 +9,12 @@ const (
 	DecisionKindPlantSeeding       DecisionKind = 4
 	DecisionKindPlantSprouting     DecisionKind = 5
 	DecisionKindInitialPlacement   DecisionKind = 6
-	DecisionKindJoinAssignment     DecisionKind = 7
-	DecisionKindFertility          DecisionKind = 8
-	DecisionKindImmigration        DecisionKind = 9
-	DecisionKindTreeGrowth         DecisionKind = 10
+	// 7 was the draw that assigned a joining player a herbivore. Do not
+	// reuse it.
+	DecisionKindFertility   DecisionKind = 8
+	DecisionKindImmigration DecisionKind = 9
+	DecisionKindTreeGrowth  DecisionKind = 10
+	DecisionKindPersonSpawn DecisionKind = 11
 )
 
 const pcgMultiplier uint64 = 6364136223846793005

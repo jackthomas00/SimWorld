@@ -2,7 +2,7 @@
 
 SimWorld is a deterministic ecosystem simulator in Go (plants, herbivores, predators on a grid). The ecosystem is only the workload. The real goals are atomic ticks, reproducible runs, checkpoints and replay, and eventually a world partitioned across workers that gives the same results as a single process.
 
-There are two tracks: the **engine** (everything above, tracked in the roadmap) and a **game**, an MMO built on the engine to learn real-time multiplayer system design. The game track is planned in [docs/game.md](docs/game.md). G1, the first slice, is built: the engine side (creature controllers, player inputs, an input log with replay), the game server and its browser client.
+There are two tracks: the **engine** (everything above, tracked in the roadmap) and a **game**, an MMO built on the engine to learn real-time multiplayer system design. The game track is planned in [docs/game.md](docs/game.md). G1, the first slice, is built: the engine side (creature controllers, player inputs, an input log with replay), the game server and its browser client. G2, people who gather and build, is in progress; see [docs/g2-plan.md](docs/g2-plan.md).
 
 ## Commands
 
@@ -46,6 +46,7 @@ Code:
 | `transition.go` | `World.Step` / `World.StepWith`: the tick pipeline and commit |
 | `replay.go` | `TickRecord`, `World.StepRecorded`, `Replay`: a checkpoint plus the record of every tick's inputs reproduces a run with players |
 | `inputs.go` | external (player) inputs: joins, releases, player intents, their checks against S_t, `TickReport`, and the merge with generated intents |
+| `people.go` | `PersonRules`, and where joining players' people are placed |
 | `environment.go` | aging, plant growth, seeding and sprouting, metabolism |
 | `fertility.go` | optional fertility map derived from the seed: limits where plants are placed; not state, so neither hashed nor saved |
 | `immigration.go` | optional population floors: creatures arrive while their kind is below its floor |
