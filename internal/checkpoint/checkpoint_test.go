@@ -137,6 +137,41 @@ func TestEncodePreservesController(t *testing.T) {
 	}
 }
 
+// Structures and carried wood survive a round trip, in ID-slice order.
+func TestEncodePreservesStructures(t *testing.T) {
+	config := sim.WorldConfig{Width: 8, Height: 8, RegionWidth: 8, RegionHeight: 8}
+	// Only reproduction, whose rules must be valid: nothing keeps plants off
+	// structures yet.
+	w := sim.NewWorld("built", config, sim.WithRules(sim.Rules{Reproduction: sim.DefaultRules().Reproduction}))
+	w.AddCreature(sim.Creature{Kind: sim.KindHerbivore, Position: sim.Position{X: 1, Y: 1}, Energy: 5, Health: 1, Wood: 3})
+	w.AddPlant(sim.Plant{Position: sim.Position{X: 6, Y: 6}, Energy: 5, Health: 1})
+	w.AddStructure(sim.Structure{ID: 9, Kind: sim.StructureWall, Position: sim.Position{X: 2, Y: 1}, Wood: 2, Version: 4})
+	w.AddStructure(sim.Structure{ID: 5, Kind: sim.StructureTree, Position: sim.Position{X: 4, Y: 4}, Wood: 10})
+	step(t, w, 1)
+	want := checkpointOf(t, w)
+
+	var buf bytes.Buffer
+	if err := Encode(&buf, want); err != nil {
+		t.Fatalf("Encode: %v", err)
+	}
+	got, err := Decode(&buf)
+	if err != nil {
+		t.Fatalf("Decode: %v", err)
+	}
+	if !reflect.DeepEqual(got.State, want.State) {
+		t.Fatalf("state changed across encoding:\n got %+v\nwant %+v", got.State, want.State)
+	}
+	restored, err := sim.Restore(got)
+	if err != nil {
+		t.Fatalf("Restore: %v", err)
+	}
+	step(t, w, 3)
+	step(t, restored, 3)
+	if restored.StateHash() != w.StateHash() {
+		t.Fatal("restored world diverged")
+	}
+}
+
 func TestLoadWithoutBehavior(t *testing.T) {
 	config := sim.WorldConfig{Width: 4, Height: 4, RegionWidth: 4, RegionHeight: 4}
 	cp := checkpointOf(t, sim.NewWorld("empty", config))
@@ -187,9 +222,14 @@ func TestDecodeRejectsCorruptFiles(t *testing.T) {
 		{"tampered tick", encoded(t, func(f *file) { f.Tick++ }), ErrHashMismatch.Error()},
 		{"reordered plants", encoded(t, func(f *file) { f.Plants[0], f.Plants[1] = f.Plants[1], f.Plants[0] }), ErrHashMismatch.Error()},
 		{"tampered controller", encoded(t, func(f *file) { f.Creatures[0].Controller++ }), ErrHashMismatch.Error()},
+		{"tampered wood", encoded(t, func(f *file) { f.Creatures[0].Wood++ }), ErrHashMismatch.Error()},
+		{"added structure", encoded(t, func(f *file) {
+			f.Structures = append(f.Structures, sim.Structure{ID: f.NextEntity, Kind: sim.StructureTree, Wood: 1})
+		}), ErrHashMismatch.Error()},
 		{"future format", encoded(t, func(f *file) { f.Format = Format + 1 }), ErrFormat.Error()},
-		// Format 1 predates Controller and its hash layout; it is not migrated.
+		// Older formats have older hash layouts; they are not migrated.
 		{"format 1", encoded(t, func(f *file) { f.Format = 1 }), ErrFormat.Error()},
+		{"format 2", encoded(t, func(f *file) { f.Format = 2 }), ErrFormat.Error()},
 		{"unknown field", append(bytes.TrimSuffix(encoded(t, func(*file) {}), []byte("}")), []byte(`,"extra":1}`)...), "unknown field"},
 		{"trailing data", append(encoded(t, func(*file) {}), []byte(` {}`)...), "unexpected data"},
 		{"truncated", encoded(t, func(*file) {})[:100], "decode checkpoint"},

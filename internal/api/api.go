@@ -132,6 +132,8 @@ type stateJSON struct {
 	NextEntity sim.EntityID   `json:"next_entity"`
 	Creatures  []sim.Creature `json:"creatures"`
 	Plants     []sim.Plant    `json:"plants"`
+	// Structures are the world's trees and walls.
+	Structures []sim.Structure `json:"structures"`
 }
 
 type energyJSON struct {
@@ -390,12 +392,16 @@ func (s *Server) getState(w http.ResponseWriter, r *http.Request, runner *schedu
 		NextEntity: state.NextEntity,
 		Creatures:  make([]sim.Creature, 0, len(state.CreatureIDs)),
 		Plants:     make([]sim.Plant, 0, len(state.PlantIDs)),
+		Structures: make([]sim.Structure, 0, len(state.StructureIDs)),
 	}
 	for _, id := range state.CreatureIDs {
 		out.Creatures = append(out.Creatures, state.Creatures[id])
 	}
 	for _, id := range state.PlantIDs {
 		out.Plants = append(out.Plants, state.Plants[id])
+	}
+	for _, id := range state.StructureIDs {
+		out.Structures = append(out.Structures, state.Structures[id])
 	}
 	writeJSON(w, http.StatusOK, out)
 }

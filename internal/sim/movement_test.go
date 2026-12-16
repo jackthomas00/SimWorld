@@ -15,6 +15,7 @@ func movementState(energy int64, creatures map[EntityID]Position) WorldState {
 	state := WorldState{
 		Creatures:  make(map[EntityID]Creature, len(creatures)),
 		Plants:     make(map[EntityID]Plant),
+		Structures: make(map[EntityID]Structure),
 		NextEntity: 1,
 	}
 	for id, pos := range creatures {

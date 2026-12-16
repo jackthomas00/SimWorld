@@ -33,6 +33,9 @@ type WorldState struct {
 	Creatures   map[EntityID]Creature
 	PlantIDs    []EntityID
 	Plants      map[EntityID]Plant
+	// Structures are trees and walls.
+	StructureIDs []EntityID
+	Structures   map[EntityID]Structure
 
 	NextEntity EntityID
 }
@@ -128,6 +131,7 @@ func NewWorld(id string, config WorldConfig, opts ...WorldOption) *World {
 		state: WorldState{
 			Creatures:  make(map[EntityID]Creature),
 			Plants:     make(map[EntityID]Plant),
+			Structures: make(map[EntityID]Structure),
 			NextEntity: 1,
 		},
 	}
@@ -219,6 +223,27 @@ func (w *World) AddPlant(plant Plant) EntityID {
 	return plant.ID
 }
 
+// AddStructure adds a structure, assigning an ID if it has none. Like
+// AddCreature it does not validate: an invalid structure makes the next tick
+// fail at commit.
+func (w *World) AddStructure(structure Structure) EntityID {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+
+	if structure.ID == 0 {
+		structure.ID = w.nextEntityID()
+	} else if structure.ID >= w.state.NextEntity {
+		w.state.NextEntity = structure.ID + 1
+	}
+
+	w.ensureEntityStores()
+	if _, exists := w.state.Structures[structure.ID]; !exists {
+		w.state.StructureIDs = append(w.state.StructureIDs, structure.ID)
+	}
+	w.state.Structures[structure.ID] = structure
+	return structure.ID
+}
+
 func (w *World) Creature(id EntityID) (Creature, bool) {
 	w.mu.RLock()
 	defer w.mu.RUnlock()
@@ -233,6 +258,14 @@ func (w *World) Plant(id EntityID) (Plant, bool) {
 
 	plant, exists := w.state.Plants[id]
 	return plant, exists
+}
+
+func (w *World) Structure(id EntityID) (Structure, bool) {
+	w.mu.RLock()
+	defer w.mu.RUnlock()
+
+	structure, exists := w.state.Structures[id]
+	return structure, exists
 }
 
 func (w *World) CreatureList() []Creature {
@@ -263,6 +296,20 @@ func (w *World) PlantList() []Plant {
 	return plants
 }
 
+func (w *World) StructureList() []Structure {
+	w.mu.RLock()
+	defer w.mu.RUnlock()
+
+	structures := make([]Structure, 0, len(w.state.StructureIDs))
+	for _, id := range w.state.StructureIDs {
+		structure, exists := w.state.Structures[id]
+		if exists {
+			structures = append(structures, structure)
+		}
+	}
+	return structures
+}
+
 func (w *World) nextEntityID() EntityID {
 	if w.state.NextEntity == 0 {
 		w.state.NextEntity = 1
@@ -280,6 +327,9 @@ func (w *World) ensureEntityStores() {
 	if w.state.Plants == nil {
 		w.state.Plants = make(map[EntityID]Plant)
 	}
+	if w.state.Structures == nil {
+		w.state.Structures = make(map[EntityID]Structure)
+	}
 }
 
 func (s WorldState) clone() WorldState {
@@ -290,6 +340,9 @@ func (s WorldState) clone() WorldState {
 		Plants:      make(map[EntityID]Plant, len(s.Plants)),
 		CreatureIDs: append([]EntityID(nil), s.CreatureIDs...),
 		PlantIDs:    append([]EntityID(nil), s.PlantIDs...),
+
+		StructureIDs: append([]EntityID(nil), s.StructureIDs...),
+		Structures:   make(map[EntityID]Structure, len(s.Structures)),
 	}
 
 	for id, creature := range s.Creatures {
@@ -298,6 +351,10 @@ func (s WorldState) clone() WorldState {
 
 	for id, plant := range s.Plants {
 		next.Plants[id] = plant
+	}
+
+	for id, structure := range s.Structures {
+		next.Structures[id] = structure
 	}
 
 	return next

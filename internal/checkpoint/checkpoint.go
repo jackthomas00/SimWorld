@@ -20,7 +20,7 @@ import (
 
 // Format is the file format version. Bump it whenever file changes shape or a
 // type it embeds changes its JSON encoding.
-const Format = 2
+const Format = 3
 
 var (
 	ErrFormat       = errors.New("unsupported checkpoint format")
@@ -44,6 +44,7 @@ type file struct {
 	NextEntity sim.EntityID       `json:"next_entity"`
 	Creatures  []sim.Creature     `json:"creatures"`
 	Plants     []sim.Plant        `json:"plants"`
+	Structures []sim.Structure    `json:"structures"`
 }
 
 // Encode writes cp to w.
@@ -60,6 +61,7 @@ func Encode(w io.Writer, cp sim.Checkpoint) error {
 		NextEntity: state.NextEntity,
 		Creatures:  make([]sim.Creature, 0, len(state.CreatureIDs)),
 		Plants:     make([]sim.Plant, 0, len(state.PlantIDs)),
+		Structures: make([]sim.Structure, 0, len(state.StructureIDs)),
 	}
 	for _, id := range state.CreatureIDs {
 		c, ok := state.Creatures[id]
@@ -74,6 +76,13 @@ func Encode(w io.Writer, cp sim.Checkpoint) error {
 			return fmt.Errorf("plant %d is in the ID slice but not the map", id)
 		}
 		f.Plants = append(f.Plants, p)
+	}
+	for _, id := range state.StructureIDs {
+		st, ok := state.Structures[id]
+		if !ok {
+			return fmt.Errorf("structure %d is in the ID slice but not the map", id)
+		}
+		f.Structures = append(f.Structures, st)
 	}
 	return json.NewEncoder(w).Encode(f)
 }
@@ -101,6 +110,9 @@ func Decode(r io.Reader) (sim.Checkpoint, error) {
 		Creatures:   make(map[sim.EntityID]sim.Creature, len(f.Creatures)),
 		PlantIDs:    make([]sim.EntityID, 0, len(f.Plants)),
 		Plants:      make(map[sim.EntityID]sim.Plant, len(f.Plants)),
+
+		// StructureIDs stays nil without structures, as in a live world.
+		Structures: make(map[sim.EntityID]sim.Structure, len(f.Structures)),
 	}
 	// Duplicate IDs collapse in the map but stay in the slice, where
 	// sim.Restore's validation rejects them.
@@ -111,6 +123,10 @@ func Decode(r io.Reader) (sim.Checkpoint, error) {
 	for _, p := range f.Plants {
 		state.PlantIDs = append(state.PlantIDs, p.ID)
 		state.Plants[p.ID] = p
+	}
+	for _, st := range f.Structures {
+		state.StructureIDs = append(state.StructureIDs, st.ID)
+		state.Structures[st.ID] = st
 	}
 	if got := state.Hash().String(); got != f.Hash {
 		return sim.Checkpoint{}, fmt.Errorf("%w: stored %s, computed %s", ErrHashMismatch, f.Hash, got)

@@ -1,6 +1,9 @@
 package sim
 
-import "errors"
+import (
+	"errors"
+	"fmt"
+)
 
 type EntityKind uint8
 
@@ -36,6 +39,9 @@ type Creature struct {
 	Age    uint32 `json:"age"`
 	Health int32  `json:"health"`
 
+	// Wood is how much wood the creature carries. It is never negative.
+	Wood int64 `json:"wood"`
+
 	// Incremented whenever this creature's committed state changes.
 	Version uint64 `json:"version"`
 }
@@ -49,6 +55,41 @@ type Plant struct {
 	Health int32  `json:"health"`
 
 	// Incremented whenever this plant's committed state changes.
+	Version uint64 `json:"version"`
+}
+
+// StructureKind says what a structure is. It is separate from EntityKind,
+// which covers living things.
+type StructureKind uint8
+
+const (
+	StructureTree StructureKind = iota + 1
+	StructureWall
+)
+
+func (k StructureKind) String() string {
+	switch k {
+	case StructureTree:
+		return "tree"
+	case StructureWall:
+		return "wall"
+	default:
+		return fmt.Sprintf("StructureKind(%d)", uint8(k))
+	}
+}
+
+// Structure is something that fills a whole cell: no living creature, living
+// plant or other structure shares it. It holds wood, and one with none left
+// does not exist.
+type Structure struct {
+	ID       EntityID      `json:"id"`
+	Kind     StructureKind `json:"kind"`
+	Position Position      `json:"position"`
+
+	// Wood is how much wood the structure holds. It is positive.
+	Wood int64 `json:"wood"`
+
+	// Incremented whenever this structure's committed state changes.
 	Version uint64 `json:"version"`
 }
 

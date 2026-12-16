@@ -301,6 +301,9 @@ func checkIDAllocation(state *WorldState, count int) error {
 		if _, exists := state.Plants[id]; exists {
 			return fmt.Errorf("ID %d to be allocated is already used by a plant", id)
 		}
+		if _, exists := state.Structures[id]; exists {
+			return fmt.Errorf("ID %d to be allocated is already used by a structure", id)
+		}
 	}
 	return nil
 }

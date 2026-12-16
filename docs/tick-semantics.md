@@ -18,6 +18,17 @@ These rules define the initial single-process implementation. Distributed execut
 - Positions use zero-based coordinates: `0 <= X < Width` and `0 <= Y < Height`.
 - Invalid dimensions or invalid initial state must be rejected before simulation begins.
 
+### Structures and wood
+
+A structure fills a whole cell. It is a tree or a wall, has an entity ID, and holds a positive amount of wood. A creature carries a non-negative amount of wood.
+
+- Structures are stored in their own ID slice and map, like creatures and plants, and share the world's entity IDs.
+- At commit, no two structures share a cell, and no living creature or living plant is in a structure's cell.
+
+**Only the state exists so far.** No phase reads structures or wood, so nothing yet keeps a move, a birth or a new plant out of a structure's cell. A tick that puts one there fails at commit. The rules come in the next steps of [g2-plan.md](g2-plan.md#steps). Worlds without structures are unaffected.
+
+Implementation details: `Structure` and `Creature.Wood` in `internal/sim/entity.go`, `validateStructures` in `internal/sim/validate.go`.
+
 
 
 ## 3. Transition Rules
@@ -174,8 +185,18 @@ Implementation details:
 
 Implemented.
 
-- The hash domain tag is `simworld/state/v2`. Each creature encodes `Controller` as a u64 after its position.
-- Checkpoint `Format` is `2`. A version 1 checkpoint is rejected with `ErrFormat` and not migrated. Loading it would require keeping the version 1 encoding just to verify old files, and the project has no saved runs worth that.
+This is the history of the state layout. The current hash domain tag is `simworld/state/v3` and the current checkpoint `Format` is `3`.
+
+**Version 3: structures and wood.**
+
+- Each creature encodes `Wood` as an i64 after its health. Structures follow the plants: a count, then each structure's ID, kind, position, wood and version, in ID-slice order.
+- Older checkpoints are rejected, as below.
+- The golden hash changed because the layout did, not the rules. The golden run's final state, encoded with the version 2 layout, still produced the old golden hash.
+
+**Version 2: controllers.**
+
+- Each creature encodes `Controller` as a u64 after its position.
+- A version 1 checkpoint is rejected with `ErrFormat` and not migrated. Loading it would require keeping the version 1 encoding just to verify old files, and the project has no saved runs worth that.
 - The golden hash changed because the layout did, not the rules. This was checked when the change landed: the golden run's final state, encoded with the version 1 layout, still produced the old golden hash, so every field of every entity was unchanged.
 - The generator skip landed in the same change. It does nothing while every controller is `0`.
 
@@ -441,7 +462,7 @@ These are integration tests in `internal/sim/transition_test.go`. Rollback tests
 
 ### State Hash
 
-`WorldState.Hash` (`internal/sim/hash.go`) is the identity of a committed state. It is a SHA-256 over a fixed big-endian encoding: a versioned domain tag, `Tick`, `NextEntity`, then every creature and every plant with all of their fields. Entities are encoded in ID-slice order, because that order drives phase iteration and is part of the state. Two states with equal hashes are treated as the same state. Any change to the layout must bump the domain tag's version.
+`WorldState.Hash` (`internal/sim/hash.go`) is the identity of a committed state. It is a SHA-256 over a fixed big-endian encoding: a versioned domain tag, `Tick`, `NextEntity`, then every creature, plant and structure with all of their fields. Entities are encoded in ID-slice order, because that order drives phase iteration and is part of the state. Two states with equal hashes are treated as the same state. Any change to the layout must bump the domain tag's version.
 
 `hash_test.go` checks the following:
 

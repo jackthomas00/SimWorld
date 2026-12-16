@@ -1,6 +1,6 @@
 # G2 plan: a person who builds
 
-Status: step 1 is done. This is the plan for the next slice in [game.md](game.md#next-slice-a-person-who-builds). Every number here is a starting value to be tuned in playtests.
+Status: steps 1 and 2 are done. This is the plan for the next slice in [game.md](game.md#next-slice-a-person-who-builds). Every number here is a starting value to be tuned in playtests.
 
 **The goal.** You spawn as a person, take wood from trees, and build walls that block everything. Shelters, pens and traps should all work without any of them being a feature.
 
@@ -49,13 +49,13 @@ Work is the first thing two players will contest directly: the last wood in a tr
 | Area | Change |
 | --- | --- |
 | State | A `Structures` store (ID, kind tree or wall, position, wood, version) and a `Wood` field on creatures |
-| State formats | State hash v3, checkpoint format 3, plus `clone` and `validateState`: one structure per cell, and no living creature in a structure's cell |
+| State formats | State hash v3, checkpoint format 3, plus `clone` and `validateState`: one structure per cell, and no living creature or plant in a structure's cell |
 | Person kind | `KindPerson`, with its own upkeep, bite, full level, carry limit and wall cost. Eats plants and herbivores. A living person always has a controller. |
 | Joins and releases | A join spawns a person on a free cell by one seeded draw, away from predators when possible. A release removes the person. Taking over herbivores is deleted, along with `AgingRules.SpareControlled`. |
 | Placement | Moves, births, immigrants, seedlings, sprouts and spawns all avoid structures |
 | Trees | Placed at the start, then a floor with a few new trees per tick, like immigration. Off by default. |
 | Intent generator | Reads structures and the corner rule, and has a radius at which herbivores fear people |
-| Distributed workers | Region inputs carry structures: region task hash v4, worker protocol 4. The halo must also cover the fear radius. |
+| Distributed workers | Region inputs carry structures: region task hash v5, worker protocol 5 (step 2 took version 4 of both for `Wood`). The halo must also cover the fear radius. |
 | Inputs | Gather and build inputs, input log format 2. Old recordings no longer replay. |
 
 `DefaultRules` worlds have no people and no structures, so their simulation results must not change. The golden hash moves once, for the layout.
@@ -66,8 +66,8 @@ One commit each. The game stays playable after every step.
 
 1. **Report what happened to each player action.** Done: the resolvers' verdicts on player intents are in `TickReport`, and the server's guess at blocked moves is gone.
    - *Exit:* a feed that loses its plant is reported with its reason. No hash changes. Met: `TestReportCoversPhaseOutcomes` and `TestFailedFeedIsReported`.
-2. **State for structures and wood**, with no rule using it.
-   - *Exit:* the golden hash moves for the layout only. Checkpoint, replay and rollback tests cover structures.
+2. **State for structures and wood**, with no rule using it. Done. Until step 3, a tick that puts anything in a structure's cell fails at commit.
+   - *Exit:* the golden hash moves for the layout only. Checkpoint, replay and rollback tests cover structures. Met: the old layout still gives the old golden hash, and `structure_test.go` and `TestEncodePreservesStructures` cover the rest.
 3. **Structures block.** The corner rule in every phase and in the generator, structures in region inputs, and trees in the game world.
    - *Exit:* sequential, parallel and distributed runs match hash for hash in a world full of trees and walls. A creature enclosed by four walls never leaves and cannot be eaten from outside. The sparse-world tests still pass with trees.
 4. **People replace player herbivores**: spawning, removal on leaving, diet, being hunted and being feared. Includes a person sprite and new client texts.

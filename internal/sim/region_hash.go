@@ -18,7 +18,7 @@ func (d Digest) String() string {
 
 // Domain tags. Bump a version whenever its layout changes.
 const (
-	regionTaskDomain = "simworld/region-task/v3"
+	regionTaskDomain = "simworld/region-task/v4"
 	intentsDomain    = "simworld/intents/v1"
 )
 
@@ -36,7 +36,7 @@ const (
 //	  len(Creatures) u64, each creature in the state hash layout,
 //	  len(Plants) u64, each plant in the state hash layout
 func HashRegionTask(config WorldConfig, rules BehaviorRules, in RegionInput) Digest {
-	buf := make([]byte, 0, 256+57*len(in.Creatures)+40*len(in.Plants))
+	buf := make([]byte, 0, 256+65*len(in.Creatures)+40*len(in.Plants))
 	buf = append(buf, regionTaskDomain...)
 
 	buf = appendI32(buf, config.Width, config.Height, config.RegionWidth, config.RegionHeight)

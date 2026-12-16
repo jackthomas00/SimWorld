@@ -31,7 +31,7 @@ A failed tick leaves the committed state unchanged (as `Step` guarantees), pause
 | `POST /v1/worlds` | Create a world | 201 with status; see below |
 | `GET /v1/worlds/{id}` | Status | |
 | `DELETE /v1/worlds/{id}` | Stop and remove | 204 |
-| `GET /v1/worlds/{id}/state` | Full committed state | status, `next_entity`, creatures and plants in ID-slice order |
+| `GET /v1/worlds/{id}/state` | Full committed state | status, `next_entity`, creatures, plants and structures in ID-slice order |
 | `POST /v1/worlds/{id}/step` | Advance while paused | body `{"ticks": n}`, default 1, at most 100000; returns after the ticks commit |
 | `POST /v1/worlds/{id}/start` | Run | body `{"interval_ms": 0, "until_tick": 0}`, both optional; `/resume` is an alias |
 | `POST /v1/worlds/{id}/pause` | Pause at a tick boundary | idempotent |

@@ -25,13 +25,16 @@ func validateState(
 		return fmt.Errorf("region height %d exceeds world height %d", config.RegionHeight, config.Height)
 	}
 
-	seen := make(map[EntityID]string, len(state.Creatures)+len(state.Plants))
+	seen := make(map[EntityID]string, len(state.Creatures)+len(state.Plants)+len(state.Structures))
 	creaturePositions := make(map[Position]EntityID, len(state.Creatures))
 
 	if err := validateCreatures(config, state, seen, creaturePositions); err != nil {
 		return err
 	}
 	if err := validatePlants(config, state, seen); err != nil {
+		return err
+	}
+	if err := validateStructures(config, state, seen, creaturePositions); err != nil {
 		return err
 	}
 	if err := validateNextEntity(state.NextEntity, seen); err != nil {
@@ -82,6 +85,9 @@ func validateCreatures(
 		}
 		if err := validateEnergyHealth("creature", id, creature.Energy, creature.Health); err != nil {
 			return err
+		}
+		if creature.Wood < 0 {
+			return fmt.Errorf("creature %d carries negative wood %d", id, creature.Wood)
 		}
 		if creature.IsAlive() {
 			if occupant, occupied := creaturePositions[creature.Position]; occupied {
@@ -139,6 +145,73 @@ func validatePlants(config WorldConfig, state WorldState, seen map[EntityID]stri
 		}
 	}
 
+	return nil
+}
+
+// validateStructures checks each structure and that nothing shares its cell:
+// no other structure, living creature or living plant.
+func validateStructures(
+	config WorldConfig,
+	state WorldState,
+	seen map[EntityID]string,
+	creaturePositions map[Position]EntityID,
+) error {
+	structureIDs := make(map[EntityID]struct{}, len(state.StructureIDs))
+	for index, id := range state.StructureIDs {
+		if id == 0 {
+			return fmt.Errorf("structure ID slice contains zero ID at index %d", index)
+		}
+		if _, duplicate := structureIDs[id]; duplicate {
+			return fmt.Errorf("structure ID slice contains duplicate ID %d", id)
+		}
+		if _, exists := state.Structures[id]; !exists {
+			return fmt.Errorf("structure ID slice contains ID %d missing from structure map", id)
+		}
+		structureIDs[id] = struct{}{}
+	}
+
+	positions := make(map[Position]EntityID, len(state.Structures))
+	for id, structure := range state.Structures {
+		if id == 0 {
+			return fmt.Errorf("structure map contains zero ID")
+		}
+		if structure.ID != id {
+			return fmt.Errorf("structure map key %d does not match structure ID %d", id, structure.ID)
+		}
+		if _, exists := structureIDs[id]; !exists {
+			return fmt.Errorf("structure map contains ID %d missing from structure ID slice", id)
+		}
+		if owner, duplicate := seen[id]; duplicate {
+			return fmt.Errorf("structure ID %d duplicates %s", id, owner)
+		}
+		seen[id] = "existing entity ID"
+
+		if structure.Kind != StructureTree && structure.Kind != StructureWall {
+			return fmt.Errorf("structure %d has unknown kind %d", id, structure.Kind)
+		}
+		if !structure.Position.InBounds(config.Width, config.Height) {
+			return fmt.Errorf("structure %d position (%d,%d) is outside world bounds %dx%d", id, structure.Position.X, structure.Position.Y, config.Width, config.Height)
+		}
+		if structure.Wood <= 0 {
+			return fmt.Errorf("structure %d must hold wood: %d", id, structure.Wood)
+		}
+		if other, taken := positions[structure.Position]; taken {
+			return fmt.Errorf("structures %d and %d share position (%d,%d)", min(other, id), max(other, id), structure.Position.X, structure.Position.Y)
+		}
+		positions[structure.Position] = id
+		if creature, taken := creaturePositions[structure.Position]; taken {
+			return fmt.Errorf("living creature %d is inside structure %d at (%d,%d)", creature, id, structure.Position.X, structure.Position.Y)
+		}
+	}
+	if len(positions) == 0 {
+		return nil
+	}
+	for _, id := range state.PlantIDs {
+		plant := state.Plants[id]
+		if structure, taken := positions[plant.Position]; taken && plant.IsAlive() {
+			return fmt.Errorf("living plant %d is inside structure %d at (%d,%d)", id, structure, plant.Position.X, plant.Position.Y)
+		}
+	}
 	return nil
 }
 

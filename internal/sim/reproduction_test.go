@@ -194,6 +194,11 @@ func TestReproductionAllocationFailureLeavesStateUntouched(t *testing.T) {
 			s.PlantIDs = append(s.PlantIDs, 11)
 			s.NextEntity = 10
 		}},
+		{"later ID in use by a structure", func(s *WorldState) {
+			s.Structures = map[EntityID]Structure{11: {ID: 11, Kind: StructureTree, Position: pos(4, 4), Wood: 1}}
+			s.StructureIDs = []EntityID{11}
+			s.NextEntity = 10
+		}},
 	}
 
 	for _, tt := range tests {

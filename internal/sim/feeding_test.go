@@ -10,6 +10,7 @@ func feedingState(creatures []Creature, plants []Plant) WorldState {
 	state := WorldState{
 		Creatures:  make(map[EntityID]Creature),
 		Plants:     make(map[EntityID]Plant),
+		Structures: make(map[EntityID]Structure),
 		NextEntity: 1,
 	}
 	for _, c := range creatures {

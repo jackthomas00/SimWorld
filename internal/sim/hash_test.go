@@ -67,7 +67,7 @@ func TestStateHashDiffersAcrossSeeds(t *testing.T) {
 // alters simulation results, intended or not. If the change was intended,
 // update the constant and say why in the commit message.
 func TestStateHashGolden(t *testing.T) {
-	const want = "b5f2015dca3c9e97ac3d832746c6d1d83e5829db4ad26aec83e5a1a83961942c"
+	const want = "0c344c0a49f1c74e69820bd08312c074ba862b12d5b15dad22c956d67f99d85c"
 
 	w := hashedWorld(t, 24, 42)
 	for tick := 1; tick <= 200; tick++ {
@@ -104,6 +104,11 @@ func TestStateHashCoversEveryField(t *testing.T) {
 			Plants: map[EntityID]Plant{
 				3: {ID: 3, Position: Position{X: 5, Y: 6}, Energy: 7, Age: 8, Health: 1, Version: 9},
 			},
+			StructureIDs: []EntityID{6, 7},
+			Structures: map[EntityID]Structure{
+				6: {ID: 6, Kind: StructureTree, Position: Position{X: 7, Y: 8}, Wood: 10, Version: 1},
+				7: {ID: 7, Kind: StructureWall, Position: Position{X: 8, Y: 7}, Wood: 2, Version: 2},
+			},
 		}
 	}
 	creature := func(s *WorldState, f func(*Creature)) {
@@ -115,6 +120,11 @@ func TestStateHashCoversEveryField(t *testing.T) {
 		p := s.Plants[3]
 		f(&p)
 		s.Plants[3] = p
+	}
+	structure := func(s *WorldState, f func(*Structure)) {
+		st := s.Structures[6]
+		f(&st)
+		s.Structures[6] = st
 	}
 
 	tests := []struct {
@@ -132,6 +142,7 @@ func TestStateHashCoversEveryField(t *testing.T) {
 		{"creature energy", func(s *WorldState) { creature(s, func(c *Creature) { c.Energy++ }) }},
 		{"creature age", func(s *WorldState) { creature(s, func(c *Creature) { c.Age++ }) }},
 		{"creature health", func(s *WorldState) { creature(s, func(c *Creature) { c.Health++ }) }},
+		{"creature wood", func(s *WorldState) { creature(s, func(c *Creature) { c.Wood++ }) }},
 		{"creature version", func(s *WorldState) { creature(s, func(c *Creature) { c.Version++ }) }},
 		{"plant removed", func(s *WorldState) { s.PlantIDs = nil }},
 		{"plant x", func(s *WorldState) { plant(s, func(p *Plant) { p.Position.X++ }) }},
@@ -140,6 +151,13 @@ func TestStateHashCoversEveryField(t *testing.T) {
 		{"plant age", func(s *WorldState) { plant(s, func(p *Plant) { p.Age++ }) }},
 		{"plant health", func(s *WorldState) { plant(s, func(p *Plant) { p.Health++ }) }},
 		{"plant version", func(s *WorldState) { plant(s, func(p *Plant) { p.Version++ }) }},
+		{"structure order", func(s *WorldState) { s.StructureIDs = []EntityID{7, 6} }},
+		{"structure removed", func(s *WorldState) { s.StructureIDs = s.StructureIDs[:1] }},
+		{"structure kind", func(s *WorldState) { structure(s, func(st *Structure) { st.Kind = StructureWall }) }},
+		{"structure x", func(s *WorldState) { structure(s, func(st *Structure) { st.Position.X++ }) }},
+		{"structure y", func(s *WorldState) { structure(s, func(st *Structure) { st.Position.Y++ }) }},
+		{"structure wood", func(s *WorldState) { structure(s, func(st *Structure) { st.Wood++ }) }},
+		{"structure version", func(s *WorldState) { structure(s, func(st *Structure) { st.Version++ }) }},
 		// The same IDs moved between the creature and plant lists must not
 		// collide, which the length prefixes guarantee.
 		{"entity moved between lists", func(s *WorldState) {

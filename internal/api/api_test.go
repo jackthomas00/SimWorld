@@ -128,6 +128,7 @@ func TestCreateStepInspectMatchesDirectRun(t *testing.T) {
 	rebuilt := sim.WorldState{
 		Tick: state.Status.Tick, NextEntity: state.NextEntity,
 		Creatures: map[sim.EntityID]sim.Creature{}, Plants: map[sim.EntityID]sim.Plant{},
+		Structures: map[sim.EntityID]sim.Structure{},
 	}
 	for _, c := range state.Creatures {
 		rebuilt.CreatureIDs = append(rebuilt.CreatureIDs, c.ID)
@@ -136,6 +137,10 @@ func TestCreateStepInspectMatchesDirectRun(t *testing.T) {
 	for _, p := range state.Plants {
 		rebuilt.PlantIDs = append(rebuilt.PlantIDs, p.ID)
 		rebuilt.Plants[p.ID] = p
+	}
+	for _, st := range state.Structures {
+		rebuilt.StructureIDs = append(rebuilt.StructureIDs, st.ID)
+		rebuilt.Structures[st.ID] = st
 	}
 	if got := rebuilt.Hash().String(); got != want[ticks] || state.Status.Hash != want[ticks] {
 		t.Fatalf("state endpoint hashes to %s (status %s), want %s", got, state.Status.Hash, want[ticks])
