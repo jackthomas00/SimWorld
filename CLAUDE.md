@@ -47,6 +47,8 @@ Code:
 | `replay.go` | `TickRecord`, `World.StepRecorded`, `Replay`: a checkpoint plus the record of every tick's inputs reproduces a run with players |
 | `inputs.go` | external (player) inputs: joins, releases, player intents, their checks against S_t, `TickReport`, and the merge with generated intents |
 | `environment.go` | aging, plant growth, seeding and sprouting, metabolism |
+| `fertility.go` | optional fertility map derived from the seed: limits where plants are placed; not state, so neither hashed nor saved |
+| `immigration.go` | optional population floors: creatures arrive while their kind is below its floor |
 | `movement.go`, `feeding.go`, `reproduction.go` | per-phase resolvers; each returns outcomes and rejections |
 | `behavior.go` | `BehaviorRules` and the rule-based intent generator |
 | `random.go` | counter-based PCG stream per (seed, tick, actor, decision kind, ordinal) |
@@ -72,7 +74,7 @@ Code:
 
 ## Tick pipeline
 
-`Step` takes the write lock, deep-copies the committed state into a **snapshot** (for intent generation) and a **working** copy (for mutation), then runs: external inputs (`StepWith` only: checked against the snapshot, control changes applied to working), aging, then environment (growth, seeding, sprouting), then metabolism, then intent generation (reads the snapshot S_t, not the post-environment state; generated intents for controlled creatures are dropped and accepted player intents merged in), then movement, feeding, reproduction, `removeDead`, `Tick+1`, `validateState`, and finally publishes with a single assignment. Any error leaves the committed state untouched.
+`Step` takes the write lock, deep-copies the committed state into a **snapshot** (for intent generation) and a **working** copy (for mutation), then runs: external inputs (`StepWith` only: checked against the snapshot, control changes applied to working), aging, then environment (growth, seeding, sprouting, immigration), then metabolism, then intent generation (reads the snapshot S_t, not the post-environment state; generated intents for controlled creatures are dropped and accepted player intents merged in), then movement, feeding, reproduction, `removeDead`, `Tick+1`, `validateState`, and finally publishes with a single assignment. Any error leaves the committed state untouched.
 
 ## Determinism rules (do not break)
 
@@ -101,4 +103,18 @@ Code:
 - Rules are validated when their phase runs, so invalid rules make `Step` fail rather than panic. `BehaviorRules.Validate` covers the behavior rules.
 - Worlds built with `WithIntentGenerator` cannot be checkpointed. Use `WithBehavior` for anything that must be saved.
 - Don't re-tune ecosystem weights (`DefaultRules`, `DefaultBehaviorRules`) unless asked. Milestones 2 (hashing, checkpoints, replay), 3 (control API), 4 (parallel intent generation) and 5 (distributed workers) are done; see the roadmap for what is next.
-- Commit messages: short imperative subject ("Add checkpoint files with hash-verified load and atomic save").
+- Commit messages: short imperative subject ("Add checkpoint files with hash-verified load and atomic save"), then at most a short paragraph on what changed and why. Plain text only: git and GitHub's commit view don't render HTML or Markdown, so no `<details>` in commits.
+- Pull request descriptions: one or two sentences saying what the PR does, then everything else (how it works, test and benchmark results, spec and roadmap changes, follow-ups) inside a collapsed block:
+
+  ```markdown
+  Adds checkpoint directories so a crashed coordinator resumes from the newest good checkpoint.
+
+  <details>
+  <summary>Details</summary>
+
+  ...
+
+  </details>
+  ```
+
+  Keep the blank lines around the content inside `<details>`, or GitHub won't render the Markdown in it. The template is `.github/pull_request_template.md`.
