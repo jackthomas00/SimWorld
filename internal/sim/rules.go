@@ -11,6 +11,9 @@ type Rules struct {
 	// Immigration brings creatures in when a kind falls below a floor. The
 	// zero value disables it.
 	Immigration ImmigrationRules
+	// Trees keeps trees standing on barren ground. The zero value disables
+	// it.
+	Trees TreeRules
 }
 
 // EnvironmentRules configures the environment phase.

@@ -29,6 +29,7 @@ const (
 	ReproductionRejectedOccupied
 	ReproductionRejectedLostConflict
 	ReproductionRejectedCrowded
+	ReproductionRejectedCorner
 )
 
 func (r ReproductionRejection) String() string {
@@ -55,6 +56,8 @@ func (r ReproductionRejection) String() string {
 		return "lost offspring cell conflict"
 	case ReproductionRejectedCrowded:
 		return "too crowded"
+	case ReproductionRejectedCorner:
+		return "structures block the corner"
 	default:
 		return fmt.Sprintf("ReproductionRejection(%d)", uint8(r))
 	}
@@ -175,6 +178,7 @@ func resolveReproduction(
 
 	// Pass 1: validation and conflict resolution. Outcomes are in ascending
 	// parent order, so the first valid claimant of each cell is the lowest ID.
+	structures := newStructureCells(state)
 	claimed := make(map[Position]struct{})
 	accepted := 0
 	for i := range outcomes {
@@ -183,7 +187,7 @@ func resolveReproduction(
 			o.Result = ReproductionRejectedDuplicate
 			continue
 		}
-		o.Result = validateReproductionIntent(config, state, occupancy, o.Intent, rules)
+		o.Result = validateReproductionIntent(config, state, occupancy, structures, o.Intent, rules)
 		if o.Result != ReproductionAccepted {
 			continue
 		}
@@ -237,6 +241,7 @@ func validateReproductionIntent(
 	config WorldConfig,
 	state *WorldState,
 	occupancy map[Position]EntityID,
+	structures structureCells,
 	intent ReproductionIntent,
 	rules ReproductionRules,
 ) ReproductionRejection {
@@ -263,8 +268,11 @@ func validateReproductionIntent(
 	if !withinReach(parent.Position, intent.To) {
 		return ReproductionRejectedOutOfReach
 	}
-	if _, occupied := occupancy[intent.To]; occupied {
+	if _, occupied := occupancy[intent.To]; occupied || structures.filled(intent.To) {
 		return ReproductionRejectedOccupied
+	}
+	if structures.cornerBlocked(parent.Position, intent.To) {
+		return ReproductionRejectedCorner
 	}
 	return ReproductionAccepted
 }

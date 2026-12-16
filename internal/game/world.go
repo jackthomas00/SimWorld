@@ -14,7 +14,8 @@ const EnergyScale = 10
 
 // WorldSettings describe the game's world. They start from
 // sim.DefaultExperiment and change only what the game needs: populations per
-// cell, a fertility map so plants grow in meadows, and crowd limits on
+// cell, a fertility map so plants grow in meadows with trees on the barren
+// land between them, crowd limits on
 // births so herds level off below a full map, and a finer energy scale with
 // its own costs of living. The engine's defaults are not touched.
 type WorldSettings struct {
@@ -48,6 +49,10 @@ type WorldSettings struct {
 	// HerbivoreFull is the energy at which a herbivore, a player's included,
 	// stops eating, in game units.
 	HerbivoreFull int64
+	// Trees per 1000 cells, all on barren ground. One that is used up is
+	// replaced somewhere else. TreeWood is the wood each holds.
+	Trees    int
+	TreeWood int64
 	// AlarmRadius is how near another herbivore must be for its fright of a
 	// predator to spread. Zero disables it.
 	AlarmRadius int32
@@ -84,6 +89,9 @@ func DefaultWorldSettings() WorldSettings {
 		// only predators held their numbers down.
 		PlantGrowth:   2,
 		HerbivoreFull: 400, AlarmRadius: 2,
+		// Roughly one barren cell in sixteen: a tree is always a short walk
+		// from a meadow, and there is room to walk between them.
+		Trees: 30, TreeWood: 10,
 	}
 }
 
@@ -121,6 +129,9 @@ func NewWorld(seed uint64, size int32, s WorldSettings) (*sim.World, error) {
 	}
 	if n := s.PredatorFloor * cells / 1000; n > 0 {
 		rules.Immigration.Predator = sim.Immigration{Floor: int32(n), PerTick: s.PredatorArrivals, Energy: initial.Predator}
+	}
+	if n := s.Trees * cells / 1000; n > 0 {
+		rules.Trees = sim.TreeRules{Floor: int32(n), PerTick: 1, Wood: s.TreeWood}
 	}
 	behavior.HerbivoreSpacing = s.HerbivoreSpacing
 	behavior.HerbivoreSatedAt = s.HerbivoreFull

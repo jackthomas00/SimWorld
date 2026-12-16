@@ -56,7 +56,8 @@ func (r ImmigrationRules) validate() error {
 // there are fewer than Floor, it tries min(PerTick, Floor-count) arrivals.
 // Each arrival draws exactly two values, X then Y, from the kind's stream
 // (actor 0, DecisionKindImmigration, the kind as ordinal) and lands on that
-// cell unless a living creature, or an earlier arrival this tick, holds it.
+// cell unless a structure, a living creature, or an earlier arrival this
+// tick, holds it.
 // Like seedlings, arrivals are selected first and created only after their
 // IDs are proven free, in selection order.
 func applyImmigration(config WorldConfig, state *WorldState, rules ImmigrationRules) error {
@@ -71,6 +72,7 @@ func applyImmigration(config WorldConfig, state *WorldState, rules ImmigrationRu
 	if err != nil {
 		return err
 	}
+	structures := newStructureCells(state)
 	living := map[EntityKind]int64{}
 	for _, id := range state.CreatureIDs {
 		if c := state.Creatures[id]; c.IsAlive() {
@@ -98,7 +100,7 @@ func applyImmigration(config WorldConfig, state *WorldState, rules ImmigrationRu
 			x := rng.Uint32() % uint32(config.Width)
 			y := rng.Uint32() % uint32(config.Height)
 			to := Position{X: int32(x), Y: int32(y)}
-			if _, taken := occupancy[to]; taken {
+			if _, taken := occupancy[to]; taken || structures.filled(to) {
 				continue
 			}
 			occupancy[to] = 0

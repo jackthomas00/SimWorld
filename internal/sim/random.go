@@ -12,6 +12,7 @@ const (
 	DecisionKindJoinAssignment     DecisionKind = 7
 	DecisionKindFertility          DecisionKind = 8
 	DecisionKindImmigration        DecisionKind = 9
+	DecisionKindTreeGrowth         DecisionKind = 10
 )
 
 const pcgMultiplier uint64 = 6364136223846793005

@@ -25,6 +25,8 @@ const (
 	MoveRejectedBlocked
 	MoveRejectedCycle
 	MoveRejectedNotAdjacent
+	MoveRejectedStructure
+	MoveRejectedCorner
 )
 
 func (r MoveRejection) String() string {
@@ -49,6 +51,10 @@ func (r MoveRejection) String() string {
 		return "movement cycle"
 	case MoveRejectedNotAdjacent:
 		return "destination is not adjacent"
+	case MoveRejectedStructure:
+		return "a structure is in the way"
+	case MoveRejectedCorner:
+		return "structures block the corner"
 	default:
 		return fmt.Sprintf("MoveRejection(%d)", uint8(r))
 	}
@@ -129,8 +135,9 @@ func resolveMovement(
 		intentCount[c.intent.ActorID]++
 	}
 
+	structures := newStructureCells(state)
 	for _, c := range candidates {
-		c.result = validateMoveIntent(config, state, c, intentCount)
+		c.result = validateMoveIntent(config, state, structures, c, intentCount)
 	}
 
 	// Stage 2: conflict resolution. Candidates are in ascending actor order,
@@ -187,6 +194,7 @@ func resolveMovement(
 func validateMoveIntent(
 	config WorldConfig,
 	state *WorldState,
+	structures structureCells,
 	c *moveCandidate,
 	intentCount map[EntityID]int,
 ) MoveRejection {
@@ -211,6 +219,12 @@ func validateMoveIntent(
 	// distributed workers) from moving a creature farther.
 	if !withinReach(creature.Position, c.intent.To) {
 		return MoveRejectedNotAdjacent
+	}
+	if structures.filled(c.intent.To) {
+		return MoveRejectedStructure
+	}
+	if structures.cornerBlocked(creature.Position, c.intent.To) {
+		return MoveRejectedCorner
 	}
 	return MoveAccepted
 }

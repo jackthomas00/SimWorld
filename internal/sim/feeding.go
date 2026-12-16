@@ -33,6 +33,7 @@ const (
 	FeedRejectedInvalidAmount
 	FeedRejectedTargetDepleted
 	FeedRejectedInsufficientFood
+	FeedRejectedCorner
 )
 
 func (r FeedRejection) String() string {
@@ -59,6 +60,8 @@ func (r FeedRejection) String() string {
 		return "target already depleted or consumed"
 	case FeedRejectedInsufficientFood:
 		return "plant has less energy than requested"
+	case FeedRejectedCorner:
+		return "structures block the corner"
 	default:
 		return fmt.Sprintf("FeedRejection(%d)", uint8(r))
 	}
@@ -121,13 +124,14 @@ func resolveFeeding(
 		intentCount[o.Intent.ActorID]++
 	}
 
+	structures := newStructureCells(state)
 	for i := range outcomes {
 		o := &outcomes[i]
 		if intentCount[o.Intent.ActorID] > 1 {
 			o.Result = FeedRejectedDuplicate
 			continue
 		}
-		o.Result = validateFeedIntent(state, o.Intent, rules)
+		o.Result = validateFeedIntent(state, structures, o.Intent, rules)
 		if o.Result != FeedAccepted {
 			continue
 		}
@@ -143,7 +147,7 @@ func resolveFeeding(
 
 // validateFeedIntent checks the intent against the current working state
 // without mutating it.
-func validateFeedIntent(state *WorldState, intent FeedIntent, rules FeedingRules) FeedRejection {
+func validateFeedIntent(state *WorldState, structures structureCells, intent FeedIntent, rules FeedingRules) FeedRejection {
 	actor, exists := state.Creatures[intent.ActorID]
 	if !exists {
 		return FeedRejectedUnknownActor
@@ -161,6 +165,9 @@ func validateFeedIntent(state *WorldState, intent FeedIntent, rules FeedingRules
 		}
 		if !withinReach(actor.Position, plant.Position) {
 			return FeedRejectedOutOfReach
+		}
+		if structures.cornerBlocked(actor.Position, plant.Position) {
+			return FeedRejectedCorner
 		}
 		if intent.Amount <= 0 {
 			return FeedRejectedInvalidAmount
@@ -180,6 +187,9 @@ func validateFeedIntent(state *WorldState, intent FeedIntent, rules FeedingRules
 		}
 		if !withinReach(actor.Position, prey.Position) {
 			return FeedRejectedOutOfReach
+		}
+		if structures.cornerBlocked(actor.Position, prey.Position) {
+			return FeedRejectedCorner
 		}
 		if !prey.IsAlive() {
 			return FeedRejectedTargetDepleted

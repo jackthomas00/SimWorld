@@ -99,6 +99,11 @@ func placePlants(config WorldConfig, state *WorldState, rules EnvironmentRules) 
 			occupied[plant.Position] = struct{}{}
 		}
 	}
+	// Plants never grow in a structure's cell. The corner rule does not apply
+	// to seeds: they spread over a closed corner.
+	for _, id := range state.StructureIDs {
+		occupied[state.Structures[id].Position] = struct{}{}
+	}
 
 	fertility, err := newFertilityMap(config, rules.Fertility)
 	if err != nil {

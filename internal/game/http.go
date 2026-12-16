@@ -16,12 +16,13 @@ import (
 // shaped for the client.
 
 type tickJSON struct {
-	Tick      sim.Tick       `json:"tick"`
-	Hash      string         `json:"hash"`
-	Width     int32          `json:"width"`
-	Height    int32          `json:"height"`
-	Creatures []creatureJSON `json:"creatures"`
-	Plants    []plantJSON    `json:"plants"`
+	Tick       sim.Tick        `json:"tick"`
+	Hash       string          `json:"hash"`
+	Width      int32           `json:"width"`
+	Height     int32           `json:"height"`
+	Creatures  []creatureJSON  `json:"creatures"`
+	Plants     []plantJSON     `json:"plants"`
+	Structures []structureJSON `json:"structures"`
 }
 
 type creatureJSON struct {
@@ -38,6 +39,14 @@ type plantJSON struct {
 	X      int32        `json:"x"`
 	Y      int32        `json:"y"`
 	Energy int64        `json:"energy"`
+}
+
+type structureJSON struct {
+	ID   sim.EntityID      `json:"id"`
+	Kind sim.StructureKind `json:"kind"`
+	X    int32             `json:"x"`
+	Y    int32             `json:"y"`
+	Wood int64             `json:"wood"`
 }
 
 type youJSON struct {

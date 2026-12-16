@@ -68,8 +68,8 @@ func TestStructureSharingAnIDWithACreatureIsRejected(t *testing.T) {
 	}
 }
 
-// structureWorld has a herbivore carrying wood, a tree and a wall. Its rules
-// place no plants, since nothing keeps plants off structures yet.
+// structureWorld has a herbivore carrying wood, a tree and a wall, and rules
+// under which nothing changes by itself.
 func structureWorld(opts ...WorldOption) *World {
 	w := NewWorld("structures", stepConfig(), append([]WorldOption{WithRules(Rules{Reproduction: defaultReproductionRules})}, opts...)...)
 	w.AddCreature(Creature{Kind: KindHerbivore, Position: pos(1, 1), Energy: 10, Health: 1, Wood: 3})

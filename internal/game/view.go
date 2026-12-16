@@ -1,6 +1,7 @@
 package game
 
 import (
+	"bytes"
 	"slices"
 	"strconv"
 
@@ -32,6 +33,9 @@ import (
 //
 //	plant    "stage": 0, 1 or 2 (the sprite sizes; see playRules.Stages)
 //	creature "weak": true below playRules.Weak energy, omitted otherwise
+//
+// Structures are always sent whole: they change only when someone takes wood
+// from them.
 const NearRadius = 2
 
 // DefaultViewRadius is the window's reach in cells from the player's
@@ -105,9 +109,18 @@ type tickView struct {
 	controlled map[sim.EntityID]sim.Position
 }
 
+// viewKind is the list of a tick event an entity belongs to.
+type viewKind uint8
+
+const (
+	viewCreature viewKind = iota
+	viewPlant
+	viewStructure
+)
+
 type viewEntity struct {
 	id     sim.EntityID
-	plant  bool
+	kind   viewKind
 	pos    sim.Position
 	exact  []byte // with energy
 	coarse []byte // with a plant's stage or a creature's weak flag
@@ -129,7 +142,7 @@ func newTickView(rules playRules, config sim.WorldConfig, state sim.WorldState, 
 		cell int
 		e    viewEntity
 	}
-	all := make([]placed, 0, len(state.CreatureIDs)+len(state.PlantIDs))
+	all := make([]placed, 0, len(state.CreatureIDs)+len(state.PlantIDs)+len(state.StructureIDs))
 	for _, id := range state.CreatureIDs {
 		c := state.Creatures[id]
 		if !c.IsAlive() {
@@ -142,7 +155,12 @@ func newTickView(rules playRules, config sim.WorldConfig, state sim.WorldState, 
 	}
 	for _, id := range state.PlantIDs {
 		p := state.Plants[id]
-		all = append(all, placed{cellOf(p.Position, config.Width), viewEntity{id: id, plant: true, pos: p.Position, exact: rules.appendPlant(nil, p, true), coarse: rules.appendPlant(nil, p, false)}})
+		all = append(all, placed{cellOf(p.Position, config.Width), viewEntity{id: id, kind: viewPlant, pos: p.Position, exact: rules.appendPlant(nil, p, true), coarse: rules.appendPlant(nil, p, false)}})
+	}
+	for _, id := range state.StructureIDs {
+		st := state.Structures[id]
+		frag := appendStructure(nil, st)
+		all = append(all, placed{cellOf(st.Position, config.Width), viewEntity{id: id, kind: viewStructure, pos: st.Position, exact: frag, coarse: frag}})
 	}
 	// Counting sort by cell, stable so each cell keeps creatures before
 	// plants in ID order.
@@ -204,6 +222,20 @@ func (r playRules) appendPlant(b []byte, p sim.Plant, exact bool) []byte {
 	return append(b, '}')
 }
 
+func appendStructure(b []byte, st sim.Structure) []byte {
+	b = append(b, `{"id":`...)
+	b = strconv.AppendUint(b, uint64(st.ID), 10)
+	b = append(b, `,"kind":`...)
+	b = strconv.AppendUint(b, uint64(st.Kind), 10)
+	b = append(b, `,"x":`...)
+	b = strconv.AppendInt(b, int64(st.Position.X), 10)
+	b = append(b, `,"y":`...)
+	b = strconv.AppendInt(b, int64(st.Position.Y), 10)
+	b = append(b, `,"wood":`...)
+	b = strconv.AppendInt(b, st.Wood, 10)
+	return append(b, '}')
+}
+
 // viewer is one stream's interest state. It belongs to that stream's
 // goroutine.
 type viewer struct {
@@ -230,9 +262,10 @@ func newViewer(radius int, full bool) *viewer {
 //
 // The event's fields: tick, hash, the world's width and height, view (the
 // window's cells, which may reach past the world's edges), full, then
-// creatures and plants (on a full event, everything in the window; on a
-// change event, entities that entered the window or changed) and removed
-// (IDs that left the window, died or were eaten).
+// creatures, plants and structures (on a full event, everything in the window;
+// on a change event, entities that entered the window or changed) and removed
+// (IDs that left the window, died, were eaten or were used up). A change event
+// leaves out structures when there are none to send, which is most ticks.
 func (v *viewer) event(tv *tickView, creature sim.EntityID) []byte {
 	pos, hasCreature := tv.controlled[creature]
 	if hasCreature {
@@ -269,8 +302,9 @@ func (v *viewer) event(tv *tickView, creature sim.EntityID) []byte {
 	b = append(b, `},"full":`...)
 	b = strconv.AppendBool(b, full)
 
-	// Plants are collected while creatures are written, then written after.
-	var plants [][]byte
+	// Plants and structures are collected while creatures are written, then
+	// written after.
+	var plants, structures [][]byte
 	b = append(b, `,"creatures":[`...)
 	n := 0
 	for y := max(y0, 0); y <= min(y1, tv.height-1); y++ {
@@ -278,7 +312,7 @@ func (v *viewer) event(tv *tickView, creature sim.EntityID) []byte {
 		lo, hi := tv.cellStart[row+int(max(x0, 0))], tv.cellStart[row+int(min(x1, tv.width-1))+1]
 		for _, e := range tv.byCell[lo:hi] {
 			frag := e.coarse
-			if hasCreature && (e.id == creature || e.plant && near(e.pos, pos)) {
+			if hasCreature && (e.id == creature || e.kind == viewPlant && near(e.pos, pos)) {
 				frag = e.exact
 			}
 			prev, known := v.sent[e.id]
@@ -286,8 +320,12 @@ func (v *viewer) event(tv *tickView, creature sim.EntityID) []byte {
 			if !full && known && string(prev.json) == string(frag) {
 				continue
 			}
-			if e.plant {
+			switch e.kind {
+			case viewPlant:
 				plants = append(plants, frag)
+				continue
+			case viewStructure:
+				structures = append(structures, frag)
 				continue
 			}
 			if n > 0 {
@@ -298,13 +336,13 @@ func (v *viewer) event(tv *tickView, creature sim.EntityID) []byte {
 		}
 	}
 	b = append(b, `],"plants":[`...)
-	for i, p := range plants {
-		if i > 0 {
-			b = append(b, ',')
-		}
-		b = append(b, p...)
-	}
+	b = append(b, bytes.Join(plants, []byte{','})...)
 	b = append(b, ']')
+	if full || len(structures) > 0 {
+		b = append(b, `,"structures":[`...)
+		b = append(b, bytes.Join(structures, []byte{','})...)
+		b = append(b, ']')
+	}
 
 	// Whatever was sent before and is not in the window now has left it.
 	var removed []sim.EntityID

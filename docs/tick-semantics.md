@@ -25,10 +25,19 @@ A structure fills a whole cell. It is a tree or a wall, has an entity ID, and ho
 - Structures are stored in their own ID slice and map, like creatures and plants, and share the world's entity IDs.
 - At commit, no two structures share a cell, and no living creature or living plant is in a structure's cell.
 
-**Only the state exists so far.** No phase reads structures or wood, so nothing yet keeps a move, a birth or a new plant out of a structure's cell. A tick that puts one there fails at commit. The rules come in the next steps of [g2-plan.md](g2-plan.md#steps). Worlds without structures are unaffected.
+**Structures block.** The rules, which every phase and the intent generator share:
 
-Implementation details: `Structure` and `Creature.Wood` in `internal/sim/entity.go`, `validateStructures` in `internal/sim/validate.go`.
+- **Filled cells.** Nothing moves into, is born into, arrives in or grows in a structure's cell.
+- **The corner rule.** A cell diagonally next to another cannot be reached from it when both cells beside the diagonal hold structures. This applies to moving, eating (plants and prey) and giving birth. Without it, walls that touch only at a corner would leak. With it, four walls around one cell are a closed shelter.
+- Seeds are the exception to the corner rule: a plant may seed past a closed corner, but never into a structure's cell.
+- Structures are not creatures, so they do not count toward crowd limits or herbivore spacing.
+- Creatures sense over structures and do not plan a way around them. They do ignore food in a neighboring cell behind a closed corner; otherwise they would stand next to it and starve.
 
+Each phase uses the structures in the working state, and the generator those in S_t. No phase removes or adds a structure after trees grow, so both agree for now.
+
+**Trees** (`Rules.Trees`, off by default). `NewPopulatedWorld` starts with `Floor` trees. While fewer stand, `min(PerTick, Floor - standing)` cells are tried each tick, after immigration. Each attempt draws exactly two values, X then Y, from one stream (actor `0`, decision kind `10`, ordinal `0`). A tree with `Wood` wood grows there unless a structure, a living creature, a living plant or an earlier attempt holds the cell. With a fertility map, trees grow only on barren cells, so they stay out of the meadows.
+
+Implementation details: `Structure` and `Creature.Wood` in `internal/sim/entity.go`, `cornerBlocked`, `structureCells` and `applyTrees` in `internal/sim/structures.go`, `validateStructures` in `internal/sim/validate.go`. Initial trees use the initial placement stream with ordinal `3`, so a world without trees is placed as before.
 
 
 ## 3. Transition Rules
@@ -235,7 +244,8 @@ Implementation details (`resolveMovement` in `internal/sim/movement.go`):
   - the actor is unknown or already dead;
   - the destination is out of bounds;
   - the destination equals the actor's current cell;
-  - the destination is not one of the actor's eight neighbors (Chebyshev distance greater than 1).
+  - the destination is not one of the actor's eight neighbors (Chebyshev distance greater than 1);
+  - a structure fills the destination, or structures close the corner to it (see [Structures and wood](#structures-and-wood)).
 - A rejected intent never takes part in conflict resolution, so a far move cannot win or block a cell.
 - The generator only produces moves to neighbors. The adjacency check exists for other intent sources, such as players or distributed workers.
 - Only living creatures occupy cells in the starting occupancy. Creatures that were already dead do not block movement.
@@ -317,8 +327,9 @@ Decision-kind IDs are stable:
 | Join assignment (see [External Inputs](#external-inputs)) | `7` |
 | Fertility map lattice | `8` |
 | Immigration | `9` |
+| Tree growth | `10` |
 
-Sprouting, initial placement, join assignment, the fertility map and immigration are not per-entity decisions. They use actor ID `0`, which is never a valid entity ID, as the world's own actor.
+Sprouting, initial placement, join assignment, the fertility map, immigration and tree growth are not per-entity decisions. They use actor ID `0`, which is never a valid entity ID, as the world's own actor.
 
 
 The decision ordinal is a zero-based unsigned 64-bit integer. If an entity can make only one decision of a given kind during a tick, the ordinal is `0`. If an entity can make multiple same-kind decisions in one tick, the ordinal must be assigned by an explicit deterministic rule for that decision kind.
@@ -419,7 +430,7 @@ Implementation details (`World.Step` in `internal/sim/transition.go`):
   - The halo is `HaloWidth(rules)`, which is `SenseRadius`, or at least 2 when `HerbivoreSpacing` is on, because a crowded herbivore reads its neighbors' neighbors, and at least `HerbivoreAlarmRadius + FleeRadius` when alarm is on. With both off, a creature reads cells within `SenseRadius` (food, prey, predators) and its eight neighbors (free cells), and `SenseRadius` is at least 1, so it reads nothing farther. Inside the generator, a cell outside the window is unseen: scans skip it and a neighbor there counts as free. With the full halo that case is never reached for a region's own creatures. A halo one cell narrower changes intents, and the tests check both.
   - Distributed generation (`internal/distrib`) plugs in with `WithBehaviorExecutor`, a function from (config, behavior rules, S_t) to intents that replaces the built-in generator of a `WithBehavior` world. Like parallelism it is an execution setting, outside the config, the hash and checkpoints; the rules are validated before it is called, and its error fails the tick. The engine does not check that an executor's intents equal the built-in generator's; `internal/distrib` checks each region's result against S_t and its tests check the equality. Work identity uses two more canonical encodings in `internal/sim/region_hash.go`: `HashRegionTask` (domain `simworld/region-task/v3`: config, behavior rules, then the region input with entities in the state hash layout) and `HashIntents` (domain `simworld/intents/v1`).
   - `GenerateRegion` rejects malformed input instead of producing different intents: invalid rules, a window that does not cover the halo, a region outside its window or a window outside the world, entity ID `0`, an ID used twice, a dead creature or depleted plant, an entity outside the window, and two creatures in one cell.
-- Environment, order: aging, then plant growth, then seeding and sprouting, then immigration, then metabolism.
+- Environment, order: aging, then plant growth, then seeding and sprouting, then immigration, then tree growth, then metabolism.
 - Environment, aging: every living plant (in `PlantIDs` order) and creature (in `CreatureIDs` order) ages by one tick, and its `Version` increments. One whose age reaches its kind's `AgingRules` lifespan dies; a lifespan of `0` means no limit. Age saturates at the maximum `uint32` value instead of overflowing. With `AgingRules.SpareControlled` (off by default), a creature whose controller is nonzero is skipped: its age and `Version` do not change and it cannot die of age. Control changes are applied before aging, so a creature is spared from the tick of its join and ages again from the tick of its release, continuing from the age it had. Aging runs first, so cells of plants that die of age are free for that tick's seedlings and sprouts, and cells of creatures that die of age are free for movement. Entities created later in the tick start at age `0`.
 - Environment, growth: every living plant gains `EnvironmentRules.PlantGrowth` (non-negative) in `PlantIDs` order. Growth is uncapped. Depleted plants do not regrow. Energy overflow aborts the tick.
 - Environment, seeding (`internal/sim/environment.go`): enabled when `SeedThreshold` is positive. After growth, each living plant with at least `SeedThreshold` energy places one seedling, using the same two passes as reproduction:

@@ -19,10 +19,11 @@ type viewEventJSON struct {
 	View   struct {
 		X0, Y0, X1, Y1 int32
 	} `json:"view"`
-	Full      bool           `json:"full"`
-	Creatures []seenCreature `json:"creatures"`
-	Plants    []seenPlant    `json:"plants"`
-	Removed   []sim.EntityID `json:"removed"`
+	Full       bool            `json:"full"`
+	Creatures  []seenCreature  `json:"creatures"`
+	Plants     []seenPlant     `json:"plants"`
+	Structures []structureJSON `json:"structures"`
+	Removed    []sim.EntityID  `json:"removed"`
 }
 
 // seenCreature and seenPlant are entities at either level of detail: Energy
@@ -132,25 +133,69 @@ func TestPlayRulesFollowTheWorld(t *testing.T) {
 	}
 }
 
+// withTrees restores w with n trees on cells that nothing holds.
+func withTrees(t *testing.T, w *sim.World, n int) *sim.World {
+	t.Helper()
+	cp, err := w.Checkpoint()
+	if err != nil {
+		t.Fatal(err)
+	}
+	held := map[sim.Position]bool{}
+	for _, c := range cp.State.Creatures {
+		held[c.Position] = true
+	}
+	for _, p := range cp.State.Plants {
+		held[p.Position] = true
+	}
+	restored, err := sim.Restore(cp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Every third free cell, so they are spread over the world.
+	free := 0
+	for y := range cp.Config.Height {
+		for x := range cp.Config.Width {
+			p := sim.Position{X: x, Y: y}
+			if held[p] || n == 0 {
+				continue
+			}
+			if free++; free%3 == 0 {
+				restored.AddStructure(sim.Structure{Kind: sim.StructureTree, Position: p, Wood: 10})
+				n--
+			}
+		}
+	}
+	if n > 0 {
+		t.Fatalf("no room for %d more trees", n)
+	}
+	return restored
+}
+
 // client is what a browser keeps: every entity it was told about.
 type client struct {
-	creatures map[sim.EntityID]cmpCreature
-	plants    map[sim.EntityID]cmpPlant
+	creatures  map[sim.EntityID]cmpCreature
+	plants     map[sim.EntityID]cmpPlant
+	structures map[sim.EntityID]structureJSON
 }
 
 func (c *client) apply(e viewEventJSON) {
 	if e.Full || c.creatures == nil {
 		c.creatures, c.plants = map[sim.EntityID]cmpCreature{}, map[sim.EntityID]cmpPlant{}
+		c.structures = map[sim.EntityID]structureJSON{}
 	}
 	for _, id := range e.Removed {
 		delete(c.creatures, id)
 		delete(c.plants, id)
+		delete(c.structures, id)
 	}
 	for _, x := range e.Creatures {
 		c.creatures[x.ID] = x.cmp()
 	}
 	for _, p := range e.Plants {
 		c.plants[p.ID] = p.cmp()
+	}
+	for _, st := range e.Structures {
+		c.structures[st.ID] = st
 	}
 }
 
@@ -164,7 +209,12 @@ func window(state sim.WorldState, center sim.Position, radius int32, own sim.Ent
 	nearOwn := func(p sim.Position) bool {
 		return own != 0 && max(p.X-center.X, center.X-p.X, p.Y-center.Y, center.Y-p.Y) <= NearRadius
 	}
-	w := client{map[sim.EntityID]cmpCreature{}, map[sim.EntityID]cmpPlant{}}
+	w := client{map[sim.EntityID]cmpCreature{}, map[sim.EntityID]cmpPlant{}, map[sim.EntityID]structureJSON{}}
+	for id, st := range state.Structures {
+		if radius < 0 || in(st.Position) {
+			w.structures[id] = structureJSON{ID: id, Kind: st.Kind, X: st.Position.X, Y: st.Position.Y, Wood: st.Wood}
+		}
+	}
 	for id, c := range state.Creatures {
 		if c.IsAlive() && (radius < 0 || in(c.Position)) {
 			x := cmpCreature{ID: id, Kind: c.Kind, X: c.Position.X, Y: c.Position.Y, Controller: c.Controller}
@@ -195,7 +245,8 @@ func window(state sim.WorldState, center sim.Position, radius int32, own sim.Ent
 // player loses and regains a creature, including when the stream skips
 // ticks as it does for a slow reader.
 func TestChangeEventsRebuildTheWindow(t *testing.T) {
-	w := testWorld(t, 25)
+	w := withTrees(t, testWorld(t, 25), 40)
+	structuresSeen := 0
 	const player = sim.PlayerID(1)
 	v := newViewer(3, false)
 	var c client
@@ -228,6 +279,10 @@ func TestChangeEventsRebuildTheWindow(t *testing.T) {
 			}
 			c.apply(e)
 			want := window(state, center, 3, creature)
+			if !maps.Equal(c.structures, want.structures) {
+				t.Fatalf("tick %d: client holds structures %v, window has %v", tick, c.structures, want.structures)
+			}
+			structuresSeen = max(structuresSeen, len(c.structures))
 			if !maps.Equal(c.creatures, want.creatures) || !maps.Equal(c.plants, want.plants) {
 				t.Fatalf("tick %d: client holds %d creatures and %d plants, window has %d and %d",
 					tick, len(c.creatures), len(c.plants), len(want.creatures), len(want.plants))
@@ -256,19 +311,22 @@ func TestChangeEventsRebuildTheWindow(t *testing.T) {
 		}
 	}
 	t.Logf("change events are %.0f%% of full windows (%d bytes against %d)", 100*float64(bytesDelta)/float64(bytesFull), bytesDelta, bytesFull)
+	if structuresSeen == 0 {
+		t.Fatal("no structure was ever in the window")
+	}
 	if bytesDelta >= bytesFull {
 		t.Fatalf("change events (%d bytes) are not smaller than full windows (%d)", bytesDelta, bytesFull)
 	}
 }
 
 func TestWholeWorldView(t *testing.T) {
-	w := testWorld(t, 0)
+	w := withTrees(t, testWorld(t, 0), 20)
 	state := w.State()
 	e := decodeViewEvent(t, newViewer(-1, false).event(newTickView(testPlayRules, w.Config(), state, state.Hash()), 0))
 	var c client
 	c.apply(e)
 	want := window(state, sim.Position{}, -1, 0)
-	if !e.Full || e.View.X0 != 0 || e.View.X1 != 23 || !maps.Equal(c.creatures, want.creatures) || !maps.Equal(c.plants, want.plants) {
+	if !e.Full || e.View.X0 != 0 || e.View.X1 != 23 || !maps.Equal(c.creatures, want.creatures) || !maps.Equal(c.plants, want.plants) || len(c.structures) != 20 || !maps.Equal(c.structures, want.structures) {
 		t.Fatalf("whole-world view: full %v view %+v, %d/%d creatures", e.Full, e.View, len(c.creatures), len(want.creatures))
 	}
 	if e.Hash != state.Hash().String() {

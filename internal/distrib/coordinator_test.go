@@ -475,3 +475,59 @@ func TestNewRejectsBadOptions(t *testing.T) {
 		t.Error("negative region size accepted")
 	}
 }
+
+// Structures block the same way on workers: a world scattered with trees and
+// walls, its regions cut at every size, matches a sequential run.
+func TestDistributedAmongStructuresMatchesSequential(t *testing.T) {
+	const size = 30
+	ticks := 100
+	if testing.Short() {
+		ticks = 30
+	}
+	scattered := func(opts ...sim.WorldOption) *sim.World {
+		w := newWorld(t, size, 2, opts...)
+		held := map[sim.Position]bool{}
+		for _, c := range w.CreatureList() {
+			held[c.Position] = true
+		}
+		for _, p := range w.PlantList() {
+			held[p.Position] = true
+		}
+		free := 0
+		for y := range int32(size) {
+			for x := range int32(size) {
+				p := sim.Position{X: x, Y: y}
+				if held[p] {
+					continue
+				}
+				if free++; free%4 == 0 {
+					w.AddStructure(sim.Structure{Kind: sim.StructureKind(1 + free/4%2), Position: p, Wood: 2})
+				}
+			}
+		}
+		return w
+	}
+	sequential := scattered()
+	var worlds []*sim.World
+	for _, rs := range regionSizes {
+		executors, _ := locals(2)
+		worlds = append(worlds, scattered(sim.WithBehaviorExecutor(coordinator(t, "distrib", rs[0], rs[1], executors...).Generate)))
+	}
+	for tick := 1; tick <= ticks; tick++ {
+		if err := sequential.Step(); err != nil {
+			t.Fatal(err)
+		}
+		want := sequential.StateHash()
+		for i, w := range worlds {
+			if err := w.Step(); err != nil {
+				t.Fatalf("regions %v tick %d: %v", regionSizes[i], tick, err)
+			}
+			if w.StateHash() != want {
+				t.Fatalf("regions %v diverged at tick %d", regionSizes[i], tick)
+			}
+		}
+	}
+	if len(sequential.CreatureList()) == 0 {
+		t.Fatal("everything died, so the test compared little")
+	}
+}

@@ -189,13 +189,14 @@ func (t *totals) report(cfg Config) Report {
 // and plants near it; elsewhere the server sends coarse values a bot does
 // not need.
 type tickEvent struct {
-	Tick      uint64     `json:"tick"`
-	Width     int32      `json:"width"`
-	Height    int32      `json:"height"`
-	Full      bool       `json:"full"`
-	Creatures []creature `json:"creatures"`
-	Plants    []plant    `json:"plants"`
-	Removed   []uint64   `json:"removed"`
+	Tick       uint64      `json:"tick"`
+	Width      int32       `json:"width"`
+	Height     int32       `json:"height"`
+	Full       bool        `json:"full"`
+	Creatures  []creature  `json:"creatures"`
+	Plants     []plant     `json:"plants"`
+	Structures []structure `json:"structures"`
+	Removed    []uint64    `json:"removed"`
 }
 
 type creature struct {
@@ -210,6 +211,12 @@ type plant struct {
 	X      int32  `json:"x"`
 	Y      int32  `json:"y"`
 	Energy *int64 `json:"energy"`
+}
+
+type structure struct {
+	ID uint64 `json:"id"`
+	X  int32  `json:"x"`
+	Y  int32  `json:"y"`
 }
 
 type youEvent struct {
@@ -251,6 +258,7 @@ type bot struct {
 	width, height int32
 	creatures     map[uint64]creature
 	plants        map[uint64]plant
+	structures    map[uint64]structure
 
 	// The input in flight, if any.
 	pending     string // "move" or "feed"
@@ -492,17 +500,22 @@ func (b *bot) onYou(ctx context.Context, y youEvent, at time.Time) {
 func (b *bot) apply(e tickEvent) {
 	if e.Full || b.creatures == nil {
 		b.creatures, b.plants = map[uint64]creature{}, map[uint64]plant{}
+		b.structures = map[uint64]structure{}
 	}
 	b.width, b.height = e.Width, e.Height
 	for _, id := range e.Removed {
 		delete(b.creatures, id)
 		delete(b.plants, id)
+		delete(b.structures, id)
 	}
 	for _, c := range e.Creatures {
 		b.creatures[c.ID] = c
 	}
 	for _, p := range e.Plants {
 		b.plants[p.ID] = p
+	}
+	for _, s := range e.Structures {
+		b.structures[s.ID] = s
 	}
 }
 
@@ -516,6 +529,14 @@ func (b *bot) decide(ctx context.Context, tick uint64) {
 	for _, c := range b.creatures {
 		taken[position{c.X, c.Y}] = true
 	}
+	filled := make(map[position]bool, len(b.structures))
+	for _, s := range b.structures {
+		filled[position{s.X, s.Y}] = true
+	}
+	// Two structures beside a diagonal close it (the engine's corner rule).
+	open := func(x, y int32) bool {
+		return x == me.X || y == me.Y || !filled[position{me.X, y}] || !filled[position{x, me.Y}]
+	}
 	w := struct{ Width, Height int32 }{b.width, b.height}
 
 	var input any
@@ -523,7 +544,7 @@ func (b *bot) decide(ctx context.Context, tick uint64) {
 	if *me.Energy < b.hungry {
 		var best *plant
 		for _, p := range b.plants {
-			if abs(p.X-me.X) <= 1 && abs(p.Y-me.Y) <= 1 && p.Energy != nil && *p.Energy > 0 &&
+			if abs(p.X-me.X) <= 1 && abs(p.Y-me.Y) <= 1 && p.Energy != nil && *p.Energy > 0 && open(p.X, p.Y) &&
 				(best == nil || *p.Energy > *best.Energy || *p.Energy == *best.Energy && p.ID < best.ID) {
 				best = &p
 			}
@@ -538,7 +559,7 @@ func (b *bot) decide(ctx context.Context, tick uint64) {
 		for dy := int32(-1); dy <= 1; dy++ {
 			for dx := int32(-1); dx <= 1; dx++ {
 				p := position{me.X + dx, me.Y + dy}
-				if (dx != 0 || dy != 0) && p.X >= 0 && p.Y >= 0 && p.X < w.Width && p.Y < w.Height && !taken[p] {
+				if (dx != 0 || dy != 0) && p.X >= 0 && p.Y >= 0 && p.X < w.Width && p.Y < w.Height && !taken[p] && !filled[p] && open(p.X, p.Y) {
 					free = append(free, p)
 				}
 			}

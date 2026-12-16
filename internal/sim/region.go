@@ -85,6 +85,9 @@ func GridRegions(width, height, regionWidth, regionHeight int32) ([]Region, erro
 // With HerbivoreSpacing on, a herbivore also reads its neighbors' neighbors,
 // two cells away, and with HerbivoreAlarmRadius on, the predators within
 // FleeRadius of any herbivore that close.
+//
+// The corner rule adds nothing: it reads the two cells beside a diagonal step,
+// which are no farther from the creature than the step's two ends.
 func HaloWidth(rules BehaviorRules) int32 {
 	halo := rules.SenseRadius
 	if rules.HerbivoreSpacing > 0 {
@@ -104,10 +107,11 @@ type RegionInput struct {
 	// Window is the region grown by the halo and clipped to the world: the
 	// cells whose entities are included.
 	Window Rect `json:"window"`
-	// Creatures and Plants are the living entities inside Window, in S_t's
-	// ID-slice order.
-	Creatures []Creature `json:"creatures"`
-	Plants    []Plant    `json:"plants"`
+	// Creatures and Plants are the living entities inside Window, and
+	// Structures its trees and walls, in S_t's ID-slice order.
+	Creatures  []Creature  `json:"creatures"`
+	Plants     []Plant     `json:"plants"`
+	Structures []Structure `json:"structures"`
 }
 
 // NewRegionInput cuts region and a halo of halo cells around it out of the
@@ -147,18 +151,27 @@ func NewRegionInputs(config WorldConfig, snapshot WorldState, regions []Region, 
 			plants = append(plants, p)
 		}
 	}
+	structures := make([]Structure, 0, len(snapshot.StructureIDs))
+	for _, id := range snapshot.StructureIDs {
+		if st, ok := snapshot.Structures[id]; ok && world.Contains(st.Position) {
+			structures = append(structures, st)
+		}
+	}
 	creaturesAt := bucketByCell(config, creatures, func(c Creature) Position { return c.Position })
 	plantsAt := bucketByCell(config, plants, func(p Plant) Position { return p.Position })
+
+	structuresAt := bucketByCell(config, structures, func(st Structure) Position { return st.Position })
 
 	inputs := make([]RegionInput, len(regions))
 	for i, r := range regions {
 		window := r.Bounds.grow(halo, world)
 		inputs[i] = RegionInput{
-			Tick:      snapshot.Tick,
-			Region:    r,
-			Window:    window,
-			Creatures: gather(creaturesAt, window, creatures),
-			Plants:    gather(plantsAt, window, plants),
+			Tick:       snapshot.Tick,
+			Region:     r,
+			Window:     window,
+			Creatures:  gather(creaturesAt, window, creatures),
+			Plants:     gather(plantsAt, window, plants),
+			Structures: gather(structuresAt, window, structures),
 		}
 	}
 	return inputs, nil
@@ -246,11 +259,15 @@ func generateRegion(config WorldConfig, rules BehaviorRules, in RegionInput) (In
 		Creatures:   make(map[EntityID]Creature, len(in.Creatures)),
 		PlantIDs:    make([]EntityID, 0, len(in.Plants)),
 		Plants:      make(map[EntityID]Plant, len(in.Plants)),
+
+		StructureIDs: make([]EntityID, 0, len(in.Structures)),
+		Structures:   make(map[EntityID]Structure, len(in.Structures)),
 	}
 	used := func(id EntityID) bool {
 		_, c := snapshot.Creatures[id]
 		_, p := snapshot.Plants[id]
-		return id == 0 || c || p
+		_, s := snapshot.Structures[id]
+		return id == 0 || c || p || s
 	}
 	var own []EntityID
 	for _, c := range in.Creatures {
@@ -272,6 +289,14 @@ func generateRegion(config WorldConfig, rules BehaviorRules, in RegionInput) (In
 		snapshot.PlantIDs = append(snapshot.PlantIDs, p.ID)
 		snapshot.Plants[p.ID] = p
 	}
+	for _, st := range in.Structures {
+		if used(st.ID) || st.Wood <= 0 || !in.Window.Contains(st.Position) {
+			return Intents{}, fmt.Errorf("region %d: structure %d must have a fresh non-zero ID, hold wood and be inside the window",
+				r.ID, st.ID)
+		}
+		snapshot.StructureIDs = append(snapshot.StructureIDs, st.ID)
+		snapshot.Structures[st.ID] = st
+	}
 
 	b := newWindowBehavior(config, snapshot, rules, in.Window)
 	// The index keeps one creature per cell, so a creature that is not the
@@ -280,6 +305,12 @@ func generateRegion(config WorldConfig, rules BehaviorRules, in RegionInput) (In
 		if b.creatureAt[b.cell(c.Position)] != c.ID {
 			return Intents{}, fmt.Errorf("region %d: creature %d shares cell %+v with creature %d",
 				r.ID, c.ID, c.Position, b.creatureAt[b.cell(c.Position)])
+		}
+	}
+
+	for _, st := range in.Structures {
+		if id := b.creatureAt[b.cell(st.Position)]; id != 0 {
+			return Intents{}, fmt.Errorf("region %d: creature %d is inside structure %d at %+v", r.ID, id, st.ID, st.Position)
 		}
 	}
 

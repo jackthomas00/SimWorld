@@ -287,6 +287,23 @@ Averages over 3000 ticks on 64x64 worlds, sampled every 100. Touching means at l
 - **There are twice as many herbivores and a third as many predators.** Predator booms are much smaller, so the world is calmer and less dangerous. Alarm is part of that: without it there are about 40 predators instead of 23.
 - **The worst moments are a little tighter.** One sample on the checking seeds had 8% of herbivores boxed in. The average is 0.2%.
 
+### Trees
+
+Trees are the first structures: they fill their cell and block everything (rules in [tick-semantics.md](tick-semantics.md#structures-and-wood)). There are 30 per 1000 cells, all on the barren ground between meadows, and each holds 10 wood for the building step to come. One that is used up is replaced somewhere else, at most one per tick.
+
+Averages over 3000 ticks on 64x64 worlds, sampled every 100. Neighboring cells taken now counts trees as well as creatures:
+
+| Trees per 1000 cells | Seeds | Neighboring cells taken | Boxed in (average, worst) | Herbivores | Predators | Longest below a floor |
+| --- | --- | --- | --- | --- | --- | --- |
+| 0 | 1-12 | 13.1% | 0.14%, 3.7% | 282 | 23 | 4 ticks |
+| 15 | 1-12 | 15.0% | 0.25%, 6.9% | 301 | 25 | 5 ticks |
+| **30** | 1-12 | 15.5% | 0.19%, 8.0% | 288 | 25 | 6 ticks |
+| 60 | 1-12 | 18.9% | 0.24%, 7.2% | 299 | 36 | 7 ticks |
+| 0 | 13-24 | 13.8% | 0.21%, 8.0% | 277 | 26 | 5 ticks |
+| **30** | 13-24 | 15.4% | 0.27%, 11.9% | 267 | 29 | 6 ticks |
+
+Trees hardly change the ecosystem. The cost is tighter worst moments: one sample on the checking seeds had 12% of herbivores boxed in, against 8% without trees.
+
 ## Later, roughly in order
 
 - **Interest management.** Done; see [Interest management](#interest-management). Next, if needed: a minimap on a slower update, and a bigger window for faster creatures.

@@ -49,6 +49,7 @@ Code:
 | `environment.go` | aging, plant growth, seeding and sprouting, metabolism |
 | `fertility.go` | optional fertility map derived from the seed: limits where plants are placed; not state, so neither hashed nor saved |
 | `immigration.go` | optional population floors: creatures arrive while their kind is below its floor |
+| `structures.go` | trees and walls: the corner rule every phase shares, and optional tree growth |
 | `movement.go`, `feeding.go`, `reproduction.go` | per-phase resolvers; each returns outcomes and rejections |
 | `behavior.go` | `BehaviorRules` and the rule-based intent generator |
 | `random.go` | counter-based PCG stream per (seed, tick, actor, decision kind, ordinal) |
@@ -74,7 +75,7 @@ Code:
 
 ## Tick pipeline
 
-`Step` takes the write lock, deep-copies the committed state into a **snapshot** (for intent generation) and a **working** copy (for mutation), then runs: external inputs (`StepWith` only: checked against the snapshot, control changes applied to working), aging, then environment (growth, seeding, sprouting, immigration), then metabolism, then intent generation (reads the snapshot S_t, not the post-environment state; generated intents for controlled creatures are dropped and accepted player intents merged in), then movement, feeding, reproduction, `removeDead`, `Tick+1`, `validateState`, and finally publishes with a single assignment. Any error leaves the committed state untouched.
+`Step` takes the write lock, deep-copies the committed state into a **snapshot** (for intent generation) and a **working** copy (for mutation), then runs: external inputs (`StepWith` only: checked against the snapshot, control changes applied to working), aging, then environment (growth, seeding, sprouting, immigration, tree growth), then metabolism, then intent generation (reads the snapshot S_t, not the post-environment state; generated intents for controlled creatures are dropped and accepted player intents merged in), then movement, feeding, reproduction, `removeDead`, `Tick+1`, `validateState`, and finally publishes with a single assignment. Any error leaves the committed state untouched.
 
 ## Determinism rules (do not break)
 

@@ -384,12 +384,13 @@ func (s *Server) session(token string) (*session, bool) {
 // worldJSON encodes the whole world, for GET /game/state.
 func worldJSON(config sim.WorldConfig, state sim.WorldState, hash sim.StateHash) ([]byte, error) {
 	t := tickJSON{
-		Tick:      state.Tick,
-		Hash:      hash.String(),
-		Width:     config.Width,
-		Height:    config.Height,
-		Creatures: make([]creatureJSON, 0, len(state.CreatureIDs)),
-		Plants:    make([]plantJSON, 0, len(state.PlantIDs)),
+		Tick:       state.Tick,
+		Hash:       hash.String(),
+		Width:      config.Width,
+		Height:     config.Height,
+		Creatures:  make([]creatureJSON, 0, len(state.CreatureIDs)),
+		Plants:     make([]plantJSON, 0, len(state.PlantIDs)),
+		Structures: make([]structureJSON, 0, len(state.StructureIDs)),
 	}
 	for _, id := range state.CreatureIDs {
 		c := state.Creatures[id]
@@ -398,6 +399,10 @@ func worldJSON(config sim.WorldConfig, state sim.WorldState, hash sim.StateHash)
 	for _, id := range state.PlantIDs {
 		p := state.Plants[id]
 		t.Plants = append(t.Plants, plantJSON{ID: id, X: p.Position.X, Y: p.Position.Y, Energy: p.Energy})
+	}
+	for _, id := range state.StructureIDs {
+		st := state.Structures[id]
+		t.Structures = append(t.Structures, structureJSON{ID: id, Kind: st.Kind, X: st.Position.X, Y: st.Position.Y, Wood: st.Wood})
 	}
 	data, err := json.Marshal(t)
 	if err != nil {

@@ -16,7 +16,8 @@ func baseRegionTask() (WorldConfig, BehaviorRules, RegionInput) {
 			{ID: 1, Kind: KindHerbivore, Position: Position{X: 6, Y: 1}, Energy: 10, Age: 3, Health: 1, Version: 4},
 			{ID: 2, Kind: KindPredator, Position: Position{X: 3, Y: 4}, Energy: 20, Age: 5, Health: 1, Version: 6},
 		},
-		Plants: []Plant{{ID: 3, Position: Position{X: 5, Y: 6}, Energy: 7, Age: 8, Health: 1, Version: 9}},
+		Plants:     []Plant{{ID: 3, Position: Position{X: 5, Y: 6}, Energy: 7, Age: 8, Health: 1, Version: 9}},
+		Structures: []Structure{{ID: 4, Kind: StructureTree, Position: Position{X: 8, Y: 3}, Wood: 10, Version: 2}},
 	}
 	return config, rules, in
 }
@@ -44,6 +45,13 @@ func TestRegionTaskHashCoversEveryField(t *testing.T) {
 		{"herbivore spacing", func(_ *WorldConfig, r *BehaviorRules, _ *RegionInput) { r.HerbivoreSpacing++ }},
 		{"herbivore sated at", func(_ *WorldConfig, r *BehaviorRules, _ *RegionInput) { r.HerbivoreSatedAt++ }},
 		{"herbivore alarm radius", func(_ *WorldConfig, r *BehaviorRules, _ *RegionInput) { r.HerbivoreAlarmRadius++ }},
+		{"structure removed", func(_ *WorldConfig, _ *BehaviorRules, in *RegionInput) { in.Structures = nil }},
+		{"structure id", func(_ *WorldConfig, _ *BehaviorRules, in *RegionInput) { in.Structures[0].ID = 99 }},
+		{"structure kind", func(_ *WorldConfig, _ *BehaviorRules, in *RegionInput) { in.Structures[0].Kind = StructureWall }},
+		{"structure x", func(_ *WorldConfig, _ *BehaviorRules, in *RegionInput) { in.Structures[0].Position.X++ }},
+		{"structure y", func(_ *WorldConfig, _ *BehaviorRules, in *RegionInput) { in.Structures[0].Position.Y++ }},
+		{"structure wood", func(_ *WorldConfig, _ *BehaviorRules, in *RegionInput) { in.Structures[0].Wood++ }},
+		{"structure version", func(_ *WorldConfig, _ *BehaviorRules, in *RegionInput) { in.Structures[0].Version++ }},
 		{"tick", func(_ *WorldConfig, _ *BehaviorRules, in *RegionInput) { in.Tick++ }},
 		{"region id", func(_ *WorldConfig, _ *BehaviorRules, in *RegionInput) { in.Region.ID++ }},
 		{"region min x", func(_ *WorldConfig, _ *BehaviorRules, in *RegionInput) { in.Region.Bounds.MinX++ }},
@@ -148,11 +156,12 @@ func TestRegionHashesCoverStructFields(t *testing.T) {
 	}{
 		{WorldConfig{}, 8},
 		{BehaviorRules{}, 9},
-		{RegionInput{}, 5},
+		{RegionInput{}, 6},
 		{Region{}, 2},
 		{Rect{}, 4},
 		{Creature{}, 9},
 		{Plant{}, 6},
+		{Structure{}, 5},
 		{Intents{}, 3},
 		{MoveIntent{}, 2},
 		{FeedIntent{}, 3},

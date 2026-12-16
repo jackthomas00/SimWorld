@@ -110,6 +110,10 @@ func (rules BehaviorRules) Validate() error {
 // Predators follow the same steps 2-5 with herbivores as food, and do not flee.
 // A predator at or above PredatorSatedAt only reproduces or rests.
 //
+// Structures block all of this: a creature never steps into one or through a
+// corner closed by two, and does not go for food behind such a corner. It
+// still senses over structures and does not plan a way around them.
+//
 // Randomness: each living creature draws exactly one value from its movement
 // stream and one from its reproduction stream every tick, used or not.
 // Feeding decisions are deterministic and draw nothing.
@@ -148,6 +152,10 @@ type behavior struct {
 	creatureAt   []EntityID
 	creatureKind []EntityKind
 
+	// filled marks the cells that hold a structure. It is nil when the window
+	// has none.
+	filled []bool
+
 	// The living plants in cell i are plantIDs[plantStart[i]:plantStart[i+1]],
 	// in ascending ID order.
 	plantStart []int
@@ -181,6 +189,17 @@ func newWindowBehavior(config WorldConfig, snapshot WorldState, rules BehaviorRu
 		b.creatureAt[i], b.creatureKind[i] = id, c.Kind
 	}
 
+	for _, id := range snapshot.StructureIDs {
+		st, ok := snapshot.Structures[id]
+		if !ok || !window.Contains(st.Position) {
+			continue
+		}
+		if b.filled == nil {
+			b.filled = make([]bool, cells)
+		}
+		b.filled[b.cell(st.Position)] = true
+	}
+
 	// Counting sort by cell. Visiting plants in ascending ID order keeps each
 	// cell's run ascending.
 	type located struct {
@@ -212,6 +231,32 @@ func newWindowBehavior(config WorldConfig, snapshot WorldState, rules BehaviorRu
 // cell returns the grid index of a position inside the window.
 func (b *behavior) cell(p Position) int {
 	return int(p.Y-b.window.MinY)*b.width + int(p.X-b.window.MinX)
+}
+
+// structureAt reports whether p holds a structure the window shows.
+func (b *behavior) structureAt(p Position) bool {
+	return b.filled != nil && b.window.Contains(p) && b.filled[b.cell(p)]
+}
+
+// reaches reports whether a creature at from can act on to: the cell is its
+// own or a neighbor, and structures do not close the corner between them.
+func (b *behavior) reaches(from, to Position) bool {
+	return withinReach(from, to) && (b.filled == nil || !cornerBlocked(from, to, b.structureAt))
+}
+
+// sensedFrom narrows at to what a creature at from should go for: it leaves
+// out neighbors behind a closed corner. They are as near as food gets, so a
+// creature that counted them would stand there and starve.
+func (b *behavior) sensedFrom(from Position, at func(Position) []EntityID) func(Position) []EntityID {
+	if b.filled == nil {
+		return at
+	}
+	return func(p Position) []EntityID {
+		if withinReach(from, p) && !b.reaches(from, p) {
+			return nil
+		}
+		return at(p)
+	}
 }
 
 func (b *behavior) generate() Intents {
@@ -266,7 +311,7 @@ func (b *behavior) herbivore(c Creature, moveDraw, birthDraw uint32, out *Intent
 	}
 	if to, ok := b.spread(c.Position, moveDraw); ok {
 		out.Move = append(out.Move, MoveIntent{ActorID: c.ID, To: to})
-		if target, _, found := b.nearest(to, 1, b.plantsAtCell); found && !full {
+		if target, _, found := b.nearest(to, 1, b.sensedFrom(to, b.plantsAtCell)); found && !full {
 			out.Feed = append(out.Feed, feed(target))
 		}
 		return
@@ -316,7 +361,7 @@ func (b *behavior) forage(
 		}
 	}
 
-	target, targetPos, found := b.nearest(c.Position, b.rules.SenseRadius, food)
+	target, targetPos, found := b.nearest(c.Position, b.rules.SenseRadius, b.sensedFrom(c.Position, food))
 	if found && withinReach(c.Position, targetPos) {
 		out.Feed = append(out.Feed, feed(target))
 		return
@@ -328,7 +373,7 @@ func (b *behavior) forage(
 	if found {
 		if to, ok := b.approach(c.Position, targetPos, moveDraw); ok {
 			out.Move = append(out.Move, MoveIntent{ActorID: c.ID, To: to})
-			if withinReach(to, targetPos) {
+			if b.reaches(to, targetPos) {
 				out.Feed = append(out.Feed, feed(target))
 			}
 		}
@@ -408,7 +453,7 @@ func (b *behavior) spread(from Position, draw uint32) (Position, bool) {
 	// first and food second.
 	best, bestScore := bestBy(b.freeNeighbors(from), func(p Position) int64 {
 		score := -2 * b.crowding(p, from)
-		if b.anyWithin(p, 1, b.plantsAtCell) {
+		if b.anyWithin(p, 1, b.sensedFrom(p, b.plantsAtCell)) {
 			score++
 		}
 		return score
@@ -449,8 +494,9 @@ func (b *behavior) wander(from Position, draw uint32) (Position, bool) {
 	return to, to != from
 }
 
-// freeNeighbors lists in-bounds neighbors with no living creature, in
-// neighborOffsets order. A neighbor outside the window is unseen and counts
+// freeNeighbors lists in-bounds neighbors that a creature at from could step
+// to: no living creature or structure holds them and no closed corner is in
+// the way. They are in neighborOffsets order. A neighbor outside the window is unseen and counts
 // as free.
 func (b *behavior) freeNeighbors(from Position) []Position {
 	free := make([]Position, 0, len(neighborOffsets))
@@ -465,6 +511,9 @@ func (b *behavior) freeNeighbors(from Position) []Position {
 			continue
 		}
 		if b.creatureAt[b.cell(p)] != 0 {
+			continue
+		}
+		if b.filled != nil && (b.structureAt(p) || cornerBlocked(from, p, b.structureAt)) {
 			continue
 		}
 		free = append(free, p)

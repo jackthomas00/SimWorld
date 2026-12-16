@@ -29,8 +29,9 @@ import (
 // either type, or the meaning of a field, changes.
 // Version 2 added BehaviorRules.HerbivoreSpacing, and version 3 its
 // HerbivoreSatedAt and HerbivoreAlarmRadius, which an older worker would
-// silently ignore. Version 4 added Creature.Wood.
-const ProtocolVersion = 4
+// silently ignore. Version 4 added Creature.Wood, and version 5
+// RegionInput.Structures.
+const ProtocolVersion = 5
 
 // WorkID identifies one piece of work. A result answers a task only if
 // their IDs are equal.

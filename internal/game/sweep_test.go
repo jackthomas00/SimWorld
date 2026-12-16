@@ -10,7 +10,7 @@ import (
 
 // sweepStats describe a world's crowding at one tick. Boxed is the share of
 // herbivores with no free neighboring cell. Taken is the share of the cells
-// next to herbivores that hold a creature: how often a player in a random
+// next to herbivores that hold a creature, a tree or a wall: how often a player in a random
 // herbivore's place would be blocked stepping in a random direction.
 type sweepStats struct {
 	coexist                  bool
@@ -34,6 +34,10 @@ func measure(w *sim.World, s WorldSettings) sweepStats {
 				r.predators++
 			}
 		}
+	}
+	r.occupied = float64(len(occ)) / float64(cfg.Width*cfg.Height) // creatures only
+	for _, structure := range st.Structures {
+		occ[structure.Position] = true
 	}
 	free, boxed, inBounds := 0, 0, 0
 	for _, c := range st.Creatures {
@@ -63,8 +67,6 @@ func measure(w *sim.World, s WorldSettings) sweepStats {
 		r.boxed = float64(boxed) / float64(r.herbivores)
 		r.taken = 1 - float64(free)/float64(inBounds)
 	}
-	cells := float64(cfg.Width * cfg.Height)
-	r.occupied = float64(len(occ)) / cells
 	fert, _ := sim.Fertility(cfg, s.Fertility)
 	nf := 0
 	for _, v := range fert {
@@ -79,8 +81,9 @@ func measure(w *sim.World, s WorldSettings) sweepStats {
 
 // TestDefaultWorldIsSparse pins what the game's world settings are for: a
 // player can move, even inside a herd. Before herbivores spread out, 43% of
-// the cells next to one were taken on average; the bound here is 25% at any
-// sample. See docs/game.md.
+// the cells next to one were taken on average; the bound here is 28% at any
+// sample. It was 25% before trees, which the measure counts too: they add 2 to
+// 3 points. See docs/game.md.
 func TestDefaultWorldIsSparse(t *testing.T) {
 	if testing.Short() {
 		t.Skip("runs four 64x64 worlds for 600 ticks")
@@ -102,8 +105,8 @@ func TestDefaultWorldIsSparse(t *testing.T) {
 			if m.herbivores == 0 {
 				t.Fatalf("seed %d tick %d: herbivores died out", seed, tick)
 			}
-			if m.boxed > 0.05 || m.occupied > 0.15 || m.taken > 0.25 {
-				t.Errorf("seed %d tick %d: %.1f%% of herbivores boxed in, %.1f%% of cells occupied, %.1f%% of neighboring cells taken; want at most 5%%, 15%% and 25%%",
+			if m.boxed > 0.05 || m.occupied > 0.15 || m.taken > 0.28 {
+				t.Errorf("seed %d tick %d: %.1f%% of herbivores boxed in, %.1f%% of cells occupied, %.1f%% of neighboring cells taken; want at most 5%%, 15%% and 28%%",
 					seed, tick, 100*m.boxed, 100*m.occupied, 100*m.taken)
 			}
 		}
