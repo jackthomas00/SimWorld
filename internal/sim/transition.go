@@ -59,9 +59,10 @@ func (w *World) step(inputs TickInputs) (TickReport, error) {
 	// before the environment runs, while working still equals S_t.
 	var report TickReport
 	var playerIntents Intents
+	var work workIntents
 	if !inputs.empty() {
 		var err error
-		if report, playerIntents, err = applyInputs(w.config, snapshot, &working, w.rules.People, inputs); err != nil {
+		if report, playerIntents, work, err = applyInputs(w.config, snapshot, &working, w.rules.People, inputs); err != nil {
 			return TickReport{}, fmt.Errorf("inputs: %w", err)
 		}
 	}
@@ -107,6 +108,11 @@ func (w *World) step(inputs TickInputs) (TickReport, error) {
 	if _, err := resolveReproduction(w.config, &working, intents.Reproduce, w.rules.Reproduction); err != nil {
 		return TickReport{}, fmt.Errorf("reproduction: %w", err)
 	}
+	worked, err := resolveWork(w.config, &working, work, w.rules.Work)
+	if err != nil {
+		return TickReport{}, fmt.Errorf("work: %w", err)
+	}
+	report.addWork(worked)
 
 	removeDead(&working)
 	working.Tick = w.state.Tick + 1

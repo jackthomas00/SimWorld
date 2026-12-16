@@ -1,0 +1,307 @@
+package sim
+
+import (
+	"cmp"
+	"fmt"
+	"slices"
+)
+
+// Work is what people do with wood: take it from trees and walls, and build
+// walls with it. It has its own phase, after reproduction. Only players ask
+// for it, so it is not part of Intents, which generators and distributed
+// workers produce.
+
+// GatherIntent asks the actor to take wood from a structure next to them.
+// Taking the last of it removes the structure, so this is also how walls come
+// down.
+type GatherIntent struct {
+	ActorID  EntityID `json:"actor"`
+	TargetID EntityID `json:"target"`
+}
+
+// BuildIntent asks the actor to build a wall on a cell next to them.
+type BuildIntent struct {
+	ActorID EntityID `json:"actor"`
+	To      Position `json:"to"`
+}
+
+// WorkRules configure the work phase. The zero value disables it.
+type WorkRules struct {
+	// Gather is the most wood taken in one action. Zero refuses all work. It
+	// must be non-negative, and the other fields are checked only when it is
+	// positive.
+	Gather int64
+	// Carry is the most wood a person can hold. It must be at least WallWood,
+	// or nobody could build.
+	Carry int64
+	// WallWood is what a wall costs, and the wood it then holds. It must be
+	// positive.
+	WallWood int64
+}
+
+func (r WorkRules) validate() error {
+	if r.Gather < 0 {
+		return fmt.Errorf("wood gathered must be non-negative: %d", r.Gather)
+	}
+	if r.Gather == 0 {
+		return nil
+	}
+	if r.WallWood <= 0 {
+		return fmt.Errorf("wall wood must be positive: %d", r.WallWood)
+	}
+	if r.Carry < r.WallWood {
+		return fmt.Errorf("wood carried (%d) must be at least what a wall costs (%d)", r.Carry, r.WallWood)
+	}
+	return nil
+}
+
+// WorkRejection explains why a gather or build was not applied.
+type WorkRejection uint8
+
+const (
+	WorkAccepted WorkRejection = iota
+	WorkRejectedDisabled
+	WorkRejectedDuplicate
+	WorkRejectedUnknownActor
+	WorkRejectedDeadActor
+	WorkRejectedNotPerson
+	WorkRejectedUnknownTarget
+	WorkRejectedOutOfReach
+	WorkRejectedCorner
+	WorkRejectedCarryingMax
+	WorkRejectedOutOfBounds
+	WorkRejectedOccupied
+	WorkRejectedStructure
+	WorkRejectedNotEnoughWood
+)
+
+func (r WorkRejection) String() string {
+	switch r {
+	case WorkAccepted:
+		return "accepted"
+	case WorkRejectedDisabled:
+		return "this world has no building"
+	case WorkRejectedDuplicate:
+		return "more than one gather or build"
+	case WorkRejectedUnknownActor:
+		return "unknown actor"
+	case WorkRejectedDeadActor:
+		return "dead actor"
+	case WorkRejectedNotPerson:
+		return "only people gather and build"
+	case WorkRejectedUnknownTarget:
+		return "no such structure"
+	case WorkRejectedOutOfReach:
+		return "not a neighboring cell"
+	case WorkRejectedCorner:
+		return "structures block the corner"
+	case WorkRejectedCarryingMax:
+		return "cannot carry more wood"
+	case WorkRejectedOutOfBounds:
+		return "cell is out of bounds"
+	case WorkRejectedOccupied:
+		return "a creature is in the cell"
+	case WorkRejectedStructure:
+		return "the cell already holds a structure"
+	case WorkRejectedNotEnoughWood:
+		return "not enough wood"
+	default:
+		return fmt.Sprintf("WorkRejection(%d)", uint8(r))
+	}
+}
+
+// workIntents are the gathers and builds that passed the input checks.
+type workIntents struct {
+	gather []GatherIntent
+	build  []BuildIntent
+}
+
+// WorkOutcome is the verdict on one actor's work.
+type WorkOutcome struct {
+	ActorID EntityID
+	Result  WorkRejection
+	// Lost is wood that left a wall and was not carried off, because the
+	// actor had no room for it.
+	Lost int64
+}
+
+type WorkResult struct {
+	// Outcomes holds one entry per actor, in the order they were resolved.
+	Outcomes []WorkOutcome
+}
+
+// resolveWork resolves gathers and builds one at a time, each against what
+// the ones before it left, so a cell that a wall has just left can be built
+// on at once. Each actor gets one action; more are all rejected.
+//
+// Work is what players contest with each other, so the order is not actor ID,
+// which would favor the same one every time. Each actor draws one value per
+// tick and the lowest goes first, with the actor ID breaking equal draws.
+func resolveWork(config WorldConfig, state *WorldState, work workIntents, rules WorkRules) (WorkResult, error) {
+	if err := rules.validate(); err != nil {
+		return WorkResult{}, err
+	}
+	type action struct {
+		actor  EntityID
+		draw   uint32
+		count  int
+		gather *GatherIntent
+		build  *BuildIntent
+	}
+	byActor := make(map[EntityID]*action, len(work.gather)+len(work.build))
+	var actions []*action
+	of := func(actor EntityID) *action {
+		a := byActor[actor]
+		if a == nil {
+			rng := NewDecisionRandom(config.Seed, state.Tick, actor, DecisionKindWorkOrder, 0)
+			a = &action{actor: actor, draw: rng.Uint32()}
+			byActor[actor] = a
+			actions = append(actions, a)
+		}
+		a.count++
+		return a
+	}
+	for i := range work.gather {
+		of(work.gather[i].ActorID).gather = &work.gather[i]
+	}
+	for i := range work.build {
+		of(work.build[i].ActorID).build = &work.build[i]
+	}
+	if len(actions) == 0 {
+		return WorkResult{}, nil
+	}
+	slices.SortFunc(actions, func(a, b *action) int {
+		return cmp.Or(cmp.Compare(a.draw, b.draw), cmp.Compare(a.actor, b.actor))
+	})
+
+	structures := newStructureCells(state)
+	if structures == nil {
+		structures = structureCells{}
+	}
+	occupancy, err := livingOccupancy(state)
+	if err != nil {
+		return WorkResult{}, err
+	}
+	plants := make(map[Position][]EntityID)
+	if len(work.build) > 0 {
+		for _, id := range state.PlantIDs {
+			if p := state.Plants[id]; p.IsAlive() {
+				plants[p.Position] = append(plants[p.Position], id)
+			}
+		}
+	}
+
+	var result WorkResult
+	for _, a := range actions {
+		o := WorkOutcome{ActorID: a.actor}
+		actor, exists := state.Creatures[a.actor]
+		switch {
+		case rules.Gather == 0:
+			o.Result = WorkRejectedDisabled
+		case a.count > 1:
+			o.Result = WorkRejectedDuplicate
+		case !exists:
+			o.Result = WorkRejectedUnknownActor
+		case !actor.IsAlive():
+			o.Result = WorkRejectedDeadActor
+		case actor.Kind != KindPerson:
+			o.Result = WorkRejectedNotPerson
+
+		case a.gather != nil:
+			target := state.Structures[a.gather.TargetID]
+			if o.Result = validateGather(state, structures, actor, *a.gather, rules); o.Result != WorkAccepted {
+				break
+			}
+			taken := min(rules.Gather, target.Wood)
+			kept := min(taken, max(rules.Carry-actor.Wood, 0))
+			if target.Kind == StructureTree {
+				taken = kept
+			}
+			o.Lost = taken - kept
+			if kept > 0 {
+				actor.Wood += kept
+				actor.Version++
+				state.Creatures[actor.ID] = actor
+			}
+			target.Wood -= taken
+			target.Version++
+			state.Structures[target.ID] = target
+			if target.Wood == 0 {
+				delete(state.Structures, target.ID)
+				state.StructureIDs = slices.DeleteFunc(state.StructureIDs, func(id EntityID) bool { return id == target.ID })
+				delete(structures, target.Position)
+			}
+
+		default:
+			to := a.build.To
+			if o.Result = validateBuild(config, structures, occupancy, actor, to, rules); o.Result != WorkAccepted {
+				break
+			}
+			if err := checkIDAllocation(state, 1); err != nil {
+				return WorkResult{}, fmt.Errorf("wall: %w", err)
+			}
+			id := state.NextEntity
+			state.NextEntity++
+			if state.Structures == nil {
+				state.Structures = make(map[EntityID]Structure)
+			}
+			state.Structures[id] = Structure{ID: id, Kind: StructureWall, Position: to, Wood: rules.WallWood}
+			state.StructureIDs = append(state.StructureIDs, id)
+			structures[to] = id
+			actor.Wood -= rules.WallWood
+			actor.Version++
+			state.Creatures[actor.ID] = actor
+			// What grew there is destroyed, and removed with the dead.
+			for _, plantID := range plants[to] {
+				p := state.Plants[plantID]
+				p.Kill()
+				state.Plants[plantID] = p
+			}
+		}
+		result.Outcomes = append(result.Outcomes, o)
+	}
+	return result, nil
+}
+
+func validateGather(state *WorldState, structures structureCells, actor Creature, intent GatherIntent, rules WorkRules) WorkRejection {
+	target, exists := state.Structures[intent.TargetID]
+	switch {
+	case !exists:
+		return WorkRejectedUnknownTarget
+	case !withinReach(actor.Position, target.Position):
+		return WorkRejectedOutOfReach
+	case structures.cornerBlocked(actor.Position, target.Position):
+		return WorkRejectedCorner
+	case target.Kind == StructureTree && actor.Wood >= rules.Carry:
+		// Walls still come down with full hands, or a person carrying all
+		// they can could be walled in for good.
+		return WorkRejectedCarryingMax
+	}
+	return WorkAccepted
+}
+
+func validateBuild(
+	config WorldConfig,
+	structures structureCells,
+	occupancy map[Position]EntityID,
+	actor Creature,
+	to Position,
+	rules WorkRules,
+) WorkRejection {
+	_, occupied := occupancy[to]
+	switch {
+	case !to.InBounds(config.Width, config.Height):
+		return WorkRejectedOutOfBounds
+	case !withinReach(actor.Position, to):
+		return WorkRejectedOutOfReach
+	case structures.filled(to):
+		return WorkRejectedStructure
+	case occupied: // the actor's own cell included
+		return WorkRejectedOccupied
+	case structures.cornerBlocked(actor.Position, to):
+		return WorkRejectedCorner
+	case actor.Wood < rules.WallWood:
+		return WorkRejectedNotEnoughWood
+	}
+	return WorkAccepted
+}

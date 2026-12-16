@@ -50,6 +50,7 @@ Code:
 | `environment.go` | aging, plant growth, seeding and sprouting, metabolism |
 | `fertility.go` | optional fertility map derived from the seed: limits where plants are placed; not state, so neither hashed nor saved |
 | `immigration.go` | optional population floors: creatures arrive while their kind is below its floor |
+| `work.go` | gathering wood and building walls: `WorkRules` and the work phase, resolved in a drawn order |
 | `structures.go` | trees and walls: the corner rule every phase shares, and optional tree growth |
 | `movement.go`, `feeding.go`, `reproduction.go` | per-phase resolvers; each returns outcomes and rejections |
 | `behavior.go` | `BehaviorRules` and the rule-based intent generator |
@@ -76,14 +77,14 @@ Code:
 
 ## Tick pipeline
 
-`Step` takes the write lock, deep-copies the committed state into a **snapshot** (for intent generation) and a **working** copy (for mutation), then runs: external inputs (`StepWith` only: checked against the snapshot, control changes applied to working), aging, then environment (growth, seeding, sprouting, immigration, tree growth), then metabolism, then intent generation (reads the snapshot S_t, not the post-environment state; generated intents for controlled creatures are dropped and accepted player intents merged in), then movement, feeding, reproduction, `removeDead`, `Tick+1`, `validateState`, and finally publishes with a single assignment. Any error leaves the committed state untouched.
+`Step` takes the write lock, deep-copies the committed state into a **snapshot** (for intent generation) and a **working** copy (for mutation), then runs: external inputs (`StepWith` only: checked against the snapshot, control changes applied to working), aging, then environment (growth, seeding, sprouting, immigration, tree growth), then metabolism, then intent generation (reads the snapshot S_t, not the post-environment state; generated intents for controlled creatures are dropped and accepted player intents merged in), then movement, feeding, reproduction, work (people's gathering and building), `removeDead`, `Tick+1`, `validateState`, and finally publishes with a single assignment. Any error leaves the committed state untouched.
 
 ## Determinism rules (do not break)
 
 - Never let Go map iteration order affect results. Iterate `CreatureIDs` / `PlantIDs`, or sort first (`sortedIDs`). ID-slice order is part of the state and is hashed.
 - No `math/rand` or global randomness in simulation code (tests may use it to shuffle inputs). Use `NewDecisionRandom(seed, tick, actor, kind, ordinal)`. Decision-kind IDs in `random.go` are stable; add new ones, never renumber. Actor `0` is the world itself.
 - Each decision consumes a fixed, documented number of draws, whatever the outcome.
-- Resolvers sort intents explicitly (actor ID, then target or destination) and make every tie-break explicit. Lowest actor ID wins conflicts.
+- Resolvers sort intents explicitly (actor ID, then target or destination) and make every tie-break explicit. Lowest actor ID wins conflicts, except in the work phase, where a draw per actor and tick decides so that no player always wins.
 - Rejected births and seedlings do not consume IDs. ID allocation is fully checked before any mutation.
 - Overflow (energy, IDs, tick) is an error that aborts the tick; it must never wrap.
 - `Step` must not call the public getters, because they take the same lock.

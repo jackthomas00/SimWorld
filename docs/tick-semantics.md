@@ -33,7 +33,7 @@ A structure fills a whole cell. It is a tree or a wall, has an entity ID, and ho
 - Structures are not creatures, so they do not count toward crowd limits or herbivore spacing.
 - Creatures sense over structures and do not plan a way around them. They do ignore food in a neighboring cell behind a closed corner; otherwise they would stand next to it and starve.
 
-Each phase uses the structures in the working state, and the generator those in S_t. No phase removes or adds a structure after trees grow, so both agree for now.
+Each phase uses the structures in the working state, and the generator those in S_t. Structures change when trees grow, before movement, and in the [work](#work) phase, after every phase that they block. A wall built or taken down in tick T therefore first matters to movement and eating in T+1.
 
 **Trees** (`Rules.Trees`, off by default). `NewPopulatedWorld` starts with `Floor` trees. While fewer stand, `min(PerTick, Floor - standing)` cells are tried each tick, after immigration. Each attempt draws exactly two values, X then Y, from one stream (actor `0`, decision kind `10`, ordinal `0`). A tree with `Wood` wood grows there unless a structure, a living creature, a living plant or an earlier attempt holds the cell. With a fertility map, trees grow only on barren cells, so they stay out of the meadows.
 
@@ -51,16 +51,17 @@ Each tick executes the following phases in order:
 5. **Movement:** Resolve movement intents. Moves outside the world bounds are rejected. Conflicting moves are resolved deterministically.
 6. **Feeding:** Resolve feeding intents against the post-movement working state.
 7. **Reproduction:** Resolve reproduction intents against the working state. New entities receive unique IDs in deterministic order.
-8. **Cleanup:** Physically remove dead or depleted entities from entity stores. Enforce entity and world invariants.
-9. **Commit:** Publish the completed state and advance `World.Tick` by one.
+8. **Work:** Resolve people's gathering and building, in a drawn order. See [Work](#work).
+9. **Cleanup:** Physically remove dead or depleted entities from entity stores. Enforce entity and world invariants.
+10. **Commit:** Publish the completed state and advance `World.Tick` by one.
 
 If a phase fails, abort the tick and retain the previously committed state.
 
 ## 4. Action Ordering and Conflict Resolution
 
 - Entity iteration order must never depend on Go map iteration order. Process entities in ascending `EntityID` order unless a phase specifies another explicit ordering.
-- Intents are resolved by phase, then by an explicitly defined action priority, then by ascending actor ID.
-- Each actor may have at most one accepted action per applicable phase. An actor may have one accepted movement action and one accepted feeding action in the same tick, provided it remains alive and eligible when each action is resolved.
+- Intents are resolved by phase, then by an explicitly defined action priority, then by ascending actor ID. The work phase is the exception: it draws its order.
+- Each actor may have at most one accepted action per applicable phase. An actor may have one accepted movement action, one accepted feeding action and one accepted work action in the same tick, provided it remains alive and eligible when each action is resolved.
 - An intent that is no longer valid when resolved is rejected.
 - Random decisions must use the simulation PRNG defined in [Deterministic Randomness](#deterministic-randomness). Do not use package-global randomness.
 - All tie-breaking rules must be explicit. Scheduler timing, goroutine completion order, and map iteration must not influence outcomes.
@@ -108,7 +109,7 @@ Implementation details: `Creature.Controller` is a `PlayerID`, and `NoPlayer` is
 | --- | --- | --- |
 | Join | player | The engine places a new person for the player, who acts from S_{t+1} on. |
 | Release | player | The player's person is removed from the world, with the wood they carry. |
-| Intent | player, and one move or feeding intent | An action for the player's person in this tick. |
+| Intent | player, and one move, feeding, gather or build intent | An action for the player's person in this tick. |
 
 **Every input is validated against S_t, and control changes take effect in S_{t+1}.**
 - A person placed by a join in tick t is not in S_t. Its player's intents are accepted from tick t+1 on, and nothing the generator does in tick t takes the person into account, though it does hold its cell.
@@ -119,7 +120,7 @@ Because of this, intent generation and input validation read the same immutable 
 **Canonical order.** Inputs are sorted before validation, so submission order never matters:
 - joins by player ID;
 - releases by player ID;
-- intents by kind (move, feed), then actor ID, then the fields the kind's resolver sorts by, then player ID.
+- intents by kind (move, feed, gather, build), then actor ID, then the fields the kind's resolver sorts by, then player ID.
 
 Rejections are reported in this order, and the input log stores inputs in this order.
 
@@ -149,9 +150,10 @@ Implementation details: `PersonRules` and the candidate cells are in `internal/s
   - the actor's controller in S_t is the player.
 - A plant-feeding intent (its target is a plant in S_t) must request no more than `PersonRules.Bite`.
 - When `PersonRules.Full` is positive, any feeding intent of a person whose S_t energy is at least that is rejected as "already full". One meal, a herbivore above all, may carry a person past the level.
+- Gather and build intents pass these same checks and no others. They are not merged with generated intents, because only players make them. They go straight to the [work](#work) phase, so generators and distributed workers know nothing of them.
 - These checks decide who may act. Whether an action succeeds is decided by the resolvers, exactly as for generated intents: bounds, reach, energy, conflicts, and the rule that all of an actor's duplicate intents of one kind are rejected. A creature that dies in metabolism after its intent was accepted is rejected by the resolvers, as today.
 - **Movement has an adjacency rule for every actor** (implemented; see [Movement](#movement)). The destination must be within Chebyshev distance 1 of the actor's current cell. This stops a player from moving a creature more than one cell per tick. The generator already moved only to neighbors, and the golden hash did not change when the rule landed.
-- Resolver tie-breaks are unchanged in G1. When two players' creatures contest a cell or a plant, the lower creature ID still wins. G1 accepts this. A fairer rule is an open decision for the first mechanic in which players fight each other ([game.md](game.md)).
+- Resolver tie-breaks are unchanged in G1. When two players' creatures contest a cell or a plant, the lower creature ID still wins. G1 accepts this. Work, which players do contest directly, has a [drawn order](#work) instead. A fairer rule for the rest is an open decision for the first mechanic in which players fight each other ([game.md](game.md)).
 
 #### Intent generation and merge
 
@@ -187,7 +189,7 @@ Implementation details:
   - `World.StepRecorded(inputs)` runs a tick like `StepWith` and returns its `TickRecord` (S_t's tick, the canonical inputs, the hash of S_{t+1}). The record is built under the same lock as the tick. A failed tick returns no record.
   - `sim.Replay(world, records)` returns the number of ticks that matched. It fails with `ErrLogGap` when the records do not continue from the world's tick, and with `ErrReplayDiverged` on a hash mismatch.
 - **The log file** (`internal/inputlog`):
-  - JSON Lines, format version `2`: a header line with the format and world ID, then one line per record with its tick, hex hash and inputs.
+  - JSON Lines, format version `3`: a header line with the format and world ID, then one line per record with its tick, hex hash and inputs.
   - `Create` refuses an existing path and syncs the header and the directory entry. `Append` writes each record as one write ending in a newline and refuses a tick that does not follow the previous one. Records are durable only after `Sync`.
   - **How often to sync is left to the caller,** because it decides how many ticks a crash may lose. That is a game-layer decision.
   - `Load` rejects an unknown format, malformed lines, bad hashes and non-consecutive records. A final line without a newline is a write the crash interrupted: `Load` drops it and sets `Log.Torn`, because that tick was never durable.
@@ -197,7 +199,7 @@ Implementation details:
 
 Implemented.
 
-This is the history of the state layout. The current hash domain tag is `simworld/state/v3` and the current checkpoint `Format` is `4`. Format 4 changed the rules stored beside the state (people came, `AgingRules.SpareControlled` went), not the state's layout, so the hash tag and the golden hash stayed. Input logs moved to format 2 with it, because a join now means something else and player births are gone.
+This is the history of the state layout. The current hash domain tag is `simworld/state/v3` and the current checkpoint `Format` is `5`. Formats 4 and 5 changed the rules stored beside the state (in 4 people came and `AgingRules.SpareControlled` went; 5 added `Rules.Work`), not the state's layout, so the hash tag and the golden hash stayed. Input logs moved to format 2 with checkpoint format 4, because a join now means something else and player births are gone, and to format 3 with 5, for gather and build inputs.
 
 **Version 3: structures and wood.**
 
@@ -310,6 +312,31 @@ Implementation details (`resolveReproduction` in `internal/sim/reproduction.go`)
 - Pass 1 validates intents and resolves cell conflicts without allocating IDs. Pass 2 first verifies every ID from `NextEntity` to `NextEntity + accepted - 1` is unused and that `NextEntity` can advance past them without reaching the reserved value `MaxUint64`, and only then mutates state. A failed allocation check leaves the working state untouched.
 - Newborns copy the parent's kind and start with that kind's `OffspringEnergy` and `OffspringHealth` (both must be positive), age `0`, and version `0`.
 
+### Work
+
+People take wood from structures and build walls with it. `WorkRules` (`Rules.Work`) sets the most wood taken in one action (`Gather`), the most a person can carry (`Carry`) and what a wall costs (`WallWood`). A `Gather` of `0` turns the phase off, and every gather and build is rejected. `DefaultRules` has `1`, `10` and `2`, which change nothing in a world without people.
+
+**Order.** This is the one phase not resolved in actor ID order, because players contest it with each other and the lower ID would win every time. Each actor with a gather or build draws exactly one value (decision kind `12`, ordinal `0`, S_t's tick), whether or not the action is valid. Actions are resolved one at a time, lowest draw first, with the lower actor ID breaking equal draws. Each sees what the ones before it left.
+
+**Who may work.** The actor must exist, be alive and be a person. Each gets one action per tick: with more, gathers and builds counted together, all are rejected as duplicates. Actors work from where movement left them. Work costs no energy.
+
+**Gathering** takes wood from the target structure:
+
+- The structure must stand in a neighboring cell and not past a [closed corner](#structures-and-wood).
+- The person gets `min(Gather, the structure's wood, the room they have)`. With no room, a tree cannot be gathered from.
+- A wall gives up `min(Gather, its wood)` however much room the person has, and what they cannot carry is lost. Otherwise someone with full arms could be walled in for good.
+- A structure whose wood reaches zero is removed at once, so a later action in the same phase may build there. Anyone may take down any wall.
+
+**Building** puts a wall holding `WallWood` wood on a cell, and takes that much from the person:
+
+- The cell must be in bounds, next to the actor and not past a closed corner, with no structure and no living creature in it, the actor included.
+- Living plants in the cell are destroyed.
+- The wall gets the next entity ID, in the order actions are resolved. Rejected builds consume none. A failed allocation aborts the tick.
+
+**Wood is conserved.** It enters the world only in new trees. It leaves only with people who die or leave, and from walls taken down by someone without room for it.
+
+Implementation details: `resolveWork` in `internal/sim/work.go`. Outcomes are in `TickReport.Gather` and `TickReport.Build`. `TestContestedWorkIsFair` checks the shares of two and three people contesting a cell or the last wood of a tree, and `TestReplayReproducesBuildingSession` accounts for all wood after every tick of a session and replays it.
+
 ### Deterministic Randomness
 
 The simulation PRNG is PCG-XSH-RR 64/32. Each entity decision uses an independent per-decision stream initialized from the world seed, tick number, actor ID, decision kind, and decision ordinal.
@@ -332,6 +359,7 @@ Decision-kind IDs are stable:
 | Immigration | `9` |
 | Tree growth | `10` |
 | Person spawn (see [External Inputs](#external-inputs)) | `11` |
+| Work order (see [Work](#work)) | `12` |
 
 Sprouting, initial placement, person spawns, the fertility map, immigration and tree growth are not per-entity decisions. They use actor ID `0`, which is never a valid entity ID, as the world's own actor.
 

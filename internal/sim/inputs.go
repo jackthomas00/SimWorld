@@ -20,7 +20,7 @@ type Release struct {
 	Player PlayerID `json:"player"`
 }
 
-// PlayerMove and PlayerFeed are intents a player submits for their person.
+// PlayerMove, PlayerFeed, PlayerGather and PlayerBuild are intents a player submits for their person.
 type PlayerMove struct {
 	Player PlayerID   `json:"player"`
 	Intent MoveIntent `json:"intent"`
@@ -31,18 +31,31 @@ type PlayerFeed struct {
 	Intent FeedIntent `json:"intent"`
 }
 
+type PlayerGather struct {
+	Player PlayerID     `json:"player"`
+	Intent GatherIntent `json:"intent"`
+}
+
+type PlayerBuild struct {
+	Player PlayerID    `json:"player"`
+	Intent BuildIntent `json:"intent"`
+}
+
 // TickInputs holds every external input for one tick. Order within each list
 // does not matter: inputs are sorted into canonical order before checking.
 type TickInputs struct {
-	Joins    []Join       `json:"joins,omitempty"`
-	Releases []Release    `json:"releases,omitempty"`
-	Move     []PlayerMove `json:"move,omitempty"`
-	Feed     []PlayerFeed `json:"feed,omitempty"`
+	Joins    []Join         `json:"joins,omitempty"`
+	Releases []Release      `json:"releases,omitempty"`
+	Move     []PlayerMove   `json:"move,omitempty"`
+	Feed     []PlayerFeed   `json:"feed,omitempty"`
+	Gather   []PlayerGather `json:"gather,omitempty"`
+	Build    []PlayerBuild  `json:"build,omitempty"`
 }
 
 func (in TickInputs) empty() bool {
 	return len(in.Joins) == 0 && len(in.Releases) == 0 &&
-		len(in.Move) == 0 && len(in.Feed) == 0
+		len(in.Move) == 0 && len(in.Feed) == 0 &&
+		len(in.Gather) == 0 && len(in.Build) == 0
 }
 
 // InputResult says whether an input was accepted, and why not.
@@ -147,6 +160,8 @@ type TickReport struct {
 	Releases []InputOutcome[Release]
 	Move     []IntentOutcome[PlayerMove, MoveRejection]
 	Feed     []IntentOutcome[PlayerFeed, FeedRejection]
+	Gather   []IntentOutcome[PlayerGather, WorkRejection]
+	Build    []IntentOutcome[PlayerBuild, WorkRejection]
 }
 
 // The add functions copy a phase's verdicts into the outcomes of the player
@@ -185,6 +200,27 @@ func (r *TickReport) addFeeding(result FeedingResult) {
 	}
 }
 
+// addWork serves gathers and builds alike: a person gets one of either.
+func (r *TickReport) addWork(result WorkResult) {
+	if len(result.Outcomes) == 0 {
+		return
+	}
+	verdicts := make(map[EntityID]WorkRejection, len(result.Outcomes))
+	for _, o := range result.Outcomes {
+		verdicts[o.ActorID] = o.Result
+	}
+	for i := range r.Gather {
+		if o := &r.Gather[i]; o.Accepted() {
+			o.Phase = verdicts[o.Input.Intent.ActorID]
+		}
+	}
+	for i := range r.Build {
+		if o := &r.Build[i]; o.Accepted() {
+			o.Phase = verdicts[o.Input.Intent.ActorID]
+		}
+	}
+}
+
 // Canonical returns a sorted copy of in, the order inputs are checked in and
 // stored in the input log. The caller's slices are untouched.
 func (in TickInputs) Canonical() TickInputs {
@@ -193,6 +229,8 @@ func (in TickInputs) Canonical() TickInputs {
 		Releases: slices.Clone(in.Releases),
 		Move:     slices.Clone(in.Move),
 		Feed:     slices.Clone(in.Feed),
+		Gather:   slices.Clone(in.Gather),
+		Build:    slices.Clone(in.Build),
 	}
 	slices.SortStableFunc(out.Joins, func(a, b Join) int { return cmp.Compare(a.Player, b.Player) })
 	slices.SortStableFunc(out.Releases, func(a, b Release) int { return cmp.Compare(a.Player, b.Player) })
@@ -209,6 +247,21 @@ func (in TickInputs) Canonical() TickInputs {
 			cmp.Compare(a.Intent.ActorID, b.Intent.ActorID),
 			cmp.Compare(a.Intent.TargetID, b.Intent.TargetID),
 			cmp.Compare(a.Intent.Amount, b.Intent.Amount),
+			cmp.Compare(a.Player, b.Player),
+		)
+	})
+	slices.SortStableFunc(out.Gather, func(a, b PlayerGather) int {
+		return cmp.Or(
+			cmp.Compare(a.Intent.ActorID, b.Intent.ActorID),
+			cmp.Compare(a.Intent.TargetID, b.Intent.TargetID),
+			cmp.Compare(a.Player, b.Player),
+		)
+	})
+	slices.SortStableFunc(out.Build, func(a, b PlayerBuild) int {
+		return cmp.Or(
+			cmp.Compare(a.Intent.ActorID, b.Intent.ActorID),
+			cmp.Compare(a.Intent.To.X, b.Intent.To.X),
+			cmp.Compare(a.Intent.To.Y, b.Intent.To.Y),
 			cmp.Compare(a.Player, b.Player),
 		)
 	})
@@ -246,9 +299,9 @@ func applyInputs(
 	working *WorldState,
 	people PersonRules,
 	inputs TickInputs,
-) (TickReport, Intents, error) {
+) (TickReport, Intents, workIntents, error) {
 	if err := people.validate(); err != nil {
-		return TickReport{}, Intents{}, err
+		return TickReport{}, Intents{}, workIntents{}, err
 	}
 	in := inputs.Canonical()
 	controlledBy := controllers(snapshot)
@@ -301,7 +354,7 @@ func applyInputs(
 	}
 	// As for births, IDs are proven free before anything is created.
 	if err := checkIDAllocation(working, len(spawned)); err != nil {
-		return TickReport{}, Intents{}, fmt.Errorf("joins: %w", err)
+		return TickReport{}, Intents{}, workIntents{}, fmt.Errorf("joins: %w", err)
 	}
 	for _, c := range spawned {
 		working.NextEntity++
@@ -369,7 +422,23 @@ func applyInputs(
 		}
 		report.Feed = append(report.Feed, o)
 	}
-	return report, accepted, nil
+
+	var work workIntents
+	for _, g := range in.Gather {
+		o := IntentOutcome[PlayerGather, WorkRejection]{Input: g, Result: mayAct(g.Player, g.Intent.ActorID)}
+		if o.Accepted() {
+			work.gather = append(work.gather, g.Intent)
+		}
+		report.Gather = append(report.Gather, o)
+	}
+	for _, b := range in.Build {
+		o := IntentOutcome[PlayerBuild, WorkRejection]{Input: b, Result: mayAct(b.Player, b.Intent.ActorID)}
+		if o.Accepted() {
+			work.build = append(work.build, b.Intent)
+		}
+		report.Build = append(report.Build, o)
+	}
+	return report, accepted, work, nil
 }
 
 // mergePlayerIntents combines generated intents with accepted player intents. A

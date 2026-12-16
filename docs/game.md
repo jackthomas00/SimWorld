@@ -30,8 +30,8 @@ In progress; the plan and its status are in [g2-plan.md](g2-plan.md). The smalle
 It needs these engine changes, each through the engine's process (see [Boundaries](#boundaries)):
 
 - **A person kind.** Done; see [People](#people).
-- **A material and an inventory.** Something to gather, and state for what a person carries.
-- **Walls.** Structures that occupy cells and block movement for every creature.
+- **A material and an inventory.** Done in the engine: wood, from trees ([spec](tick-semantics.md#work)).
+- **Walls.** Done in the engine: they fill a cell and block every creature. Sending these actions from the client comes next.
 
 ### Quests
 
@@ -56,7 +56,7 @@ Quests wait until building works. Teaching quests written now would teach system
 
 ## Where the tracks meet: player intents
 
-Players are another source of intents. A player's command becomes a `MoveIntent`, `FeedIntent` or `ReproductionIntent` for their creature and goes through the same resolvers as the AI's. One rule does not carry over as is. "Lowest actor ID wins" is fine for AI creatures, but between players it means the same player wins every tie forever. Contested outcomes that involve players need a fairer deterministic rule: resolve them together where that makes sense (both attacks land), or break the tie with a random draw keyed by tick. That is an open decision for the first player-against-player mechanic. G1 keeps the existing rule for two players who contest the same cell or plant, and accepts that unfairness for now.
+Players are another source of intents. A player's command becomes a `MoveIntent` or `FeedIntent` for their creature and goes through the same resolvers as the AI's. Gathering and building, which only players do, have a phase of their own. One rule does not carry over as is. "Lowest actor ID wins" is fine for AI creatures, but between players it means the same player wins every tie forever. Contested outcomes that involve players need a fairer deterministic rule: resolve them together where that makes sense (both attacks land), or break the tie with a random draw keyed by tick. Gathering and building use the second: a [draw each tick](tick-semantics.md#work) decides who goes first. Fighting between players is still open. Moving and eating keep the existing rule, also between two players, and accept that unfairness for now.
 
 This works the same way as milestone 5's distributed intent generation. Workers there are untrusted producers of intents that may be late, duplicated or wrong, and the coordinator checks every result before it uses it. Player clients are the same thing with a human behind them.
 

@@ -37,6 +37,9 @@ func play(t *testing.T, world *sim.World, w *Writer, ticks int) []sim.TickRecord
 			to := c.Position
 			to.X = (to.X + 1) % world.Config().Width
 			in.Move = append(in.Move, sim.PlayerMove{Player: player, Intent: sim.MoveIntent{ActorID: id, To: to}})
+			// Mostly refused, but the log keeps every input.
+			in.Build = append(in.Build, sim.PlayerBuild{Player: player, Intent: sim.BuildIntent{ActorID: id, To: c.Position}})
+			in.Gather = append(in.Gather, sim.PlayerGather{Player: player, Intent: sim.GatherIntent{ActorID: id, TargetID: id}})
 		}
 		rec, _, err := world.StepRecorded(in)
 		if err != nil {
@@ -188,8 +191,8 @@ func TestDecodeRejectsBadLogs(t *testing.T) {
 		want string
 	}{
 		{"empty", nil, "missing header"},
-		{"future format", join(`{"format":3,"world_id":"w1"}`+"\n", lines[1]), ErrFormat.Error()},
-		{"unknown header field", join(`{"format":2,"world_id":"w1","x":1}` + "\n"), "unknown field"},
+		{"future format", join(`{"format":4,"world_id":"w1"}`+"\n", lines[1]), ErrFormat.Error()},
+		{"unknown header field", join(`{"format":3,"world_id":"w1","x":1}` + "\n"), "unknown field"},
 		{"corrupt record", join(lines[0], lines[1], "{not json}\n", lines[3]), "line 3"},
 		{"bad hash", join(lines[0], strings.Replace(lines[1], `"hash":"`, `"hash":"zz`, 1)), "bad hash"},
 		{"gap", join(lines[0], lines[1], lines[3]), ErrNotConsecutive.Error()},

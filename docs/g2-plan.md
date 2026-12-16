@@ -1,6 +1,6 @@
 # G2 plan: a person who builds
 
-Status: steps 1 to 4 are done. This is the plan for the next slice in [game.md](game.md#next-slice-a-person-who-builds). Every number here is a starting value to be tuned in playtests.
+Status: steps 1 to 5 are done. This is the plan for the next slice in [game.md](game.md#next-slice-a-person-who-builds). Every number here is a starting value to be tuned in playtests.
 
 **The goal.** You spawn as a person, take wood from trees, and build walls that block everything. Shelters, pens and traps should all work without any of them being a feature.
 
@@ -56,7 +56,7 @@ Work is the first thing two players will contest directly: the last wood in a tr
 | Trees | Placed at the start, then a floor with a few new trees per tick, like immigration. Off by default. |
 | Intent generator | Reads structures and the corner rule, and has a radius at which herbivores fear people |
 | Distributed workers | Region inputs carry structures: region task hash v5, worker protocol 5 (step 2 took version 4 of both for `Wood`). The halo must also cover the fear radius. |
-| Inputs | Gather and build inputs, input log format 3. (Step 4 took format 2, and checkpoint format 4, for joins that place people.) Old recordings no longer replay. |
+| Inputs | Gather and build inputs, input log format 3 and, for the new rules, checkpoint format 5. (Step 4 took formats 2 and 4, for joins that place people.) Old recordings no longer replay. |
 
 `DefaultRules` worlds have no people and no structures, so their simulation results must not change. The golden hash moves once, for the layout.
 
@@ -72,8 +72,8 @@ One commit each. The game stays playable after every step.
    - *Exit:* sequential, parallel and distributed runs match hash for hash in a world full of trees and walls. A creature enclosed by four walls never leaves and cannot be eaten from outside. The sparse-world tests still pass with trees. Met: `blocking_test.go` covers the rules, the shelter and the generators, and `TestDistributedAmongStructuresMatchesSequential` the workers. Trees now count as taken cells in the sparse-world test, so its limit on those went from 25% to 28%; game.md has the numbers.
 4. **People replace player herbivores.** Done: spawning, removal on leaving, diet, being hunted and being feared, with a person sprite and new client texts. Space already eats a herbivore in reach, since hunting needs it.
    - *Exit:* a scripted session with joins, hunting, a death, a respawn and a leave replays to the same hash at every tick, including from a mid-session checkpoint. Met: `TestReplayReproducesSession`. [game.md](game.md#people) has what playing a person is like in numbers.
-5. **Gather and build**: the work phase, its inputs and the drawn tie-break.
-   - *Exit:* a session that gathers, builds and takes down walls replays the same way. Two people who repeatedly contest a cell each win a fair share. Wood is conserved: every unit that leaves a tree or wall ends up with a person, in a wall, or lost by a documented rule.
+5. **Gather and build.** Done, in the engine only: the work phase, its inputs and the drawn tie-break ([spec](tick-semantics.md#work)). Players cannot send them until step 6.
+   - *Exit:* a session that gathers, builds and takes down walls replays the same way. Two people who repeatedly contest a cell each win a fair share. Wood is conserved: every unit that leaves a tree or wall ends up with a person, in a wall, or lost by a documented rule. Met: `TestReplayReproducesBuildingSession` and `TestContestedWorkIsFair`. Wood is lost with people who die or leave, and when someone with full arms takes a wall down.
 6. **Server and client.**
    - Click a neighboring tree or wall to take wood, and an empty cell to build. The panel shows your wood.
    - Bots gather and build, so load tests cover the new inputs.

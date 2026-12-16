@@ -15,6 +15,7 @@ const (
 	DecisionKindImmigration DecisionKind = 9
 	DecisionKindTreeGrowth  DecisionKind = 10
 	DecisionKindPersonSpawn DecisionKind = 11
+	DecisionKindWorkOrder   DecisionKind = 12
 )
 
 const pcgMultiplier uint64 = 6364136223846793005

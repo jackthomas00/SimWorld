@@ -53,6 +53,9 @@ type WorldSettings struct {
 	// replaced somewhere else. TreeWood is the wood each holds.
 	Trees    int
 	TreeWood int64
+	// Work is how fast people gather wood, how much they carry and what a
+	// wall costs.
+	Work sim.WorkRules
 	// AlarmRadius is how near another herbivore must be for its fright of a
 	// predator to spread. Zero disables it.
 	AlarmRadius int32
@@ -100,6 +103,9 @@ func DefaultWorldSettings() WorldSettings {
 		// Roughly one barren cell in sixteen: a tree is always a short walk
 		// from a meadow, and there is room to walk between them.
 		Trees: 30, TreeWood: 10,
+		// One tree fills your arms, in 10 ticks, and that is five walls: four
+		// close a shelter.
+		Work: sim.WorkRules{Gather: 1, Carry: 10, WallWood: 2},
 		// A person lives as a herbivore does, 300 ticks sitting still from
 		// the start, and can hunt as well as graze.
 		PersonEnergy: 300, PersonUpkeep: 1, PersonBite: 30, PersonFull: 400,
@@ -133,6 +139,7 @@ func NewWorld(seed uint64, size int32, s WorldSettings) (*sim.World, error) {
 	scaleEnergy(&rules, &behavior, &initial)
 	rules.Metabolism = sim.MetabolismRules{Herbivore: s.HerbivoreUpkeep, Predator: s.PredatorUpkeep, Person: s.PersonUpkeep}
 	rules.People = sim.PersonRules{Energy: s.PersonEnergy, Bite: s.PersonBite, Full: s.PersonFull, SpawnClearance: s.SpawnClearance}
+	rules.Work = s.Work
 	rules.Movement.EnergyCost = s.StepCost
 	rules.Reproduction.Herbivore.EnergyCost = s.HerbivoreBirthCost
 	rules.Reproduction.Predator.EnergyCost = s.PredatorBirthCost
