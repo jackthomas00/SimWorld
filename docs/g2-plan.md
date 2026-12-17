@@ -79,7 +79,7 @@ One commit each. The game stays playable after every step.
    - Click a neighboring tree or wall to take wood, and an empty cell to build. The panel shows your wood.
    - Bots gather and build, so load tests cover the new inputs.
    - *Exit:* two browser tabs each build a shelter and see the other's walls. Bytes per player per tick are measured against step 4's baseline at 1000 bots, 1.9 KB. The earlier 0.96 KB was with most bots sharing a few hundred herbivores; people add to the population, and 1000 of them fill a quarter of a 64x64 world. Met: both shelters stood and each tab saw the other's, and building itself adds nothing measurable (2.8 KB with and without it). Hearts had raised the baseline to 2.8, and sending health only for the hurt brought it to 2.4.
-7. **Playtest and tune**, with the results written up in game.md. The first round is done; see [First playtest](game.md#first-playtest). Its first two changes, a slower pace and simpler controls, are in, and day and night come next, followed by another round.
+7. **Playtest and tune**, with the results written up in game.md. The first round is done; see [First playtest](game.md#first-playtest). The slower pace, simpler controls, and [day and night](game.md#day-and-night) that came out of it are in. A second round is next.
 
 ## What the playtest should answer
 

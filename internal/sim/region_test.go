@@ -50,7 +50,7 @@ func TestRegionIntentsMatchSequential(t *testing.T) {
 	spaced, near := DefaultBehaviorRules(), DefaultBehaviorRules()
 	spaced.HerbivoreSpacing = 3
 	near.SenseRadius, near.FleeRadius, near.PersonFleeRadius, near.HerbivoreSpacing = 1, 1, 1, 2
-	for _, rules := range []BehaviorRules{DefaultBehaviorRules(), wide, spaced, near, herdRules()} {
+	for _, rules := range []BehaviorRules{DefaultBehaviorRules(), wide, spaced, near, herdRules(), nightRules()} {
 		sequential, err := NewBehaviorGenerator(rules)
 		if err != nil {
 			t.Fatal(err)
@@ -107,6 +107,10 @@ func TestRegionIntentsDivergeWithNarrowHalo(t *testing.T) {
 	alarm := DefaultBehaviorRules()
 	alarm.HerbivoreAlarmRadius = 3
 	t.Run("alarm", func(t *testing.T) { testNarrowHaloDiverges(t, alarm) })
+	// Prey is dense here, so the nearest is rarely far.
+	night := nightRules()
+	night.SenseRadius, night.FleeRadius, night.PersonFleeRadius, night.Night.PredatorSense = 1, 1, 1, 2
+	t.Run("night", func(t *testing.T) { testNarrowHaloDiverges(t, night) })
 }
 
 func testNarrowHaloDiverges(t *testing.T, rules BehaviorRules) {

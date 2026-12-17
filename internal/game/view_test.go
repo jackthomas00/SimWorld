@@ -131,7 +131,7 @@ func TestPlayRulesFollowTheWorld(t *testing.T) {
 	s := DefaultWorldSettings()
 	want = playRules{
 		Bite: s.PersonBite, Upkeep: s.PersonUpkeep, StepCost: s.StepCost, Full: s.PersonFull,
-		Strike: s.PersonStrike, Carry: s.Work.Carry, WallWood: s.Work.WallWood, TreeWood: s.TreeWood,
+		Night: s.Night, Strike: s.PersonStrike, Carry: s.Work.Carry, WallWood: s.Work.WallWood, TreeWood: s.TreeWood,
 		Health: s.PersonHealth, HealAt: s.HealAt, Sense: 3,
 		Weak: s.HerbivoreNewborn, Stages: [2]int64{10 * EnergyScale, 17 * EnergyScale},
 	}

@@ -2,6 +2,7 @@ package sim
 
 import (
 	"fmt"
+	"math"
 	"slices"
 )
 
@@ -45,6 +46,52 @@ type BehaviorRules struct {
 	// alarm. It must be at most SenseRadius. Zero means herbivores ignore
 	// people.
 	PersonFleeRadius int32
+	// Night makes predators more dangerous for part of every day. The zero
+	// value turns it off.
+	Night NightRules
+}
+
+// NightRules divide time into days that end in a night. Predators hunt by
+// sight in the day and by scent at night:
+//   - In the day they sense prey within SenseRadius, as always, but only prey
+//     that no structure hides.
+//   - At night they sense it within PredatorSense, through structures too, and
+//     ones that are sated still hunt people.
+//
+// The time of day follows from the tick, so it is not part of the state.
+type NightRules struct {
+	// Cycle is the length of a day with its night, in ticks. Zero turns night
+	// off, and then the other fields must be zero too.
+	Cycle int32
+	// Length is how many ticks at the end of each cycle are night. It must be
+	// between 1 and Cycle - 1.
+	Length int32
+	// PredatorSense replaces SenseRadius for predators at night. It must be
+	// between SenseRadius and MaxSenseRadius.
+	PredatorSense int32
+}
+
+// On reports whether there are days and nights.
+func (n NightRules) On() bool { return n.Cycle > 0 }
+
+// Dark reports whether it is night in the state with this tick, whose
+// creatures decide what to do in the tick that follows.
+func (n NightRules) Dark(tick Tick) bool {
+	return n.On() && uint64(tick)%uint64(n.Cycle) >= uint64(n.Cycle-n.Length)
+}
+
+func (n NightRules) validate(senseRadius int32) error {
+	switch {
+	case n == (NightRules{}):
+		return nil
+	case n.Cycle < 2:
+		return fmt.Errorf("a day must last at least 2 ticks: %d", n.Cycle)
+	case n.Length < 1 || n.Length >= n.Cycle:
+		return fmt.Errorf("night must last between 1 and %d ticks: %d", n.Cycle-1, n.Length)
+	case n.PredatorSense < senseRadius || n.PredatorSense > MaxSenseRadius:
+		return fmt.Errorf("predator sense at night must be between %d and %d: %d", senseRadius, MaxSenseRadius, n.PredatorSense)
+	}
+	return nil
 }
 
 // MaxSenseRadius bounds the square each creature scans per tick.
@@ -93,7 +140,7 @@ func (rules BehaviorRules) Validate() error {
 			rules.HerbivoreReproduceAt, rules.PredatorReproduceAt)
 	}
 
-	return nil
+	return rules.Night.validate(rules.SenseRadius)
 }
 
 // NewBehaviorGenerator returns an IntentGenerator that drives herbivores and
@@ -120,7 +167,9 @@ func (rules BehaviorRules) Validate() error {
 //
 // Predators follow the same steps 2-5 with herbivores and people as food, and
 // do not flee.
-// A predator at or above PredatorSatedAt only reproduces or rests.
+// A predator at or above PredatorSatedAt only reproduces or rests, except that
+// at night it hunts people it senses. See NightRules for what predators sense
+// in the day and at night.
 //
 // Structures block all of this: a creature never steps into one or through a
 // corner closed by two, and does not go for food behind such a corner. It
@@ -271,6 +320,43 @@ func (b *behavior) sensedFrom(from Position, at func(Position) []EntityID) func(
 	}
 }
 
+// inSightOf narrows at to the cells that a creature at from can see.
+func (b *behavior) inSightOf(from Position, at func(Position) []EntityID) func(Position) []EntityID {
+	if b.filled == nil {
+		return at
+	}
+	return func(p Position) []EntityID {
+		if found := at(p); len(found) > 0 && b.sees(from, p) {
+			return found
+		}
+		return nil
+	}
+}
+
+// sees reports whether no structure hides to from a creature at from. It walks
+// the straight line between them one cell at a time along the longer axis,
+// rounding the other to the nearest cell, halves away from from. A structure
+// on the way hides to, and so does a closed corner. Every cell it reads lies
+// between the two.
+func (b *behavior) sees(from, to Position) bool {
+	steps := int32(chebyshevDistance(from, to))
+	along := func(d, i int32) int32 { // d*i/steps, rounded
+		if d < 0 {
+			return -((-2*d*i + steps) / (2 * steps))
+		}
+		return (2*d*i + steps) / (2 * steps)
+	}
+	last := from
+	for i := int32(1); i <= steps; i++ {
+		p := Position{X: from.X + along(to.X-from.X, i), Y: from.Y + along(to.Y-from.Y, i)}
+		if p != to && b.structureAt(p) || cornerBlocked(last, p, b.structureAt) {
+			return false
+		}
+		last = p
+	}
+	return true
+}
+
 func (b *behavior) generate() Intents {
 	var out Intents
 	b.generateFor(sortedIDs(b.snapshot.CreatureIDs), &out)
@@ -340,11 +426,29 @@ func (b *behavior) herbivore(c Creature, moveDraw, birthDraw uint32, out *Intent
 		}
 		return
 	}
-	b.forage(c, b.rules.HerbivoreReproduceAt, b.plantsAtCell, feed, moveDraw, birthDraw, out)
+	b.forage(c, b.rules.SenseRadius, b.rules.HerbivoreReproduceAt, b.plantsAtCell, feed, moveDraw, birthDraw, out)
 }
 
 func (b *behavior) predator(c Creature, moveDraw, birthDraw uint32, out *Intents) {
+	feed := func(target EntityID) FeedIntent {
+		return FeedIntent{ActorID: c.ID, TargetID: target}
+	}
+	sense, prey := b.rules.SenseRadius, b.kindAt(KindHerbivore, KindPerson)
+	dark := b.rules.Night.Dark(b.snapshot.Tick)
+	switch {
+	case dark:
+		sense = b.rules.Night.PredatorSense
+	case b.rules.Night.On():
+		prey = b.inSightOf(c.Position, prey)
+	}
+
 	if b.rules.PredatorSatedAt > 0 && c.Energy >= b.rules.PredatorSatedAt {
+		if people := b.kindAt(KindPerson); dark {
+			if _, _, found := b.nearest(c.Position, sense, b.sensedFrom(c.Position, people)); found {
+				b.forage(c, sense, math.MaxInt64, people, feed, moveDraw, birthDraw, out)
+				return
+			}
+		}
 		if c.Energy >= b.rules.PredatorReproduceAt {
 			if to, ok := pick(b.freeNeighbors(c.Position), birthDraw); ok {
 				out.Reproduce = append(out.Reproduce, ReproductionIntent{ParentID: c.ID, To: to})
@@ -353,16 +457,14 @@ func (b *behavior) predator(c Creature, moveDraw, birthDraw uint32, out *Intents
 		return
 	}
 
-	feed := func(target EntityID) FeedIntent {
-		return FeedIntent{ActorID: c.ID, TargetID: target}
-	}
-	b.forage(c, b.rules.PredatorReproduceAt, b.kindAt(KindHerbivore, KindPerson), feed, moveDraw, birthDraw, out)
+	b.forage(c, sense, b.rules.PredatorReproduceAt, prey, feed, moveDraw, birthDraw, out)
 }
 
 // forage implements the shared steps: reproduce, eat in reach, approach food,
-// or wander.
+// or wander. The creature senses food within sense cells.
 func (b *behavior) forage(
 	c Creature,
+	sense int32,
 	reproduceAt int64,
 	food func(Position) []EntityID,
 	feed func(EntityID) FeedIntent,
@@ -377,7 +479,7 @@ func (b *behavior) forage(
 		}
 	}
 
-	target, targetPos, found := b.nearest(c.Position, b.rules.SenseRadius, b.sensedFrom(c.Position, food))
+	target, targetPos, found := b.nearest(c.Position, sense, b.sensedFrom(c.Position, food))
 	if found && withinReach(c.Position, targetPos) {
 		out.Feed = append(out.Feed, feed(target))
 		return

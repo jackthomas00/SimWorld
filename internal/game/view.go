@@ -61,6 +61,9 @@ type playRules struct {
 	Carry    int64 `json:"carry"`    // the most wood a person holds
 	WallWood int64 `json:"wallWood"` // what a wall costs and holds; 0 when there is no building
 	TreeWood int64 `json:"treeWood"` // what a new tree holds
+	// Night is when predators sense you from farther away, and hunt you even
+	// when they are fed. Its zero value is a world without nights.
+	Night sim.NightRules `json:"night"`
 	// Weak is the energy below which a creature is drawn weak. Plants are
 	// drawn at stage 0 below Stages[0] energy and 1 below Stages[1].
 	Weak   int64    `json:"weak"`
@@ -98,6 +101,7 @@ func newPlayRules(rules sim.Rules, behavior sim.BehaviorRules) playRules {
 		Health:   rules.People.Health,
 		HealAt:   healAt,
 		Sense:    behavior.SenseRadius,
+		Night:    behavior.Night,
 		sated:    behavior.PredatorSatedAt,
 		Bite:     rules.People.Bite,
 		Upkeep:   rules.Metabolism.Person,

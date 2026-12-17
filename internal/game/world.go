@@ -74,6 +74,9 @@ type WorldSettings struct {
 	// from predators one appears when there is room. Each pays StepCost too.
 	PersonEnergy, PersonUpkeep, PersonBite, PersonFull int64
 	SpawnClearance                                     int32
+	// Night sets the length of days and nights, and how far predators sense
+	// prey at night.
+	Night sim.NightRules
 	// PersonFleeRadius is how near a person may come before herbivores run.
 	// Zero means they never do.
 	PersonFleeRadius int32
@@ -129,6 +132,8 @@ func DefaultWorldSettings() WorldSettings {
 		// Predators see 3 cells, so one 6 away is neither a surprise nor
 		// already hunting you.
 		SpawnClearance: 6,
+		// 4 minutes of day and 1 of night, at 5 ticks a second.
+		Night: sim.NightRules{Cycle: 1500, Length: 300, PredatorSense: 6},
 		// A hunter who reacts 2 ticks late catches a herbivore in 5 ticks on
 		// average and 12 in the slowest tenth. If prey ran only at 2 cells, it
 		// would be 3 and 6, and with a reach of 1 it is 13 and 30.
@@ -191,6 +196,7 @@ func NewWorld(seed uint64, size int32, s WorldSettings) (*sim.World, error) {
 	behavior.HerbivoreSatedAt = s.HerbivoreFull
 	behavior.HerbivoreAlarmRadius = s.AlarmRadius
 	behavior.PersonFleeRadius = s.PersonFleeRadius
+	behavior.Night = s.Night
 	return sim.NewPopulatedWorld(fmt.Sprintf("game-seed-%d", seed), config, initial, sim.WithRules(rules), sim.WithBehavior(behavior))
 }
 

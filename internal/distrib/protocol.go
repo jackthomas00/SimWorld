@@ -30,9 +30,9 @@ import (
 // Version 2 added BehaviorRules.HerbivoreSpacing, and version 3 its
 // HerbivoreSatedAt and HerbivoreAlarmRadius, which an older worker would
 // silently ignore. Version 4 added Creature.Wood, version 5
-// RegionInput.Structures, and version 6 people (KindPerson and
-// BehaviorRules.PersonFleeRadius).
-const ProtocolVersion = 6
+// RegionInput.Structures, version 6 people (KindPerson and
+// BehaviorRules.PersonFleeRadius). Version 7 added BehaviorRules.Night.
+const ProtocolVersion = 7
 
 // WorkID identifies one piece of work. A result answers a task only if
 // their IDs are equal.

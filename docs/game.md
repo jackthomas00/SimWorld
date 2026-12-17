@@ -388,7 +388,7 @@ Building costs nothing measurable. What hearts still add is mostly people who li
 
 Findings from 2026-12-17: survival is easier, which is good, but everything seems to be dying all the time, you need food every 10 seconds, and you have to leave your shelter to get it. Hunting is easy in a crowd and hard elsewhere, and it is hard to press Space while prey is in reach. Switching between mouse and keys is awkward. Above all, eating and building walls is all there is, and that is boring.
 
-The plan from there: slow life down and simplify the controls (both done, below), then day and night, so that walls have a purpose, then things that make a home worth keeping, such as planting, storage and doors.
+The plan from there: slow life down, simplify the controls, and add day and night, so that walls have a purpose (all done, below), then things that make a home worth keeping, such as planting, storage and doors.
 
 #### A slower life
 
@@ -423,6 +423,31 @@ Measured on the old settings, a herbivore lived 34 seconds and a predator 11, an
 
 - **The panel speaks in time**, not energy: how full you are and how long that lasts.
 - **Traffic** at 1000 bots is 2.6 KB per bot per tick, from 2.3-2.4. Nobody died in that run, so more bots were walking around.
+
+### Day and night
+
+A day lasts 4 minutes and the night after it 1 (`WorldSettings.Night`; the rule is in [tick-semantics.md](tick-semantics.md#5-working-state-and-commit-boundary)). It gives walls a purpose and the game a rhythm: by day you eat and gather, and by dark you need to be behind walls.
+
+- **By day predators hunt by sight.** Only hungry ones do, they notice you within 3 cells, and trees and walls hide you.
+- **At night they hunt by scent.** They notice you from 6 cells, even through walls, and even fed ones come for you. They wait outside your shelter until morning, then lose interest, because they can no longer see you.
+- **The client shows it.** A clock counts down to dark and to morning, dusk warns you 20 seconds ahead, the view closes in around you, predators' eyes shine in the dark, and the death screen counts the nights you lived through.
+- **No new state.** The time of day follows from the tick, so replay and the state hash are unaffected.
+
+Scripted players (`SURVIVAL=1 go test ./internal/game -run TestSurvival -v`), 48 of them for 6000 ticks each:
+
+| Player | Killed per day | Killed per night | Average life |
+| --- | --- | --- | --- |
+| Hunts, runs from predators, no nights in the world | 0.36 | | 11 min |
+| The same, out in the open at night | 0.17 | 1.33 | 3.3 min |
+| The same, walled in from 10 seconds before dark | 0.36 | 0.09 | 11 min |
+
+Nights do not change the animals: herds, predator numbers and lifespans are the same as without them.
+
+**To watch in the next playtest:**
+
+- Is a minute behind walls tense or dull? There is nothing to do in there yet.
+- A shelter costs 8 wood, about 3 seconds at a tree. Is that too cheap to care about, or to come back to?
+- Someone who joins, or comes back from death, at night starts in the open without wood, and will probably die again.
 
 ## Later, roughly in order
 

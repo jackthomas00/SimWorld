@@ -345,6 +345,12 @@ func TestNewBehaviorGeneratorRejectsInvalidRules(t *testing.T) {
 		func(r *BehaviorRules) { r.HerbivoreSatedAt = -1 },
 		func(r *BehaviorRules) { r.HerbivoreAlarmRadius = -1 },
 		func(r *BehaviorRules) { r.HerbivoreAlarmRadius = MaxSenseRadius + 1 },
+		func(r *BehaviorRules) { r.Night = NightRules{Cycle: 1, Length: 1, PredatorSense: 5} },
+		func(r *BehaviorRules) { r.Night = NightRules{Cycle: 10, PredatorSense: 5} },
+		func(r *BehaviorRules) { r.Night = NightRules{Cycle: 10, Length: 10, PredatorSense: 5} },
+		func(r *BehaviorRules) { r.Night = NightRules{Length: 5, PredatorSense: 5} },
+		func(r *BehaviorRules) { r.Night = NightRules{Cycle: 10, Length: 5, PredatorSense: r.SenseRadius - 1} },
+		func(r *BehaviorRules) { r.Night = NightRules{Cycle: 10, Length: 5, PredatorSense: MaxSenseRadius + 1} },
 	} {
 		rules := DefaultBehaviorRules()
 		mutate(&rules)

@@ -93,6 +93,12 @@
     <div class="muted" id="who">connecting…</div>
   </div>
 
+  <section id="time" style="display:none">
+    <h2 id="day">Day 1</h2>
+    <div id="clock">&nbsp;</div>
+    <div class="bar"><div id="clockBar" style="background:#e0b04a"></div></div>
+  </section>
+
   <section>
     <h2>You</h2>
     <div id="hearts" role="img"></div>
@@ -118,7 +124,7 @@
       <span><kbd>Right</kbd></span><span>builds even where a plant grows</span>
     </div>
     <p class="muted" style="margin:8px 0 0"><span id="costs"></span> Plants are eaten standing still; everything else works on the run. You walk around animals and trees by yourself.</p>
-    <p class="muted" style="margin:8px 0 0">Herbivores run when you get close. You lunge at one from two cells away, so keep Space down as you chase. A red predator marked <b style="color:var(--bad)">!</b> is hungry and can see you. Its bites cost hearts, and you can't fight back, so run. <span id="healing"></span></p>
+    <p class="muted" style="margin:8px 0 0">Herbivores run when you get close. You lunge at one from two cells away, so keep Space down as you chase. A red predator marked <b style="color:var(--bad)">!</b> is after you. Its bites cost hearts, and you can't fight back, so run. <span id="nights"></span> <span id="healing"></span></p>
     <p class="muted" style="margin:8px 0 0" id="building"></p>
   </section>
 
@@ -244,6 +250,8 @@ async function loadRules() {
   rules = data;
   $("costs").textContent = `A full stomach lasts ${lasting(rules.full, rules.upkeep + rules.stepCost)} of walking, or ${lasting(rules.full, rules.upkeep)} of sitting still.`;
   $("building").textContent = rules.wallWood ? `You carry up to ${rules.carry} wood, and a wall costs ${rules.wallWood}. Walls stop everyone, predators too, also between two that touch at a corner: four around you make a shelter. Take one down to get out.` : "";
+  $("nights").textContent = rules.night.Cycle ? `By day, only hungry ones hunt you, and only if they see you within ${rules.sense} cells: trees and walls hide you. At night they all do, and they smell you from ${rules.night.PredatorSense} cells, even through walls. Be walled in before dark.` : "";
+  $("time").style.display = rules.night.Cycle ? "" : "none";
   $("healing").textContent = rules.healAt ? `Hearts come back while your stomach is at least ${percent(rules.healAt)} full.` : "";
 }
 
@@ -320,6 +328,7 @@ function onTick(t) {
     if (prev && c.x !== prev.x) flip = c.x < prev.x;
     facing.set(c.id, { x: c.x, flip });
   }
+  passTime(t.tick);
   if (t.full) for (const id of anim.keys()) if (!creatures.has(id)) anim.delete(id);
   updatePanel();
 }
@@ -363,6 +372,91 @@ function onYou(y) {
   updatePanel();
 }
 
+// ---------- Day and night ----------
+// The server's world decides when it is night (NightRules in
+// internal/sim/behavior.go); dusk is only the warning before it.
+const DUSK = 100, DAWN = 40;    // ticks
+let partOfDay = "", outAt = 0, nights = 0; // outAt: who you were at nightfall; nights: how many this person lived through
+
+const phaseOf = (tick) => tick % rules.night.Cycle;
+const nightStart = () => rules.night.Cycle - rules.night.Length;
+const isDark = () => rules.night.Cycle > 0 && phaseOf(world.tick) >= nightStart();
+
+function passTime(tick) {
+  if (!rules.night.Cycle) return;
+  const was = partOfDay, at = phaseOf(tick);
+  partOfDay = at >= nightStart() ? "night" : at >= nightStart() - DUSK ? "dusk" : "day";
+  if (partOfDay === was) return;
+  if (partOfDay === "dusk") note(`It is getting dark. Get ${4 * rules.wallWood} wood and wall yourself in.`, true);
+  if (partOfDay === "night") {
+    outAt = was ? me.creature : 0;
+    note("Night. Every predator is hunting, and they can smell you.", true);
+  }
+  if (partOfDay === "day" && was) {
+    if (me.creature && me.creature === outAt) note(++nights > 1 ? `Morning. That makes ${nights} nights you made it through.` : "Morning. You made it through the night.");
+    else note("Morning.");
+  }
+}
+
+// How dark it looks, from 0 to 1, between ticks too.
+function darkness(now) {
+  if (!rules.night.Cycle) return 0;
+  const { Cycle } = rules.night, at = phaseOf(world.tick) + Math.min(1, (now - lastTickAt) / tickInterval), start = nightStart();
+  if (at < start) return 0.5 * Math.max(0, 1 - (start - at) / DUSK);
+  return Math.min(1, 0.5 + (at - start) / 50, Math.max(0, (Cycle - at) / DAWN));
+}
+
+function updateClock() {
+  if (!rules.night.Cycle) return;
+  const at = phaseOf(world.tick), start = nightStart(), dark = at >= start;
+  const left = Math.round(((dark ? rules.night.Cycle : start) - at) * tickInterval / 1000);
+  const time = left < 60 ? `${left} s` : `${Math.floor(left / 60)} min ${left % 60} s`;
+  $("day").textContent = `${dark ? "Night" : "Day"} ${Math.floor(world.tick / rules.night.Cycle) + 1}`;
+  $("clock").textContent = dark ? `${time} until morning` : `${time} until dark`;
+  $("clock").style.color = partOfDay === "dusk" ? "var(--bad)" : "";
+  $("clockBar").style.width = 100 * (dark ? (rules.night.Cycle - at) / rules.night.Length : 1 - at / start) + "%";
+  $("clockBar").style.background = dark ? "#5c6fb0" : "#e0b04a";
+}
+
+// Whether a predator is after you: hungry and seeing you by day, or near
+// enough to smell you at night. The sight line is the engine's: behavior.sees.
+function afterYou(c, mine) {
+  const far = Math.max(Math.abs(c.x - mine.x), Math.abs(c.y - mine.y));
+  if (isDark()) return far <= rules.night.PredatorSense;
+  return !!c.hunting && far <= rules.sense && (!rules.night.Cycle || sees(c, mine));
+}
+function sees(a, b) {
+  const filled = filledCells(), steps = Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y));
+  const along = (d, i) => Math.sign(d) * Math.floor((2 * Math.abs(d) * i + steps) / (2 * steps));
+  let last = a;
+  for (let i = 1; i <= steps; i++) {
+    const p = { x: a.x + along(b.x - a.x, i), y: a.y + along(b.y - a.y, i) };
+    if ((i < steps && filled(p.x, p.y)) || cornerClosed(last, p.x, p.y, filled)) return false;
+    last = p;
+  }
+  return true;
+}
+
+// Night falls over everything but a circle around you. Predators' eyes shine
+// through it, so you see what comes for you.
+function drawNight(now, mine, eyes) {
+  const dark = darkness(now);
+  if (!dark) return;
+  const at = mine ? drawnAt(mine, now) : { x: cam.x - 0.5, y: cam.y - 0.5 };
+  const x = (at.x + 0.5) * cell, y = (at.y + 0.5) * cell, far = cell * 12;
+  const g = gctx.createRadialGradient(x, y, cell * 1.5, x, y, cell * 6);
+  g.addColorStop(0, `rgba(14,18,48,${0.25 * dark})`);
+  g.addColorStop(1, `rgba(8,10,32,${0.8 * dark})`);
+  gctx.fillStyle = g;
+  gctx.fillRect(x - far, y - far, 2 * far, 2 * far);
+  if (dark < 0.5) return;
+  const pad = cell >= 8 ? Math.round(cell / 10) : 0, px = (cell - pad * 2) / 8;
+  gctx.fillStyle = "#ffd23f";
+  for (const e of eyes) {
+    for (const col of e.flip ? [2, 6] : [1, 5]) gctx.fillRect(e.x * cell + pad + col * px, e.y * cell + pad + 3 * px, px, px);
+  }
+}
+
 // ---------- What happens to you ----------
 // The server says what happened in a tick; these spread it over the time
 // until the next one, so a bite or a meal is something you see happen.
@@ -393,8 +487,9 @@ function died(y) {
   const what = y.died === "hunger" ? "You starved" : "A predator killed you";
   note(what + ".", true, y.tick);
   $("death").children[0].textContent = what;
-  $("death").children[1].textContent = `You lasted ${time}. A new person is on the way.`;
+  $("death").children[1].textContent = `You lasted ${time}${nights ? ` and ${nights} night${nights > 1 ? "s" : ""}` : ""}. A new person is on the way.`;
   $("death").classList.add("on");
+  nights = 0;
 }
 
 // One number counts a whole meal or tree up, rather than one for every tick.
@@ -960,6 +1055,7 @@ function draw(now, dt) {
     ...[...creatures.values()].map((c) => ({ c, p: drawnAt(c, now) })),
     ...[...structures.values()].map((s) => ({ c: s, s, p: s })),
   ].sort((a, b) => a.p.y - b.p.y || a.c.id - b.c.id);
+  const eyes = [], alerts = [];
   for (const { c, s, p } of drawn) {
     if (s) {
       // They fill the cell, so they are drawn edge to edge.
@@ -992,9 +1088,9 @@ function draw(now, dt) {
     const meal = c === mine && bitesOf.get(grazing);
     if (meal && now - meal.start < CHEW_MS) y += Math.sin(Math.PI * (now - meal.start) / CHEW_MS) * 0.1;
     drawCreatureSprite(c, x, y, f && f.flip, c.weak || c.energy < rules.weak ? 0.55 : 1, hop);
-    if (c.hunting && mine && Math.max(Math.abs(c.x - mine.x), Math.abs(c.y - mine.y)) <= rules.sense) {
-      const bob = calm.matches ? 0 : Math.abs(Math.sin(now / 140)) * cell * 0.1;
-      outlined("!", p.x * cell + cell / 2, p.y * cell - bob, Math.max(14, cell * 0.8), "#ff4a3d");
+    if (c.kind === KIND_PREDATOR) {
+      eyes.push({ x, y: y - hop, flip: f && f.flip });
+      if (mine && afterYou(c, mine)) alerts.push(p);
     }
     // Hearts over anyone who is hurt.
     if (c.health < rules.health && cell >= 12) {
@@ -1010,6 +1106,11 @@ function draw(now, dt) {
       gctx.textAlign = "center";
       gctx.fillText(isMe ? "you" : "P" + c.controller, p.x * cell + cell / 2, (p.y - hop) * cell - 3);
     }
+  }
+  drawNight(now, mine, eyes);
+  for (const p of alerts) {
+    const bob = calm.matches ? 0 : Math.abs(Math.sin(now / 140)) * cell * 0.1;
+    outlined("!", p.x * cell + cell / 2, p.y * cell - bob, Math.max(14, cell * 0.8), "#ff4a3d");
   }
   drawWorkCursor(mine, now);
   floats = floats.filter((f) => now - f.start < FLOAT_MS);
@@ -1049,6 +1150,7 @@ requestAnimationFrame(frame);
 function updatePanel() {
   if (!world) return;
   $("tick").textContent = world.tick;
+  updateClock();
   const c = myCreature();
   if (c) {
     lastSeen = c;

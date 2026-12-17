@@ -258,7 +258,7 @@ func TestGeneratorsAgreeAmongStructuresAndPeople(t *testing.T) {
 	if testing.Short() {
 		seeds, ticks = seeds[:1], 15
 	}
-	for _, rules := range []BehaviorRules{DefaultBehaviorRules(), herdRules()} {
+	for _, rules := range []BehaviorRules{DefaultBehaviorRules(), herdRules(), nightRules()} {
 		sequential, err := NewBehaviorGenerator(rules)
 		if err != nil {
 			t.Fatal(err)
