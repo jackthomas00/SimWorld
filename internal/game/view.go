@@ -34,6 +34,10 @@ import (
 //	plant    "stage": 0, 1 or 2 (the sprite sizes; see playRules.Stages)
 //	creature "weak": true below playRules.Weak energy, omitted otherwise
 //
+// Two things about creatures are sent at both levels, since a player must be
+// able to see them: a person's "health", and "hunting": true on a predator
+// hungry enough to hunt.
+//
 // Structures are always sent whole: they change only when someone takes wood
 // from them.
 const NearRadius = 2
@@ -50,13 +54,19 @@ type playRules struct {
 	Upkeep   int64 `json:"upkeep"`   // a person's energy per tick
 	StepCost int64 `json:"stepCost"` // energy per cell walked, on top of upkeep
 	Full     int64 `json:"full"`     // a person at this energy cannot eat
+	Health   int32 `json:"health"`   // a person's unhurt health: the bites that kill one
+	HealAt   int64 `json:"healAt"`   // the energy from which wounds heal; 0 when they do not
+	Sense    int32 `json:"sense"`    // how far a hunting predator sees, in cells
 	// Weak is the energy below which a creature is drawn weak. Plants are
 	// drawn at stage 0 below Stages[0] energy and 1 below Stages[1].
 	Weak   int64    `json:"weak"`
 	Stages [2]int64 `json:"stages"`
+
+	// sated is the energy at which a predator stops hunting; 0 means never.
+	sated int64
 }
 
-func newPlayRules(rules sim.Rules) playRules {
+func newPlayRules(rules sim.Rules, behavior sim.BehaviorRules) playRules {
 	// A plant is full grown shortly before it can seed. Worlds without
 	// seeding use the engine's default threshold.
 	grown := rules.Environment.SeedThreshold
@@ -68,7 +78,15 @@ func newPlayRules(rules sim.Rules) playRules {
 	if full == 0 {
 		full = rules.People.Energy
 	}
+	healAt := rules.People.HealAt
+	if rules.People.HealEvery == 0 {
+		healAt = 0
+	}
 	return playRules{
+		Health:   rules.People.Health,
+		HealAt:   healAt,
+		Sense:    behavior.SenseRadius,
+		sated:    behavior.PredatorSatedAt,
 		Bite:     rules.People.Bite,
 		Upkeep:   rules.Metabolism.Person,
 		StepCost: rules.Movement.EnergyCost,
@@ -191,6 +209,15 @@ func (r playRules) appendCreature(b []byte, c sim.Creature, exact bool) []byte {
 		b = strconv.AppendInt(b, c.Energy, 10)
 	} else if c.Energy < r.Weak {
 		b = append(b, `,"weak":true`...)
+	}
+	switch c.Kind {
+	case sim.KindPerson:
+		b = append(b, `,"health":`...)
+		b = strconv.AppendInt(b, int64(c.Health), 10)
+	case sim.KindPredator:
+		if r.sated == 0 || c.Energy < r.sated {
+			b = append(b, `,"hunting":true`...)
+		}
 	}
 	if c.Controller != sim.NoPlayer {
 		b = append(b, `,"controller":`...)

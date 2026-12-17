@@ -12,7 +12,7 @@ Status: steps 1 to 5 are done. This is the plan for the next slice in [game.md](
 | Where trees grow | On barren ground, outside the meadows | Food and wood are then in different places, so a trip has a purpose. |
 | Building | One kind of wall, 2 wood, on a neighboring cell. A person carries at most 10 wood. | Four walls close a shelter (see [Corners](#corners)), so one full load is enough. |
 | Taking walls down | The same action as gathering: taking the last wood from a wall removes it | No separate demolish action, and nobody can be walled in for good. Anyone can take down any wall until ownership arrives on rung 3. |
-| Hunting | Eat a neighboring herbivore in one action, as predators do | It reuses the feeding phase. There is no health or weapon system yet. |
+| Hunting | Eat a neighboring herbivore in one action, as predators do | It reuses the feeding phase. There is no weapon system yet, and herbivores have no health. |
 | Herbivores and people | Herbivores flee people within 2 cells | The plan was that chasing in the open rarely works, so hunting becomes a reason to build. Step 4 measured otherwise: it works, only more slowly. Step 7 decides what to do about it. |
 | Predators and people | Predators hunt people as they hunt herbivores. People cannot fight back yet. | It makes walls matter. Fighting comes later, as its own decision. |
 | People and people | No direct harm | The fairness of player fights stays an open decision. |
@@ -74,6 +74,7 @@ One commit each. The game stays playable after every step.
    - *Exit:* a scripted session with joins, hunting, a death, a respawn and a leave replays to the same hash at every tick, including from a mid-session checkpoint. Met: `TestReplayReproducesSession`. [game.md](game.md#people) has what playing a person is like in numbers.
 5. **Gather and build.** Done, in the engine only: the work phase, its inputs and the drawn tie-break ([spec](tick-semantics.md#work)). Players cannot send them until step 6.
    - *Exit:* a session that gathers, builds and takes down walls replays the same way. Two people who repeatedly contest a cell each win a fair share. Wood is conserved: every unit that leaves a tree or wall ends up with a person, in a wall, or lost by a documented rule. Met: `TestReplayReproducesBuildingSession` and `TestContestedWorkIsFair`. Wood is lost with people who die or leave, and when someone with full arms takes a wall down.
+   Added before step 6, because nobody can build while one bite kills: people have hearts and grazing takes time. Done; see [Hearts and meals](game.md#hearts-and-meals).
 6. **Server and client.**
    - Click a neighboring tree or wall to take wood, and an empty cell to build. The panel shows your wood.
    - Bots gather and build, so load tests cover the new inputs.
@@ -95,5 +96,5 @@ If nobody builds a second thing, fix that before adding anything else.
 
 - **Doors.** You take a wall down and put it back. This is the likeliest first addition.
 - **Planting and farming.** The rest of rung 2, next if walls are fun.
-- **Weapons, health, dropped items, other materials, ownership, accounts and quests.**
+- **Weapons, dropped items, other materials, ownership, accounts and quests.**
 - **Restarting the server without losing the world.** `cmd/simworld-game` starts a new world every time, so a restart loses every wall. The checkpoints and log needed to continue already exist. This should come straight after the slice.

@@ -292,4 +292,7 @@ func TestFeedingRejectsNegativeCost(t *testing.T) {
 	if _, err := resolveFeeding(&state, nil, FeedingRules{EnergyCost: -1}); err == nil {
 		t.Fatalf("expected error for negative cost")
 	}
+	if _, err := resolveFeeding(&state, nil, FeedingRules{PersonBiteEvery: -1}); err == nil {
+		t.Fatal("resolveFeeding accepted a negative bite interval")
+	}
 }

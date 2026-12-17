@@ -35,6 +35,8 @@ type seenCreature struct {
 	Y          int32          `json:"y"`
 	Energy     *int64         `json:"energy"`
 	Weak       bool           `json:"weak"`
+	Health     int32          `json:"health"`
+	Hunting    bool           `json:"hunting"`
 	Controller sim.PlayerID   `json:"controller"`
 }
 
@@ -54,6 +56,8 @@ type cmpCreature struct {
 	Energy     int64
 	Exact      bool
 	Weak       bool
+	Health     int32
+	Hunting    bool
 	Controller sim.PlayerID
 }
 
@@ -67,7 +71,7 @@ type cmpPlant struct {
 }
 
 func (c seenCreature) cmp() cmpCreature {
-	out := cmpCreature{ID: c.ID, Kind: c.Kind, X: c.X, Y: c.Y, Weak: c.Weak, Controller: c.Controller}
+	out := cmpCreature{ID: c.ID, Kind: c.Kind, X: c.X, Y: c.Y, Weak: c.Weak, Health: c.Health, Hunting: c.Hunting, Controller: c.Controller}
 	if c.Energy != nil {
 		out.Energy, out.Exact = *c.Energy, true
 	}
@@ -99,10 +103,10 @@ func decodeViewEvent(t *testing.T, event []byte) viewEventJSON {
 }
 
 // The test worlds use the engine's default rules.
-var testPlayRules = newPlayRules(sim.DefaultRules())
+var testPlayRules = newPlayRules(sim.DefaultRules(), sim.DefaultBehaviorRules())
 
 func TestPlayRulesFollowTheWorld(t *testing.T) {
-	want := playRules{Bite: 3, Upkeep: 1, StepCost: 1, Full: 40, Weak: 5, Stages: [2]int64{10, 17}}
+	want := playRules{Bite: 3, Upkeep: 1, StepCost: 1, Full: 40, Health: 1, Sense: sim.DefaultBehaviorRules().SenseRadius, Weak: 5, Stages: [2]int64{10, 17}, sated: 30}
 	if testPlayRules != want {
 		t.Fatalf("default rules: %+v, want %+v", testPlayRules, want)
 	}
@@ -125,6 +129,7 @@ func TestPlayRulesFollowTheWorld(t *testing.T) {
 	s := DefaultWorldSettings()
 	want = playRules{
 		Bite: s.PersonBite, Upkeep: s.PersonUpkeep, StepCost: s.StepCost, Full: s.PersonFull,
+		Health: s.PersonHealth, HealAt: s.HealAt, Sense: 3,
 		Weak: 5 * EnergyScale, Stages: [2]int64{10 * EnergyScale, 17 * EnergyScale},
 	}
 	if res.Code != 200 || got != want {
@@ -222,6 +227,10 @@ func window(state sim.WorldState, center sim.Position, radius int32, own sim.Ent
 			} else {
 				x.Weak = c.Energy < testPlayRules.Weak
 			}
+			if c.Kind == sim.KindPerson {
+				x.Health = c.Health
+			}
+			x.Hunting = c.Kind == sim.KindPredator && c.Energy < testPlayRules.sated
 			w.creatures[id] = x
 		}
 	}

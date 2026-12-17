@@ -132,6 +132,8 @@ type IntentOutcome[T any, R interface {
 	// Phase is the resolver's verdict. It means something only when Result is
 	// InputAccepted: an intent that fails the checks never reaches its phase.
 	Phase R
+	// Gained is the energy a feeding brought, and zero for anything else.
+	Gained int64
 }
 
 // Accepted reports whether the intent passed the input checks. It may still
@@ -154,7 +156,8 @@ func (o IntentOutcome[T, R]) Reason() string {
 	return o.Phase.String()
 }
 
-// TickReport holds one outcome per submitted input, in canonical order.
+// TickReport holds one outcome per submitted input, in canonical order, and
+// the bites of the tick.
 type TickReport struct {
 	Joins    []InputOutcome[Join]
 	Releases []InputOutcome[Release]
@@ -162,6 +165,16 @@ type TickReport struct {
 	Feed     []IntentOutcome[PlayerFeed, FeedRejection]
 	Gather   []IntentOutcome[PlayerGather, WorkRejection]
 	Build    []IntentOutcome[PlayerBuild, WorkRejection]
+	// Bites are what predators did to people, in the order it happened. They
+	// are the one part of the report that answers no input.
+	Bites []Bite
+}
+
+// Bite is a predator wounding a person or, with Killed, eating them.
+type Bite struct {
+	Predator, Person EntityID
+	Player           PlayerID // who controls the person
+	Killed           bool
 }
 
 // The add functions copy a phase's verdicts into the outcomes of the player
@@ -186,16 +199,18 @@ func (r *TickReport) addMovement(result MovementResult) {
 }
 
 func (r *TickReport) addFeeding(result FeedingResult) {
+	r.Bites = result.Bites
 	if len(r.Feed) == 0 {
 		return
 	}
-	verdicts := make(map[EntityID]FeedRejection, len(result.Outcomes))
+	verdicts := make(map[EntityID]FeedOutcome, len(result.Outcomes))
 	for _, o := range result.Outcomes {
-		verdicts[o.Intent.ActorID] = o.Result
+		verdicts[o.Intent.ActorID] = o
 	}
 	for i := range r.Feed {
 		if o := &r.Feed[i]; o.Accepted() {
-			o.Phase = verdicts[o.Input.Intent.ActorID]
+			v := verdicts[o.Input.Intent.ActorID]
+			o.Phase, o.Gained = v.Result, v.Gained
 		}
 	}
 }
@@ -347,7 +362,7 @@ func applyInputs(
 			o.Creature = working.NextEntity + EntityID(len(spawned))
 			spawned = append(spawned, Creature{
 				ID: o.Creature, Kind: KindPerson, Position: at,
-				Controller: j.Player, Energy: people.Energy, Health: 1,
+				Controller: j.Player, Energy: people.Energy, Health: people.Health,
 			})
 		}
 		report.Joins = append(report.Joins, o)

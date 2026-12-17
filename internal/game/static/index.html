@@ -63,6 +63,17 @@
   .players span.me { background: var(--me); }
   main { position: relative; overflow: auto; display: flex; padding: 16px; }
   #grid { margin: auto; flex: none; image-rendering: pixelated; box-shadow: 0 2px 12px rgba(0,0,0,.15); border-radius: 4px; }
+  #hearts { display: flex; gap: 4px; margin: 2px 0 8px; }
+  #hearts canvas { width: 24px; height: 24px; image-rendering: pixelated; }
+  #hearts .hurt { animation: hurt .5s; }
+  @keyframes hurt { 0%, 60% { transform: scale(1.5); } 100% { transform: none; } }
+  #death {
+    position: absolute; inset: 0; display: none; place-content: center; text-align: center;
+    background: rgba(30, 12, 10, .72); color: #fff; animation: fadein .4s;
+  }
+  #death.on { display: grid; }
+  #death strong { font-size: 28px; }
+  @keyframes fadein { from { opacity: 0; } }
   #banner {
     position: absolute; left: 50%; top: 24px; transform: translateX(-50%);
     background: var(--panel); border: 1px solid var(--line); border-radius: 8px;
@@ -83,6 +94,7 @@
 
   <section>
     <h2>You</h2>
+    <div id="hearts" role="img"></div>
     <div class="big" id="energy">–</div>
     <div class="bar" id="energyBar"><div></div></div>
     <div class="muted" id="where" style="margin-top:6px">&nbsp;</div>
@@ -91,11 +103,11 @@
   <section>
     <h2>Controls</h2>
     <div class="keys">
-      <span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></span><span>move one cell; hold two for a diagonal (arrows work too)</span>
-      <span><kbd>Space</kbd></span><span>eat what is in reach: a herbivore, or else the best plant</span>
+      <span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></span><span>walk for as long as you hold it; two for a diagonal (arrows work too)</span>
+      <span><kbd>Space</kbd></span><span>eat for as long as you hold it: a herbivore in reach, or else the marked plant, standing still</span>
     </div>
-    <p class="muted" style="margin:8px 0 0">The world ticks a few times a second. Whatever you press before a tick goes into it, and the last move before the tick wins. <span id="costs"></span></p>
-    <p class="muted" style="margin:8px 0 0">Herbivores run from you, so corner them. Red predators hunt you, and you can't fight back: keep away.</p>
+    <p class="muted" style="margin:8px 0 0">The world ticks five times a second, and you take one step or one bite of a plant a tick. You walk around animals and trees by yourself. <span id="costs"></span></p>
+    <p class="muted" style="margin:8px 0 0">Herbivores run from you, so corner them: you can catch one on the run. A red predator marked <b style="color:var(--bad)">!</b> is hungry and can see you. Its bites cost hearts, and you can't fight back, so run. <span id="healing"></span></p>
   </section>
 
   <section>
@@ -113,7 +125,7 @@
   </section>
 </aside>
 
-<main><canvas id="grid"></canvas><div id="banner"></div></main>
+<main><canvas id="grid"></canvas><div id="death" role="status"><strong></strong><span></span></div><div id="banner"></div></main>
 
 <script>
 "use strict";
@@ -125,6 +137,7 @@ const PALETTE = {
   L: "#4f8a4a", l: "#2f6136", D: "#6b4a2b", d: "#4a3220", N: "#b98a56",
   H: "#5a3a22", s: "#e3b184", C: "#3f74b8", c: "#2f5a92", J: "#474b57",
   P: "#c0483b", p: "#8e2f27", Y: "#ffd23f", T: "#ffffff",
+  R: "#d8413a", r: "#ff9d94", E: "#8a857a",
 };
 const SPRITES = {
   plantSmall: ["........", "........", "........", "..g..g..", "..gGGg..", "...GS...", "....S...", "........"],
@@ -134,6 +147,8 @@ const SPRITES = {
   wall:       ["DNNDDNND", "DNNDDNND", "dddddddd", "NDDNNDDN", "NDDNNDDN", "dddddddd", "DNNDDNND", "DNNDDNND"],
   herbivore:  [".b....b.", ".Bb..bB.", ".BBBBBB.", "BBKBBBKB", "BBBBBBBB", "BWWWKWWB", ".BWWWWB.", ".b....b."],
   person:     ["..HHHH..", "..HHHHH.", "..ssKsK.", "..sssss.", ".cCCCC..", ".sCCCCs.", "..JJJJ..", "..J..J.."],
+  heart:      [".RR..RR.", "RrRRRRRR", "RRRRRRRR", "RRRRRRRR", ".RRRRRR.", "..RRRR..", "...RR...", "........"],
+  heartLost:  [".EE..EE.", "EEEEEEEE", "EEEEEEEE", "EEEEEEEE", ".EEEEEE.", "..EEEE..", "...EE...", "........"],
   predator:   ["p......p", "Pp....pP", "PPPPPPPP", "PYKPPYKP", "PPPPPPPP", "pPTpTpPp", ".pPPPPp.", ".p....p."],
 };
 function buildSprite(rows, flip) {
@@ -173,9 +188,7 @@ let creatures = new Map();     // id -> creature
 let plants = new Map();        // id -> plant
 let structures = new Map();    // id -> tree or wall
 let facing = new Map();        // id -> {x, flip}
-let queuedMove = null;         // where we asked to move this tick
 let es = null;
-let lastEnergy = 0;             // your energy when last seen, to say what killed you
 
 const $ = (id) => document.getElementById(id);
 const grid = $("grid"), gctx = grid.getContext("2d");
@@ -214,6 +227,7 @@ async function loadRules() {
   if (status !== 200) throw new Error("rules failed: " + status);
   rules = data;
   $("costs").textContent = `Staying alive costs ${rules.upkeep} energy a tick, and each step ${rules.stepCost}${rules.upkeep ? " more" : ""}.`;
+  $("healing").textContent = rules.healAt ? `Hearts come back while you have at least ${rules.healAt} energy.` : "";
 }
 
 async function connect() {
@@ -228,6 +242,9 @@ async function connect() {
   banner("");
   $("who").textContent = `You are player ${me.player}`;
   es = new EventSource("/game/events?token=" + encodeURIComponent(token));
+  // Say what is held now: the server may have let go of your keys, or still
+  // hold ones from before a reload.
+  es.onopen = () => { sentHold = null; sendHold(); };
   es.addEventListener("tick", (ev) => onTick(JSON.parse(ev.data)));
   es.addEventListener("you", (ev) => onYou(JSON.parse(ev.data)));
   es.onerror = () => {
@@ -263,7 +280,13 @@ function onTick(t) {
     // mid-slide carries on smoothly. Anything farther than two cells (a
     // reconnect, skipped ticks) snaps.
     const from = anim.has(c.id) ? drawnAt(c, now) : null;
-    if (from && Math.abs(from.x - c.x) <= 2 && Math.abs(from.y - c.y) <= 2) {
+    const ours = c.id === me.creature ? firstStep : null, was = creatures.get(c.id);
+    if (ours) firstStep = null;
+    if (ours && !ours.heard && was && was.x === c.x && was.y === c.y) {
+      // This tick ran before the server heard about the step: it belongs to
+      // the next one, so keep walking rather than turn back.
+      anim.set(c.id, { fx: from.x, fy: from.y, tx: ours.x, ty: ours.y, start: now, dur: 2 * tickInterval });
+    } else if (from && Math.abs(from.x - c.x) <= 2 && Math.abs(from.y - c.y) <= 2) {
       anim.set(c.id, { fx: from.x, fy: from.y, tx: c.x, ty: c.y, start: now });
     } else {
       anim.set(c.id, { fx: c.x, fy: c.y, tx: c.x, ty: c.y, start: now });
@@ -275,7 +298,6 @@ function onTick(t) {
     facing.set(c.id, { x: c.x, flip });
   }
   if (t.full) for (const id of anim.keys()) if (!creatures.has(id)) anim.delete(id);
-  queuedMove = null;
   updatePanel();
 }
 
@@ -296,14 +318,89 @@ const PLAIN = {
 };
 function onYou(y) {
   me.player = y.player;
-  if (me.creature && !y.creature) note(lastEnergy <= rules.upkeep + rules.stepCost ? "You starved." : "A predator ate you.", true, y.tick);
+  const now = performance.now();
+  for (const b of y.bites || []) bitten(b, now);
+  if (y.died) died(y);
+  if (y.creature && y.creature !== me.creature) { grazing = 0; $("death").classList.remove("on"); }
   me.creature = y.creature || 0;
   for (const o of y.outcomes || []) {
-    if (o.input === "join" && o.accepted) note(lastEnergy ? "You start over as a new person, somewhere else." : "You are in the world. Find food, and watch for predators.");
+    if (o.input === "join" && o.accepted) note(lives++ ? "You start over as a new person, somewhere else." : "You are in the world. Find food, and watch for predators.");
     else if (o.input === "release" && o.accepted) note("You left the world.");
+    else if (o.input === "feed" && o.accepted) ate(o, now);
     else if (!o.accepted) note(`${o.input}: ${PLAIN[o.result] || o.result}`, true, y.tick);
   }
   updatePanel();
+}
+
+// ---------- What happens to you ----------
+// The server says what happened in a tick; these spread it over the time
+// until the next one, so a bite or a meal is something you see happen.
+let lives = 0;
+let hurtAt = -1e9;              // when you were last bitten, for the flash and the shake
+let lastSeen = null;            // your person as last seen, alive
+let grazing = 0;                // the plant you ate from last: the server sticks to it
+const lunges = new Map();       // predator id -> {x, y, start}: biting toward a cell
+const bitesOf = new Map();      // plant id -> {from, start}: its energy when you began, and your last bite
+let floats = [];                // text rising from a cell: {text, x, y, color, start}
+const HURT_MS = 450, LUNGE_MS = 260, CHEW_MS = 220, FLOAT_MS = 900;
+const calm = matchMedia("(prefers-reduced-motion: reduce)");
+
+function bitten(b, now) {
+  hurtAt = now;
+  const c = myCreature() || lastSeen; // a deadly bite has already removed you
+  if (!c) return;
+  lunges.set(b.by, { x: c.x, y: c.y, start: now });
+  floats.push({ text: "bite!", x: c.x, y: c.y, color: "#ff6a5e", start: now });
+  if (!b.killed) note(c.health === 1 ? "A predator bit you. One more will kill you: run!" : "A predator bit you. Run!", true);
+}
+
+function died(y) {
+  const seconds = Math.round((y.lived || 0) * tickInterval / 1000);
+  const time = seconds < 60 ? `${seconds} s` : `${Math.floor(seconds / 60)} min ${seconds % 60} s`;
+  const what = y.died === "hunger" ? "You starved" : "A predator killed you";
+  note(what + ".", true, y.tick);
+  $("death").children[0].textContent = what;
+  $("death").children[1].textContent = `You lasted ${time}. A new person is on the way.`;
+  $("death").classList.add("on");
+}
+
+function ate(o, now) {
+  const c = myCreature();
+  if (!c) return;
+  // One number counts a whole meal up, rather than one for every bite.
+  const meal = floats.find((f) => f.sum && now - f.start < FLOAT_MS && f.x === c.x && f.y === c.y);
+  if (meal) { meal.sum += o.gained; meal.text = "+" + meal.sum; meal.start = now; }
+  else floats.push({ text: "+" + o.gained, sum: o.gained, x: c.x, y: c.y, color: "#b6f09a", start: now });
+  const p = plants.get(o.target);
+  if (!p) { if (o.gained > rules.bite) note("You caught a herbivore."); return; }
+  if (grazing !== p.id || !bitesOf.has(p.id)) bitesOf.set(p.id, { from: p.energy + o.gained });
+  grazing = p.id;
+  bitesOf.get(p.id).start = now;
+}
+
+// What Space would eat from where you stand: the server's choice, ground.food
+// in internal/game/hold.go.
+function nextFood(c) {
+  if (c.energy >= rules.full) return null;
+  const filled = filledCells();
+  const near = (o) => Math.abs(o.x - c.x) <= 1 && Math.abs(o.y - c.y) <= 1 && !cornerClosed(c, o.x, o.y, filled);
+  const byCell = (a, b) => a.y - b.y || a.x - b.x;
+  const prey = [...creatures.values()].filter((o) => o.kind === KIND_HERBIVORE && near(o)).sort(byCell)[0];
+  if (prey) return prey;
+  const size = (p) => (p.id === grazing ? Infinity : p.energy);
+  return [...plants.values()].filter((p) => p.energy > 0 && near(p)).sort((a, b) => size(b) - size(a) || byCell(a, b))[0] || null;
+}
+
+let heartsShown = -1;
+function drawHearts(health) {
+  if (health === heartsShown) return;
+  $("hearts").setAttribute("aria-label", `${health} of ${rules.health} hearts`);
+  $("hearts").replaceChildren(...Array.from({ length: rules.health }, (_, i) => {
+    const el = buildSprite(SPRITES[i < health ? "heart" : "heartLost"], false);
+    if (i >= health && i < heartsShown) el.className = "hurt";
+    return el;
+  }));
+  heartsShown = health;
 }
 
 // ---------- Actions ----------
@@ -318,68 +415,97 @@ const cornerClosed = (a, x, y, filled) => a.x !== x && a.y !== y && filled(a.x, 
 const inWorld = (x, y) => world && x >= 0 && y >= 0 && x < world.width && y < world.height;
 
 function send(input) {
-  if (!myCreature()) return;
-  call("POST", "/game/input", input).then(({ status, data }) => {
+  return call("POST", "/game/input", input).then(({ status, data }) => {
     if (status === 401) { sessionStorage.removeItem(TOKEN_KEY); if (es) es.close(); es = null; connect(); }
-    else if (status >= 400 && status !== 409) note((data && data.error) || "input refused: " + status, true);
-  });
+    else if (status >= 400) note((data && data.error) || "input refused: " + status, true);
+  }).catch(() => { sentHold = null; }); // unreachable: say it again at the next key
 }
 
-function move(dx, dy) {
-  const c = myCreature();
-  if (!c || (!dx && !dy)) return;
-  let x = c.x + dx, y = c.y + dy;
-  const filled = filledCells();
-  // Slide along what is in the way instead of stopping: a blocked diagonal
-  // becomes the straight step that is open.
-  const open = (x, y) => inWorld(x, y) && !filled(x, y) && !cornerClosed(c, x, y, filled);
-  if (dx && dy && !open(x, y)) {
-    if (open(x, c.y)) y = c.y;
-    else if (open(c.x, y)) x = c.x;
-  }
-  if (!open(x, y)) return;
-  queuedMove = { x, y };
-  send({ move: queuedMove });
-}
-
-// Feeding is checked after movement, so reach is measured from where the
-// creature will be once any queued move lands.
-// A herbivore is eaten whole, so one in reach beats any plant.
-function eat() {
-  const c = myCreature();
-  if (!c) return;
-  if (c.energy >= rules.full) { note("You are full.", true); return; }
-  const from = queuedMove || c;
-  const filled = filledCells();
-  const prey = [...creatures.values()].find((o) => o.kind === KIND_HERBIVORE && Math.abs(o.x - from.x) <= 1 && Math.abs(o.y - from.y) <= 1 && !cornerClosed(from, o.x, o.y, filled));
-  if (prey) { send({ feed: { target: prey.id, amount: 0 } }); return; }
-  let best = null;
-  for (const p of plants.values()) {
-    if (cornerClosed(from, p.x, p.y, filled)) continue;
-    if (Math.abs(p.x - from.x) <= 1 && Math.abs(p.y - from.y) <= 1 && p.energy > 0 && (!best || p.energy > best.energy)) best = p;
-  }
-  if (!best) { note("Nothing to eat within reach.", true); return; }
-  send({ feed: { target: best.id, amount: Math.min(rules.bite, best.energy) } });
-}
-
-const held = new Set();
+// What your hands are doing. The server is told when that changes, and each
+// tick it steps and eats for as long as the keys are held (internal/game/hold.go).
+const held = [];                // movement keys, in the order they went down
+let eating = false, seq = Date.now(), sentHold = "0,0,false";
 const DIRS = {
   ArrowUp: [0, -1], w: [0, -1], ArrowDown: [0, 1], s: [0, 1],
   ArrowLeft: [-1, 0], a: [-1, 0], ArrowRight: [1, 0], d: [1, 0],
 };
+// The newest key wins on each axis, so rolling from left to right turns you
+// round instead of stopping you.
+function heldDirection() {
+  let dx = 0, dy = 0;
+  for (const k of held) { dx = DIRS[k][0] || dx; dy = DIRS[k][1] || dy; }
+  return [dx, dy];
+}
+function sendHold() {
+  const [dx, dy] = heldDirection(), now = [dx, dy, eating].join();
+  if (now === sentHold || !token) return;
+  sentHold = now;
+  const step = startStep(dx, dy);
+  send({ hold: { dx, dy, eat: eating, seq: ++seq } }).then(() => { if (step) step.heard = true; });
+}
+
+let firstStep = null;           // a step we set off on before its tick: {x, y, heard}
+
+// Where walking in a direction takes you: the server's rules, ground.step in
+// internal/game/hold.go.
+function nextStep(c, dx, dy) {
+  const filled = filledCells();
+  const taken = new Set([...creatures.values()].map((o) => o.x + "," + o.y));
+  const tree = (x, y) => [...structures.values()].some((s) => s.x === x && s.y === y && s.kind !== STRUCTURE_WALL);
+  const at = (dx, dy) => ({ x: c.x + dx, y: c.y + dy });
+  const ahead = at(dx, dy), ways = [ahead];
+  if (dx && dy) ways.push(at(dx, 0), at(0, dy));
+  else if (taken.has(ahead.x + "," + ahead.y) || tree(ahead.x, ahead.y)) ways.push(...(dx ? [at(dx, -1), at(dx, 1)] : [at(-1, dy), at(1, dy)]));
+  return ways.find((p) => inWorld(p.x, p.y) && !filled(p.x, p.y) && !cornerClosed(c, p.x, p.y, filled) && !taken.has(p.x + "," + p.y));
+}
+
+// From a standstill, set off at once instead of at the next tick. The slide
+// is timed to end when the step after it can begin, so walking on is smooth,
+// and the tick corrects it if the step did not happen. Later steps wait for
+// their tick: guessing those would overshoot whenever you let go.
+function startStep(dx, dy) {
+  const c = myCreature();
+  if (!c || (!dx && !dy)) return;
+  if (dx) facing.set(c.id, { x: c.x, flip: dx < 0 });
+  const now = performance.now();
+  // A slide that is nearly over counts as standing: ticks never arrive exactly
+  // on time, so one often leaves a sliver for the next.
+  const from = drawnAt(c, now);
+  if (Math.abs(from.x - c.x) > 0.1 || Math.abs(from.y - c.y) > 0.1) return;
+  const to = nextStep(c, dx, dy);
+  if (!to) return;
+  const wait = Math.max(0, lastTickAt + tickInterval - now);
+  anim.set(c.id, { fx: from.x, fy: from.y, tx: to.x, ty: to.y, start: now, dur: wait + tickInterval });
+  return (firstStep = { x: to.x, y: to.y, heard: false });
+}
+
+// Says why nothing happens when you reach for food. Choosing what to eat is
+// the server's job.
+function explainEating() {
+  const c = myCreature();
+  if (!c || heldDirection().some(Boolean)) return;
+  if (c.energy >= rules.full) { note("You are full.", true); return; }
+  if (!nextFood(c)) note("Nothing to eat within reach.", true);
+}
+
+const keyOf = (ev) => (ev.key.length === 1 ? ev.key.toLowerCase() : ev.key);
 window.addEventListener("keydown", (ev) => {
   if (ev.metaKey || ev.ctrlKey || ev.altKey) return;
-  const key = ev.key.length === 1 ? ev.key.toLowerCase() : ev.key;
-  if (DIRS[key]) {
-    ev.preventDefault();
-    held.add(key);
-    let dx = 0, dy = 0;
-    for (const k of held) { dx += DIRS[k][0]; dy += DIRS[k][1]; }
-    move(Math.sign(dx), Math.sign(dy));
-  } else if (key === " ") { ev.preventDefault(); if (!ev.repeat) eat(); }
+  const key = keyOf(ev);
+  if (!DIRS[key] && key !== " ") return;
+  ev.preventDefault();
+  if (ev.repeat) return;
+  if (key === " ") { eating = true; explainEating(); }
+  else if (!held.includes(key)) held.push(key);
+  sendHold();
 });
-window.addEventListener("keyup", (ev) => held.delete(ev.key.length === 1 ? ev.key.toLowerCase() : ev.key));
-window.addEventListener("blur", () => held.clear());
+window.addEventListener("keyup", (ev) => {
+  const key = keyOf(ev);
+  if (key === " ") eating = false;
+  else if (held.includes(key)) held.splice(held.indexOf(key), 1);
+  sendHold();
+});
+window.addEventListener("blur", () => { held.length = 0; eating = false; sendHold(); });
 
 $("leave").onclick = async () => {
   if (!token) { connect(); return; }
@@ -395,6 +521,7 @@ $("leave").onclick = async () => {
   es = null;
   sessionStorage.removeItem(TOKEN_KEY);
   me = { player: 0, creature: 0 };
+  $("death").classList.remove("on");
   note("You left the world.");
   $("who").textContent = "Not playing";
   $("leave").textContent = "Join again";
@@ -407,7 +534,7 @@ $("leave").onclick = async () => {
 // to its new cell over one tick interval, measured from arrival times, so
 // holding a key reads as walking rather than hopping.
 let tickInterval = 200, lastTickAt = 0;
-const anim = new Map();  // creature id -> {fx, fy, tx, ty, start}
+const anim = new Map();  // creature id -> {fx, fy, tx, ty, start, dur}; dur defaults to a tick
 let ghosts = [];         // removed entities fading out where they were drawn
 const FADE_MS = 300;
 
@@ -423,7 +550,7 @@ function noteTickArrival(now) {
 function drawnAt(c, now) {
   const a = anim.get(c.id);
   if (!a) return { x: c.x, y: c.y, t: 1, moving: false };
-  const t = Math.min(1, Math.max(0, (now - a.start) / tickInterval));
+  const t = Math.min(1, Math.max(0, (now - a.start) / (a.dur || tickInterval)));
   const moving = t < 1 && (a.fx !== a.tx || a.fy !== a.ty);
   return { x: a.fx + (a.tx - a.fx) * t, y: a.fy + (a.ty - a.fy) * t, t, moving };
 }
@@ -529,6 +656,17 @@ function drawCreatureSprite(c, x, y, flip, alpha, hop) {
   gctx.globalAlpha = 1;
 }
 
+function outlined(text, x, y, px, color) {
+  gctx.font = `800 ${Math.round(px)}px system-ui, sans-serif`;
+  gctx.textAlign = "center";
+  gctx.lineJoin = "round";
+  gctx.lineWidth = Math.max(3, px / 5);
+  gctx.strokeStyle = "rgba(25,20,16,.85)";
+  gctx.strokeText(text, x, y);
+  gctx.fillStyle = color;
+  gctx.fillText(text, x, y);
+}
+
 function draw(now, dt) {
   if (!world) return;
   if (!colors) readColors();
@@ -545,7 +683,10 @@ function draw(now, dt) {
 
   // World coordinates from here on, with the camera at the canvas centre.
   // The offset is rounded to whole device pixels so sprites do not shimmer.
-  const ox = Math.round((pw / 2 - cam.x * cell) * dpr) / dpr, oy = Math.round((ph / 2 - cam.y * cell) * dpr) / dpr;
+  // A bite shakes it for a moment.
+  const hurt = Math.max(0, 1 - (now - hurtAt) / HURT_MS), shake = calm.matches ? 0 : hurt * hurt * cell * 0.22;
+  const ox = Math.round((pw / 2 - cam.x * cell + Math.sin(now / 17) * shake) * dpr) / dpr;
+  const oy = Math.round((ph / 2 - cam.y * cell + Math.cos(now / 13) * shake) * dpr) / dpr;
   gctx.setTransform(dpr, 0, 0, dpr, ox * dpr, oy * dpr);
   gctx.imageSmoothingEnabled = false;
 
@@ -560,14 +701,38 @@ function draw(now, dt) {
   }
 
   const pad = cell >= 8 ? Math.round(cell / 10) : 0, size = cell - pad * 2;
-  for (const p of plants.values()) gctx.drawImage(plantSprite(p), p.x * cell + pad, p.y * cell + pad, size, size);
-
   const mine = myCreature();
-  // Reach: the cells you can eat from once your queued move lands.
+  for (const p of plants.values()) {
+    // A plant you eat from shrinks as you do, and gives a little at each bite.
+    const b = bitesOf.get(p.id);
+    let w = size, h = size;
+    if (b && p.energy !== undefined) {
+      const left = 0.45 + 0.55 * Math.min(1, p.energy / b.from), t = Math.min(1, (now - b.start) / CHEW_MS);
+      const squash = Math.sin(Math.PI * t) * 0.2;
+      w = size * left * (1 + squash); h = size * left * (1 - squash);
+    }
+    gctx.drawImage(plantSprite(p), p.x * cell + (cell - w) / 2, p.y * cell + pad + size - h, w, h);
+  }
+  for (const [id, b] of bitesOf) if (!plants.has(id) || now - b.start > 10000) bitesOf.delete(id);
+
+  // Reach: the cells you can eat from.
   if (mine) {
-    const r = queuedMove || mine;
+    const r = drawnAt(mine, now);
     gctx.fillStyle = colors.me + "22";
     gctx.fillRect((r.x - 1) * cell, (r.y - 1) * cell, cell * 3, cell * 3);
+    // Corners around what Space would eat.
+    const food = nextFood(mine);
+    if (food) {
+      const f = drawnAt(food, now), a = cell * 0.28, o = cell * 0.04;
+      gctx.strokeStyle = eating ? "#fff6b0" : "#ffffff";
+      gctx.lineWidth = Math.max(2, cell / 14);
+      gctx.beginPath();
+      for (const [x, y, dx, dy] of [[0, 0, 1, 1], [1, 0, -1, 1], [0, 1, 1, -1], [1, 1, -1, -1]]) {
+        const px = (f.x + x) * cell + dx * o, py = (f.y + y) * cell + dy * o;
+        gctx.moveTo(px + dx * a, py); gctx.lineTo(px, py); gctx.lineTo(px, py + dy * a);
+      }
+      gctx.stroke();
+    }
   }
 
   ghosts = ghosts.filter((g) => now - g.start < FADE_MS);
@@ -601,7 +766,28 @@ function draw(now, dt) {
       gctx.ellipse(p.x * cell + cell / 2, p.y * cell + cell * 0.84, cell * 0.44, cell * 0.17, 0, 0, Math.PI * 2);
       gctx.stroke();
     }
-    drawCreatureSprite(c, p.x, p.y, f && f.flip, c.weak || c.energy < rules.weak ? 0.55 : 1, hop);
+    // A biting predator springs at its prey and back; a chewing person nods.
+    let x = p.x, y = p.y;
+    const l = lunges.get(c.id);
+    if (l) {
+      const t = (now - l.start) / LUNGE_MS;
+      if (t >= 1) lunges.delete(c.id);
+      else { const k = Math.sin(Math.PI * t) * 0.5; x += (l.x - p.x) * k; y += (l.y - p.y) * k; }
+    }
+    const meal = c === mine && bitesOf.get(grazing);
+    if (meal && now - meal.start < CHEW_MS) y += Math.sin(Math.PI * (now - meal.start) / CHEW_MS) * 0.1;
+    drawCreatureSprite(c, x, y, f && f.flip, c.weak || c.energy < rules.weak ? 0.55 : 1, hop);
+    if (c.hunting && mine && Math.max(Math.abs(c.x - mine.x), Math.abs(c.y - mine.y)) <= rules.sense) {
+      const bob = calm.matches ? 0 : Math.abs(Math.sin(now / 140)) * cell * 0.1;
+      outlined("!", p.x * cell + cell / 2, p.y * cell - bob, Math.max(14, cell * 0.8), "#ff4a3d");
+    }
+    // Hearts over anyone who is hurt.
+    if (c.health < rules.health && cell >= 12) {
+      const s = cell * 0.3;
+      for (let i = 0; i < rules.health; i++) {
+        gctx.drawImage(i < c.health ? SPR.heart : SPR.heartLost, p.x * cell + cell / 2 + (i - rules.health / 2) * s, (p.y + 1) * cell, s, s);
+      }
+    }
     if (c.controller && cell >= 12) {
       const isMe = c.id === me.creature;
       gctx.fillStyle = isMe ? colors.me : colors.other;
@@ -610,16 +796,19 @@ function draw(now, dt) {
       gctx.fillText(isMe ? "you" : "P" + c.controller, p.x * cell + cell / 2, (p.y - hop) * cell - 3);
     }
   }
-  if (mine && queuedMove) {
-    gctx.setLineDash([3, 3]);
-    gctx.strokeStyle = colors.me;
-    gctx.lineWidth = 2;
-    gctx.strokeRect(queuedMove.x * cell + 2, queuedMove.y * cell + 2, cell - 4, cell - 4);
-    gctx.setLineDash([]);
+  floats = floats.filter((f) => now - f.start < FLOAT_MS);
+  for (const f of floats) {
+    const t = (now - f.start) / FLOAT_MS;
+    gctx.globalAlpha = 1 - t * t;
+    outlined(f.text, (f.x + 0.5) * cell, (f.y - 0.5 - t * 0.7) * cell, Math.max(11, cell * 0.42), f.color);
+    gctx.globalAlpha = 1;
   }
-
   // Faded edges, in screen coordinates.
   gctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  if (hurt > 0) {
+    gctx.fillStyle = `rgba(200,30,20,${0.4 * hurt})`;
+    gctx.fillRect(0, 0, pw, ph);
+  }
   const edge = cell * 1.2, fog = "rgba(40,37,32,0.85)", clear = "rgba(40,37,32,0)";
   for (const [x0, y0, x1, y1, rx, ry, rw, rh] of [
     [0, 0, edge, 0, 0, 0, edge, ph], [pw, 0, pw - edge, 0, pw - edge, 0, edge, ph],
@@ -646,17 +835,19 @@ function updatePanel() {
   $("tick").textContent = world.tick;
   const c = myCreature();
   if (c) {
-    lastEnergy = c.energy;
+    lastSeen = c;
+    drawHearts(c.health);
     $("energy").textContent = `${c.energy} energy`;
     $("energyBar").firstElementChild.style.width = Math.min(100, (100 * c.energy) / rules.full) + "%";
     $("energyBar").classList.toggle("low", c.energy < rules.full / 5);
     $("where").textContent = `at (${c.x}, ${c.y})`;
     banner("");
   } else {
+    drawHearts(0);
     $("energy").textContent = "–";
     $("energyBar").firstElementChild.style.width = "0";
     $("where").innerHTML = "&nbsp;";
-    if (token && es) banner("Finding you a place in the world…");
+    banner(token && es && !$("death").classList.contains("on") ? "Finding you a place in the world…" : "");
   }
   // Only players inside your window are known, and only your own energy.
   const players = [...creatures.values()].filter((x) => x.controller).sort((a, b) => a.controller - b.controller);
@@ -671,12 +862,16 @@ function banner(text) {
 }
 
 function note(text, bad, tick) {
+  // Holding a key can fail the same way many ticks in a row: one line will do.
+  const last = $("log").firstElementChild;
+  if (last && last.dataset.text === text) { last.firstChild.textContent = tick ?? (world ? world.tick : ""); return; }
   const li = document.createElement("li");
   if (bad) li.className = "bad";
   const t = document.createElement("span");
   t.className = "t";
   t.textContent = tick ?? (world ? world.tick : "");
   li.append(t, text);
+  li.dataset.text = text;
   $("log").prepend(li);
   while ($("log").children.length > 12) $("log").lastChild.remove();
 }

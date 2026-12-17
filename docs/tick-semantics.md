@@ -135,7 +135,7 @@ Control changes are checked in canonical order:
   - Valid joins are served in canonical order (ascending player ID). Each draws exactly one value from its spawn stream: world seed, S_t's tick, actor `0`, decision kind `11`, and as ordinal the join's index among all of the tick's joins in canonical order, counting from `0`.
   - The join takes the cell at index `draw mod length` of the first list while it has cells, and then of the second. The list's last cell takes the place of the one removed. Two joins in one tick therefore never get the same cell.
   - The draw is taken even when no cell remains. Such a join is rejected as "no free cell for a new person". That is the only case where ID order matters.
-  - A person starts with `PersonRules.Energy` energy, no wood, age `0` and version `0`. IDs are allocated in the same order, before anything else in the tick allocates one, and proven free first: a failed allocation aborts the tick. Rejected joins consume no ID.
+  - A person starts with `PersonRules.Energy` energy, `PersonRules.Health` health, no wood, age `0` and version `0`. IDs are allocated in the same order, before anything else in the tick allocates one, and proven free first: a failed allocation aborts the tick. Rejected joins consume no ID.
   - In a world whose `PersonRules.Energy` is `0`, every join is rejected as "this world takes no people".
 - A release is valid if the player controls a person in S_t. The person dies at once: they neither act nor hold their cell in that tick, nobody can eat them, and cleanup removes them.
 - Accepted control changes are applied to the working state before the environment phase. They do not change that tick's intent generation, which reads S_t.
@@ -167,7 +167,7 @@ Implementation details: `PersonRules` and the candidate cells are in `internal/s
 
 #### Rejections and failed ticks
 
-- Every input gets an outcome in the `TickReport`, in canonical order: accepted, or rejected with a reason. An accepted join also reports the creature it was assigned, and an accepted release reports the creature it gave up.
+- Every input gets an outcome in the `TickReport`, in canonical order: accepted, or rejected with a reason. An accepted join also reports the creature it was assigned, and an accepted release reports the creature it gave up. An accepted feeding reports the energy gained. The report also lists the tick's bites on people (`TickReport.Bites`), which answer no input.
 - A player intent's outcome has two parts: the verdict of the input checks, which decide who may act, and, for an intent that passed them, the verdict of the phase that resolved it (a lost cell, a plant out of reach), exactly as for a generated intent. The action happened only if both accepted it.
   - Implemented as `IntentOutcome` (`Accepted`, `Succeeded`, `Reason`). `step` copies each phase's verdicts into the report, matched by actor. That is enough because all of a controlled creature's intents come from its player, and a resolver rejects every one of an actor's duplicates alike.
 - A rejection does not fail the tick, and reports are not part of the state or its hash.
@@ -199,7 +199,7 @@ Implementation details:
 
 Implemented.
 
-This is the history of the state layout. The current hash domain tag is `simworld/state/v3` and the current checkpoint `Format` is `5`. Formats 4 and 5 changed the rules stored beside the state (in 4 people came and `AgingRules.SpareControlled` went; 5 added `Rules.Work`), not the state's layout, so the hash tag and the golden hash stayed. Input logs moved to format 2 with checkpoint format 4, because a join now means something else and player births are gone, and to format 3 with 5, for gather and build inputs.
+This is the history of the state layout. The current hash domain tag is `simworld/state/v3` and the current checkpoint `Format` is `6`. Formats 4, 5 and 6 changed the rules stored beside the state (in 4 people came and `AgingRules.SpareControlled` went; 5 added `Rules.Work`; 6 added people's health and healing and `FeedingRules.PersonBiteEvery`), not the state's layout, so the hash tag and the golden hash stayed. Input logs moved to format 2 with checkpoint format 4, because a join now means something else and player births are gone, and to format 3 with 5, for gather and build inputs.
 
 **Version 3: structures and wood.**
 
@@ -269,6 +269,7 @@ Feeding conflicts are resolved separately from basic action validity:
 - Plant feeding succeeds only if the plant has at least the full requested amount. If the remaining plant energy is less than the requested amount, the intent is rejected. Partial plant feeding is not allowed in the initial rules.
 - A plant depleted during feeding cannot provide energy again later in the same tick.
 - Prey feeding: Only one successful consumption can kill and consume a given prey creature. Once a prey creature has been successfully consumed, later feeding intents targeting that prey are rejected.
+- People are the exception: a bite takes one health, and only the bite that takes the last one kills and consumes them. See the wounds rule below.
 - A creature that becomes dead during feeding is immediately ineligible for later feeding intents and reproduction.
 
 Implementation details (`resolveFeeding` in `internal/sim/feeding.go`):
@@ -280,6 +281,8 @@ Implementation details (`resolveFeeding` in `internal/sim/feeding.go`):
 - Each accepted intent charges a flat `FeedingRules.EnergyCost`, which must be non-negative. The actor needs strictly more energy than the cost, so feeding never kills the creature that feeds. Rejected intents are free.
 - Plant intents carry a positive `Amount`. The plant must hold at least that much energy; a plant drained to zero is depleted.
 - Prey is consumed whole: the eater gains all of the prey's current energy, including anything the prey ate earlier in the same phase, and the prey dies.
+- Wounds: an accepted bite on a person with more than one health takes one health and nothing else. The person keeps their energy and can still act, and the predator gains nothing, though it pays `EnergyCost`. Several predators may bite one person in a tick. With one health left, a person is prey like any other. `DefaultRules` gives people one health, so there every bite kills.
+- Bite spacing: when `FeedingRules.PersonBiteEvery` is `n` > 1, a predator can bite people only in ticks where `(tick + predator ID) mod n` is `0`, with each term reduced mod `n` first so the sum cannot overflow. At other times the intent is rejected as "between bites", checked last. `0`, the default, and `1` mean every tick; a negative value fails the tick. Other prey is not affected. The generator does not know about the spacing: a predator next to a person keeps trying, and so stays there.
 - An energy overflow on the actor is treated as an invariant violation and aborts the tick.
 
 
@@ -463,7 +466,7 @@ Implementation details (`World.Step` in `internal/sim/transition.go`):
   - The halo is `HaloWidth(rules)`, which is `SenseRadius`, or at least 2 when `HerbivoreSpacing` is on, because a crowded herbivore reads its neighbors' neighbors, and at least `HerbivoreAlarmRadius + FleeRadius` when alarm is on. With both off, a creature reads cells within `SenseRadius` (food, prey, predators, people) and its eight neighbors (free cells), and `SenseRadius` is at least 1, so it reads nothing farther. Inside the generator, a cell outside the window is unseen: scans skip it and a neighbor there counts as free. With the full halo that case is never reached for a region's own creatures. A halo one cell narrower changes intents, and the tests check both.
   - Distributed generation (`internal/distrib`) plugs in with `WithBehaviorExecutor`, a function from (config, behavior rules, S_t) to intents that replaces the built-in generator of a `WithBehavior` world. Like parallelism it is an execution setting, outside the config, the hash and checkpoints; the rules are validated before it is called, and its error fails the tick. The engine does not check that an executor's intents equal the built-in generator's; `internal/distrib` checks each region's result against S_t and its tests check the equality. Work identity uses two more canonical encodings in `internal/sim/region_hash.go`: `HashRegionTask` (domain `simworld/region-task/v6`: config, behavior rules, then the region input with entities in the state hash layout) and `HashIntents` (domain `simworld/intents/v1`).
   - `GenerateRegion` rejects malformed input instead of producing different intents: invalid rules, a window that does not cover the halo, a region outside its window or a window outside the world, entity ID `0`, an ID used twice, a dead creature or depleted plant, an entity outside the window, and two creatures in one cell.
-- Environment, order: aging, then plant growth, then seeding and sprouting, then immigration, then tree growth, then metabolism.
+- Environment, order: aging, then plant growth, then seeding and sprouting, then immigration, then tree growth, then metabolism, then people's healing.
 - Environment, aging: every living plant (in `PlantIDs` order) and creature (in `CreatureIDs` order) ages by one tick, and its `Version` increments. One whose age reaches its kind's `AgingRules` lifespan dies; a lifespan of `0` means no limit. Age saturates at the maximum `uint32` value instead of overflowing. People are skipped: their age and `Version` do not change and they cannot die of age. Aging runs first, so cells of plants that die of age are free for that tick's seedlings and sprouts, and cells of creatures that die of age are free for movement. Entities created later in the tick start at age `0`.
 - Environment, growth: every living plant gains `EnvironmentRules.PlantGrowth` (non-negative) in `PlantIDs` order. Growth is uncapped. Depleted plants do not regrow. Energy overflow aborts the tick.
 - Environment, seeding (`internal/sim/environment.go`): enabled when `SeedThreshold` is positive. After growth, each living plant with at least `SeedThreshold` energy places one seedling, using the same two passes as reproduction:
@@ -484,6 +487,7 @@ Implementation details (`World.Step` in `internal/sim/transition.go`):
   - Immigrants pay metabolism in the tick they arrive, and they are not visible to that tick's intent generation, which reads S_t.
   - `Floor` must be non-negative; when it is positive, `PerTick` must be between `1` and `MaxImmigrantsPerTick` (1024) and `Energy` positive.
 - Environment, metabolism: after plants are placed and immigrants arrive, each living creature pays its kind's `MetabolismRules` upkeep in `CreatureIDs` order. A creature whose energy reaches zero dies and is rejected by later phases in the same tick, even though intent generation (reading S_t) may have produced intents for it.
+- Environment, healing: after metabolism, when `PersonRules.HealEvery` is `n` > 0, each living person below `PersonRules.Health` with at least `HealAt` energy gains one health in ticks where `(tick + person ID) mod n` is `0` (`healPeople` in `internal/sim/people.go`). It is free, and like the bite spacing it needs no timer in the state. It is off by default.
 
   `SeedThreshold` must exceed `SeedCost`, so seeding never kills the parent. Seedlings do not grow in the tick they appear, and they are not visible to that tick's intent generation, which reads S_t. Because the environment runs before reproduction, seedlings in a tick receive lower IDs than that tick's births.
 - Cleanup removes dead creatures and depleted plants from both the maps and the ID slices, keeping survivors in order. The working state's `Tick` is then set to S_t's tick plus one and the whole state is validated. Publication is one assignment of the working state, so tick and entities change together.

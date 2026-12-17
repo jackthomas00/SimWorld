@@ -1,0 +1,195 @@
+package game
+
+import (
+	"net/http"
+	"testing"
+
+	"github.com/jackthomas00/simworld/internal/sim"
+)
+
+func at(x, y int32) sim.Position { return sim.Position{X: x, Y: y} }
+
+// groundWith is a 10x10 world seen by a person, with plants of the given
+// energies.
+func groundWith(creatures map[sim.Position]sim.EntityKind, structures map[sim.Position]sim.StructureKind, plants map[sim.Position]int64) ground {
+	rules := sim.DefaultRules()
+	w := sim.NewWorld("ground", sim.WorldConfig{Width: 10, Height: 10, RegionWidth: 10, RegionHeight: 10, Seed: 1})
+	for p, kind := range creatures {
+		w.AddCreature(sim.Creature{Kind: kind, Position: p, Energy: 10, Health: 1})
+	}
+	for p, kind := range structures {
+		w.AddStructure(sim.Structure{Kind: kind, Position: p, Wood: 2})
+	}
+	for p, energy := range plants {
+		w.AddPlant(sim.Plant{Position: p, Energy: energy, Health: 1})
+	}
+	state, pr := w.State(), newPlayRules(rules, sim.DefaultBehaviorRules())
+	return ground{view: newTickView(pr, w.Config(), state, sim.StateHash{}), state: state, rules: pr}
+}
+
+func TestStepGoesAroundThings(t *testing.T) {
+	type creatures = map[sim.Position]sim.EntityKind
+	type structures = map[sim.Position]sim.StructureKind
+	const sheep, tree, wall = sim.KindHerbivore, sim.StructureTree, sim.StructureWall
+	me := at(5, 5)
+	for name, tt := range map[string]struct {
+		c      creatures
+		s      structures
+		dx, dy int32
+		want   sim.Position // me means stay
+	}{
+		"nothing held":              {nil, nil, 0, 0, me},
+		"open":                      {nil, nil, 1, 0, at(6, 5)},
+		"open diagonal":             {nil, nil, -1, 1, at(4, 6)},
+		"past a creature":           {creatures{at(6, 5): sheep}, nil, 1, 0, at(6, 4)},
+		"past a tree":               {nil, structures{at(5, 4): tree}, 0, -1, at(4, 4)},
+		"past a tree and creature":  {creatures{at(6, 4): sheep}, structures{at(6, 5): tree}, 1, 0, at(6, 6)},
+		"not past a wall":           {nil, structures{at(6, 5): wall}, 1, 0, me},
+		"along a wall":              {nil, structures{at(6, 4): wall, at(6, 5): wall}, 1, -1, at(5, 4)},
+		"not through a corner":      {nil, structures{at(6, 5): wall, at(5, 4): wall}, 1, -1, me},
+		"hoping a creature leaves":  {creatures{at(6, 4): sheep, at(6, 5): sheep, at(6, 6): sheep}, nil, 1, 0, at(6, 5)},
+		"tree with no way round it": {creatures{at(6, 4): sheep, at(6, 6): sheep}, structures{at(6, 5): tree}, 1, 0, at(6, 4)},
+	} {
+		got, ok := groundWith(tt.c, tt.s, nil).step(me, tt.dx, tt.dy)
+		if got != tt.want || ok != (tt.want != me) {
+			t.Errorf("%s: step = %v, %v, want %v", name, got, ok, tt.want)
+		}
+	}
+	if got, ok := groundWith(nil, nil, nil).step(at(0, 0), -1, 0); ok {
+		t.Errorf("walked out of the world to %v", got)
+	}
+}
+
+func TestFoodPrefersPreyThenTheBiggestPlant(t *testing.T) {
+	me := at(5, 5)
+	plants := map[sim.Position]int64{at(4, 4): 2, at(6, 6): 9, at(5, 7): 50}
+	g := groundWith(nil, nil, plants)
+	if f := g.food(me, 0); f == nil || g.state.Plants[f.Target].Position != at(6, 6) || f.Amount != g.rules.Bite {
+		t.Errorf("food = %+v, want a bite of the plant at (6,6)", f)
+	}
+	g = groundWith(map[sim.Position]sim.EntityKind{at(5, 4): sim.KindHerbivore, at(4, 5): sim.KindPredator}, nil, plants)
+	if f := g.food(me, 0); f == nil || g.state.Creatures[f.Target].Kind != sim.KindHerbivore {
+		t.Errorf("food = %+v, want the herbivore", f)
+	}
+	g = groundWith(nil, map[sim.Position]sim.StructureKind{at(6, 5): sim.StructureWall, at(5, 6): sim.StructureWall}, map[sim.Position]int64{at(6, 6): 9})
+	if f := g.food(me, 0); f != nil {
+		t.Errorf("food = %+v past a closed corner", f)
+	}
+}
+
+func TestHoldingCountsTapsAndIgnoresStaleRequests(t *testing.T) {
+	right, left, none := holdRequest{DX: 1}, holdRequest{DX: -1}, holdRequest{}
+	seq := func(r holdRequest, n uint64) holdRequest { r.Seq = n; return r }
+	dx := func(h *holding) int32 { return h.take().DX }
+
+	var h holding
+	h.update(seq(right, 1))
+	if dx(&h) != 1 || dx(&h) != 1 {
+		t.Error("a held key stopped counting")
+	}
+	h.update(seq(none, 2))
+	if dx(&h) != 0 {
+		t.Error("a released key still counts")
+	}
+	// Pressed and released between two ticks: exactly one step.
+	h.update(seq(left, 3))
+	h.update(seq(none, 4))
+	if dx(&h) != -1 || dx(&h) != 0 {
+		t.Error("a tap is not one step")
+	}
+	// The release overtook the press: still one step, not a stuck key.
+	h.update(seq(none, 6))
+	h.update(seq(right, 5))
+	if dx(&h) != 1 || dx(&h) != 0 {
+		t.Error("a press that arrived after its release is not one step")
+	}
+	h.update(holdRequest{DX: 1, Eat: true, Seq: 7})
+	h.letGo()
+	if got := h.take(); got.DX != 0 || got.Eat {
+		t.Errorf("after letting go: %+v", got)
+	}
+}
+
+// One request, sent over HTTP before there is even a person, keeps that person
+// walking tick after tick while the stream is open.
+func TestHeldKeyWalksEveryTick(t *testing.T) {
+	w := testWorld(t)
+	h := newHarness(t, w, Options{})
+	j := h.join()
+	for _, body := range []string{`{"hold":{"dx":2}}`, `{"hold":{"dy":-2}}`, `{"hold":{"x":1}}`} {
+		if res := h.post("/game/input", j.Token, body); res.StatusCode != http.StatusBadRequest {
+			t.Errorf("%s: status %d, want 400", body, res.StatusCode)
+		}
+	}
+	res, err := http.Get(h.url + "/game/events?token=" + j.Token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+
+	// Pressed before there is a person: it counts once there is one.
+	if res := h.post("/game/input", j.Token, `{"hold":{"dx":1,"dy":0,"eat":true,"seq":1}}`); res.StatusCode != http.StatusAccepted {
+		t.Fatalf("hold: status %d", res.StatusCode)
+	}
+	h.tick(1)
+	id := h.creatureOf(j.Token)
+	moved := 0
+	for range 4 {
+		before, _ := w.Creature(id)
+		h.tick(1)
+		after, ok := w.Creature(id)
+		if !ok {
+			break
+		}
+		if after.Position != before.Position {
+			moved++
+		}
+	}
+	asked := 0
+	for _, rec := range loadLog(t, h.dir).Records {
+		asked += len(rec.Inputs.Move)
+	}
+	if moved == 0 || asked < moved {
+		t.Fatalf("moved %d times, log has %d moves", moved, asked)
+	}
+}
+
+// act runs one tick's worth of held keys for a person at (5,5).
+func actAt(g ground, h holdRequest, grazing sim.EntityID) *session {
+	for id, c := range g.state.Creatures {
+		if c.Kind == sim.KindPerson {
+			ses := &session{creature: id, grazing: grazing}
+			h.Seq = 1
+			ses.hold.update(h)
+			g.act(ses)
+			return ses
+		}
+	}
+	panic("no person")
+}
+
+func TestGrazingTakesStandingStill(t *testing.T) {
+	type creatures = map[sim.Position]sim.EntityKind
+	plants := map[sim.Position]int64{at(5, 4): 9, at(4, 5): 7}
+	g := groundWith(creatures{at(5, 5): sim.KindPerson}, nil, plants)
+	if ses := actAt(g, holdRequest{DX: 1, Eat: true}, 0); ses.feed != nil || ses.move == nil {
+		t.Errorf("walking: feed %+v, move %v", ses.feed, ses.move)
+	}
+	ses := actAt(g, holdRequest{Eat: true}, 0)
+	if ses.feed == nil || g.state.Plants[ses.feed.Target].Position != at(5, 4) || ses.grazing != ses.feed.Target {
+		t.Errorf("standing: feed %+v, grazing %d", ses.feed, ses.grazing)
+	}
+	// A meal stays with its plant, even once another is bigger.
+	for id, p := range g.state.Plants {
+		if p.Position == at(4, 5) {
+			if ses := actAt(g, holdRequest{Eat: true}, id); ses.feed == nil || ses.feed.Target != id {
+				t.Errorf("left plant %d for %+v", id, ses.feed)
+			}
+		}
+	}
+	// Prey can be caught on the run.
+	g = groundWith(creatures{at(5, 5): sim.KindPerson, at(7, 5): sim.KindHerbivore}, nil, plants)
+	if ses := actAt(g, holdRequest{DX: 1, Eat: true}, 0); ses.feed == nil || g.plant(ses.feed.Target) {
+		t.Errorf("chasing: feed %+v, want the herbivore", ses.feed)
+	}
+}

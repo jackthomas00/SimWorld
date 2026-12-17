@@ -127,8 +127,9 @@ func TestWorldWithoutPeopleRefusesJoins(t *testing.T) {
 
 func TestPersonRulesAreValidated(t *testing.T) {
 	for _, bad := range []PersonRules{
-		{Energy: -1}, {Energy: 1}, {Energy: 1, Bite: 1, Full: -1},
-		{Energy: 1, Bite: 1, SpawnClearance: -1}, {Energy: 1, Bite: 1, SpawnClearance: MaxSenseRadius + 1},
+		{Energy: -1}, {Energy: 1, Bite: 1}, {Energy: 1, Health: 1}, {Energy: 1, Health: 1, Bite: 1, Full: -1},
+		{Energy: 1, Health: 1, Bite: 1, HealEvery: -1}, {Energy: 1, Health: 1, Bite: 1, HealAt: -1},
+		{Energy: 1, Health: 1, Bite: 1, SpawnClearance: -1}, {Energy: 1, Health: 1, Bite: 1, SpawnClearance: MaxSenseRadius + 1},
 	} {
 		rules := DefaultRules()
 		rules.People = bad

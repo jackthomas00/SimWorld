@@ -10,6 +10,14 @@ type PersonRules struct {
 	// must be non-negative, and the other fields are checked only when it is
 	// positive.
 	Energy int64
+	// Health is what a new person starts with and heals back to: how many
+	// bites kill them. It must be positive.
+	Health int32
+	// HealEvery, when positive, is the number of ticks in which a wounded
+	// person with at least HealAt energy heals one health. Both must be
+	// non-negative. Zero HealEvery means wounds stay.
+	HealEvery int32
+	HealAt    int64
 	// Bite is the most energy a person may request from a plant in one
 	// feeding. It must be positive.
 	Bite int64
@@ -29,6 +37,12 @@ func (r PersonRules) validate() error {
 	if r.Energy == 0 {
 		return nil
 	}
+	if r.Health <= 0 {
+		return fmt.Errorf("person health must be positive: %d", r.Health)
+	}
+	if r.HealEvery < 0 || r.HealAt < 0 {
+		return fmt.Errorf("person healing must be non-negative: every %d ticks at %d energy", r.HealEvery, r.HealAt)
+	}
 	if r.Bite <= 0 {
 		return fmt.Errorf("person bite must be positive: %d", r.Bite)
 	}
@@ -39,6 +53,40 @@ func (r PersonRules) validate() error {
 		return fmt.Errorf("person spawn clearance must be between 0 and %d: %d", MaxSenseRadius, r.SpawnClearance)
 	}
 	return nil
+}
+
+// healPeople gives one health to each wounded person whose turn it is and who
+// has the energy, in CreatureIDs order. Turns come from the tick and the
+// person's ID, so healing needs no state of its own.
+func healPeople(state *WorldState, rules PersonRules) error {
+	if rules.Energy == 0 || rules.HealEvery == 0 {
+		return nil
+	}
+	if err := rules.validate(); err != nil {
+		return err
+	}
+	for _, id := range state.CreatureIDs {
+		c := state.Creatures[id]
+		if c.Kind != KindPerson || !c.IsAlive() || c.Health >= rules.Health || c.Energy < rules.HealAt ||
+			!takesTurn(state.Tick, id, rules.HealEvery) {
+			continue
+		}
+		c.Health++
+		c.Version++
+		state.Creatures[id] = c
+	}
+	return nil
+}
+
+// takesTurn reports whether something an entity does once every so many ticks
+// falls on this one. IDs spread the turns, so not everyone acts at once. An
+// interval of 0 or 1 is every tick.
+func takesTurn(tick Tick, id EntityID, every int32) bool {
+	if every <= 1 {
+		return true
+	}
+	n := uint64(every)
+	return (uint64(tick)%n+uint64(id)%n)%n == 0
 }
 
 // spawnCells are the cells a new person may be placed on: those with no

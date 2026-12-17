@@ -67,6 +67,11 @@ type WorldSettings struct {
 	// PersonFleeRadius is how near a person may come before herbivores run.
 	// Zero means they never do.
 	PersonFleeRadius int32
+	// PersonHealth is how many bites kill a person, and BiteEvery how many
+	// ticks a predator takes between two. A wounded person heals one every
+	// HealEvery ticks while they have at least HealAt energy.
+	PersonHealth, BiteEvery, HealEvery int32
+	HealAt                             int64
 }
 
 // DefaultWorldSettings are the settings cmd/simworld-game serves.
@@ -108,13 +113,18 @@ func DefaultWorldSettings() WorldSettings {
 		Work: sim.WorkRules{Gather: 1, Carry: 10, WallWood: 2},
 		// A person lives as a herbivore does, 300 ticks sitting still from
 		// the start, and can hunt as well as graze.
-		PersonEnergy: 300, PersonUpkeep: 1, PersonBite: 30, PersonFull: 400,
+		// Going from half full to full takes about 22 bites, 4 seconds in
+		// which you stand still.
+		PersonEnergy: 300, PersonUpkeep: 1, PersonBite: 10, PersonFull: 400,
 		// Predators see 3 cells, so one 6 away is neither a surprise nor
 		// already hunting you.
 		SpawnClearance: 6,
 		// Catching a herbivore takes about 18 ticks of chasing at 2, against
 		// 5 at 0 and 27 at 3.
 		PersonFleeRadius: 2,
+		// A lone predator needs 8 ticks from its first bite to its third, 1.6
+		// seconds at 5 ticks a second. Healing one takes 10 seconds.
+		PersonHealth: 3, BiteEvery: 4, HealEvery: 50, HealAt: 200,
 	}
 }
 
@@ -138,7 +148,11 @@ func NewWorld(seed uint64, size int32, s WorldSettings) (*sim.World, error) {
 	rules, behavior, initial := e.Rules, e.Behavior, e.Initial
 	scaleEnergy(&rules, &behavior, &initial)
 	rules.Metabolism = sim.MetabolismRules{Herbivore: s.HerbivoreUpkeep, Predator: s.PredatorUpkeep, Person: s.PersonUpkeep}
-	rules.People = sim.PersonRules{Energy: s.PersonEnergy, Bite: s.PersonBite, Full: s.PersonFull, SpawnClearance: s.SpawnClearance}
+	rules.People = sim.PersonRules{
+		Energy: s.PersonEnergy, Health: s.PersonHealth, HealEvery: s.HealEvery, HealAt: s.HealAt,
+		Bite: s.PersonBite, Full: s.PersonFull, SpawnClearance: s.SpawnClearance,
+	}
+	rules.Feeding.PersonBiteEvery = s.BiteEvery
 	rules.Work = s.Work
 	rules.Movement.EnergyCost = s.StepCost
 	rules.Reproduction.Herbivore.EnergyCost = s.HerbivoreBirthCost

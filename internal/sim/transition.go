@@ -83,6 +83,10 @@ func (w *World) step(inputs TickInputs) (TickReport, error) {
 		return TickReport{}, fmt.Errorf("environment: %w", err)
 	}
 
+	if err := healPeople(&working, w.rules.People); err != nil {
+		return TickReport{}, fmt.Errorf("environment: %w", err)
+	}
+
 	generate := w.generate
 	if generate == nil {
 		generate = NoIntents

@@ -96,7 +96,7 @@ func DefaultRules() Rules {
 			Herbivore: BirthRules{EnergyCost: 10, OffspringEnergy: 5, OffspringHealth: 1},
 			Predator:  BirthRules{EnergyCost: 50, OffspringEnergy: 25, OffspringHealth: 1},
 		},
-		People: PersonRules{Energy: 30, Bite: 3, Full: 40, SpawnClearance: 5},
+		People: PersonRules{Energy: 30, Health: 1, Bite: 3, Full: 40, SpawnClearance: 5},
 		Work:   WorkRules{Gather: 1, Carry: 10, WallWood: 2},
 	}
 }

@@ -100,7 +100,7 @@ G1 comes before milestone 5 step 2. The two are independent: milestone 5 changes
    - *Exit:* a world with no players produces the same simulation results as before, so only the layout version moves the golden hash. A scripted session (joins, intents, a release, a death and a re-join) replays from checkpoint plus log to the same hash at every tick, including from a checkpoint taken mid-session. Invalid inputs (wrong player, dead creature, two moves in one tick) are rejected and leave the state as if they had not been sent.
 2. **Game server** (`internal/game`, `cmd/simworld-game`). Done. One goroutine owns the world and ticks at a fixed pace (`-hz`, 5 by default). It does not use the scheduler: the scheduler has no inputs, and the game server needs nothing else from it. It provides:
    - `POST /game/join`, which issues a session token (no real auth yet). The player has no creature until the next tick, when the server sends a join input; after their creature dies it sends one every tick until a herbivore is free.
-   - `POST /game/input` (bearer token) with an optional move, feed and reproduce. The input deadline is the tick itself: what arrives before a tick runs goes into it, a later input into the next one. A newer input of a kind replaces a queued one, so the last move sent before the tick wins.
+   - `POST /game/input` (bearer token) with an optional move, feed and reproduce. The input deadline is the tick itself: what arrives before a tick runs goes into it, a later input into the next one. A newer input of a kind replaces a queued one, so the last move sent before the tick wins. The browser client sends held keys instead; see [Responsiveness](#responsiveness).
    - `POST /game/leave`, which releases the creature at the next tick and ends the session.
    - `GET /game/events?token=`: server-sent events. After every tick, a `tick` event (in G1 the whole world; since [interest management](#interest-management), the player's window) and a `you` event with the player's creature and the results of their inputs. A new stream starts with the latest tick. A slow reader never holds up the tick: it skips to the newest event.
    - `GET /game/session` (bearer token): the player and creature, or 401 once the session has ended. A reloaded page uses it to tell whether its saved token still works.
@@ -306,7 +306,7 @@ Trees hardly change the ecosystem. The cost is tighter worst moments: one sample
 
 ### People
 
-Players are people now, not borrowed herbivores (`Rules.People`, rules in [tick-semantics.md](tick-semantics.md#external-inputs)). You appear on a free cell with no predator within 6 cells, start with 300 energy and are full at 400. You eat plants, 30 at a bite, and herbivores, whole. Predators hunt you, herbivores run when you come within 2 cells, and you cannot fight back. When you die you start over somewhere else at the next tick. When you leave, your person is gone. Nobody gives birth any more.
+Players are people now, not borrowed herbivores (`Rules.People`, rules in [tick-semantics.md](tick-semantics.md#external-inputs)). You appear on a free cell with no predator within 6 cells, start with 300 energy and are full at 400. You eat plants, 30 at a bite (10 since [Hearts and meals](#hearts-and-meals)), and herbivores, whole. Predators hunt you, herbivores run when you come within 2 cells, and you cannot fight back. When you die you start over somewhere else at the next tick. When you leave, your person is gone. Nobody gives birth any more.
 
 Scripted players on 64x64 worlds, seeds 1-12, 2000 ticks, four players at a time. All but the careless one run from predators within 4 cells. Runs vary a good deal, so read these as rough:
 
@@ -321,6 +321,47 @@ Scripted players on 64x64 worlds, seeds 1-12, 2000 ticks, four players at a time
 - **Hunting in the open works, which was not the plan.** Herbivores run as fast as people, but get caught at the world's edge, against each other, or between a person and a predator, and one that is already next to you cannot get away. A kill takes about 18 ticks of chasing (5 if herbivores ignore people, 27 if they run at 3 cells), and one meal fills you. So there is no need to build a pen yet. The numbers stay until the [playtest](g2-plan.md#what-the-playtest-should-answer).
 - **People feed predators.** Each new person brings 300 energy into the world. Predators went from 24 to about 30-37 with 4 players, and to 51 with 20. At 60 players herbivores also fell from 277 to 209.
 
+### Responsiveness
+
+Playing felt laggy, moves got lost, and it took a lot of key presses. The server was on time. The client was the problem: it sent one move per `keydown`, and so relied on the keyboard's auto-repeat, which starts after half a second and follows only the last key pressed. Measured in the browser with key events timed like a Linux desktop, at 5 ticks a second:
+
+| | Before | Now |
+| --- | --- | --- |
+| Cells walked in 1 s of holding a key (5 is the most) | 3-4 | 5 |
+| Cells walked in 0.8 s after brushing a second key while still holding the first | 0-1 | 4 |
+| Key press to visible movement | 159 ms (median) | 35 ms |
+| Requests per second while walking | 17 | 2 (press and release) |
+| Bites from holding Space | 1 | 1 per tick |
+
+- **The client sends what is held, not steps** (`hold` in `POST /game/input`, `internal/game/hold.go`). Each tick the server turns it into an ordinary move and feed from where the person then stands. The input log records those, so replay is unchanged. A tap between two ticks still counts as exactly one step. Requests are numbered, because a press that arrives after its release would leave you walking.
+- **You walk around animals and trees.** A straight step into one becomes a diagonal past it. Walls still stop you.
+- **The first step is predicted.** From a standstill the client starts the slide at once, timed so that it runs into the next step without a pause. If the step fails, the next tick slides you back. Later steps are not predicted: you would overshoot whenever you let go. Turning while walking therefore still waits for the next tick, 100 ms on average.
+- With 120 ms added each way, walking stayed smooth and never slid backwards.
+
+### Hearts and meals
+
+Dying and eating both happened inside one tick. A predator two cells away could step up and eat you 200 ms later, and a meal from 300 energy to full took 4 bites with nothing to see but the bar. The rule now: **nothing that matters to a player finishes in one tick.** Actions are small steps repeated over ticks, and progress lives in the world (your hearts, the plant's energy) and not in timers.
+
+- **People have health and energy; animals only have energy.** Health is injury, energy is hunger. They meet in healing: a heart comes back every 10 seconds, but only at 200 energy or more.
+- **A bite takes one of three hearts and feeds the predator nothing.** A predator bites every 4th tick, so a lone one needs 1.6 seconds from its first bite to the kill, and it eats only then. Herbivores still die in one bite, also yours: the chase is the effort.
+- **Grazing takes standing still**, at 10 energy a bite instead of 30: from half full to full in about 4 seconds. The server enforces it for named inputs too. A herbivore can still be caught on the run.
+- **The client shows it.** A hungry predator that can see you has a "!", the view flashes and shakes at a bite, hurt people have hearts under them, corners mark what Space would eat, and the plant shrinks while a number counts the meal. The server sends who bit you, what a meal brought, and why you died.
+- **You wait 2 seconds for a new person** (`Options.RespawnTicks`), and read what killed you meanwhile.
+
+Scripted players, seeds 1-12, 2000 ticks, four at a time (`TestSurvival`, with `SURVIVAL=1`). They are not the players of the table under [People](#people), so compare only within this one. All but the first two act 2 ticks late, as a person does:
+
+| Player | Lives for, one bite kills | Lives for, hearts | Killed by a predator, hearts |
+| --- | --- | --- | --- |
+| Stands still | 137 ticks | 158 ticks | 82% |
+| Eats, ignores predators | 136 | 155 | 97% |
+| Eats, runs once one is next to them | 115 | 209 | 95% |
+| Eats, runs at 4 cells | 246 | 463 | 94% |
+| Hunts, runs at 4 cells | 196 | 386 | 99% |
+
+Reacting about doubles a life, and not reacting still ends it. There are 23-28 predators either way, except that one case had 36 before.
+
+Left for later: a **carcass** that takes time to eat, so a kill can be shared or stolen and a feeding predator is a chance to get away (a herbivore is still eaten in one tick); a predator that visibly **winds up** before it bites; and fighting back.
+
 ## Later, roughly in order
 
 - **Interest management.** Done; see [Interest management](#interest-management). Next, if needed: a minimap on a slower update, and a bigger window for faster creatures.
@@ -328,10 +369,10 @@ Scripted players on 64x64 worlds, seeds 1-12, 2000 ticks, four players at a time
 - **Persistence of player data** outside world snapshots: accounts, and which creature or progress belongs to whom.
 - **Auth and rate limiting** on the game server.
 - **Region crossings** once milestone 5 distributes intent generation: a player's creature moving between workers mid-session.
-- **Client prediction and reconciliation**, if the tick rate makes input latency noticeable.
+- **More client prediction.** The first step is predicted; see [Responsiveness](#responsiveness). Predicting turns and later steps comes next if real network latency makes them noticeable.
 - **One world against shards**, and what moving a player between them costs.
 
 ## Open decisions
 
 - **Transport.** Decided for G1: standard library only, server-sent events for state and POST for input. One request per input costs more than a WebSocket frame, and SSE is one-way, but neither matters at G1's tick rates. Revisit with numbers from the bot load tests; a WebSocket dependency would still be confined to the game layer.
-- **What the game is, in detail.** The direction is set in [Vision and cap](#vision-and-cap). Decided: the player is a person, rungs 1 and 2 are tested together, gathering and walls come next, and quests wait until building works. Still open: where progression lives, how combat works, and whether hunting should be harder (see [People](#people)).
+- **What the game is, in detail.** The direction is set in [Vision and cap](#vision-and-cap). Decided: the player is a person, rungs 1 and 2 are tested together, gathering and walls come next, and quests wait until building works. Still open: where progression lives, how people fight back (being hurt is settled, see [Hearts and meals](#hearts-and-meals)), and whether hunting should be harder (see [People](#people)).

@@ -246,6 +246,44 @@ func TestPlayerRejoinsAfterDeath(t *testing.T) {
 	t.Fatalf("player never got a new creature after %d died", first)
 }
 
+// A player hears about every bite and what killed them, then waits before the
+// next person.
+func TestDeathIsExplainedAndRespawnWaits(t *testing.T) {
+	rules := sim.DefaultRules()
+	rules.People.Health, rules.Feeding.PersonBiteEvery = 3, 2
+	rules.People.SpawnClearance = 0
+	w := sim.NewWorld("den", sim.WorldConfig{Width: 3, Height: 3, RegionWidth: 3, RegionHeight: 3, Seed: 1},
+		sim.WithRules(rules), sim.WithBehavior(sim.DefaultBehaviorRules()))
+	w.AddCreature(sim.Creature{Kind: sim.KindPredator, Position: sim.Position{X: 1, Y: 1}, Energy: 25, Health: 1})
+	h := newHarness(t, w, Options{RespawnTicks: 3})
+	j := h.join()
+	h.tick(1)
+
+	bites, died := 0, ""
+	for range 10 {
+		h.tick(1)
+		h.s.mu.Lock()
+		ses := h.s.sessions[j.Token]
+		bites, died = bites+len(ses.bites), ses.died
+		h.s.mu.Unlock()
+		if died != "" {
+			break
+		}
+	}
+	if bites != 3 || died != "predator" {
+		t.Fatalf("%d bites, died of %q; want 3 and predator", bites, died)
+	}
+	for i := range 3 {
+		if id := h.creatureOf(j.Token); id != 0 {
+			t.Fatalf("back as %d after %d ticks", id, i)
+		}
+		h.tick(1)
+	}
+	if h.tick(1); h.creatureOf(j.Token) == 0 {
+		t.Fatal("no new person after the wait")
+	}
+}
+
 func loadLog(t *testing.T, dir string) inputlog.Log {
 	t.Helper()
 	log, err := inputlog.Load(filepath.Join(dir, LogFile))

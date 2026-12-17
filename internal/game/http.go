@@ -31,6 +31,7 @@ type creatureJSON struct {
 	X          int32          `json:"x"`
 	Y          int32          `json:"y"`
 	Energy     int64          `json:"energy"`
+	Health     int32          `json:"health"`
 	Controller sim.PlayerID   `json:"controller,omitempty"`
 }
 
@@ -54,6 +55,18 @@ type youJSON struct {
 	Player   sim.PlayerID  `json:"player"`
 	Creature sim.EntityID  `json:"creature,omitempty"`
 	Outcomes []outcomeJSON `json:"outcomes,omitempty"`
+	Bites    []biteJSON    `json:"bites,omitempty"`
+	// Died says why the player's person died this tick: "predator" or
+	// "hunger". The next one comes after Options.RespawnTicks.
+	Died string `json:"died,omitempty"`
+	// Lived is how many ticks that person lasted.
+	Lived sim.Tick `json:"lived,omitempty"`
+}
+
+// biteJSON is a predator biting this player's person.
+type biteJSON struct {
+	By     sim.EntityID `json:"by"`
+	Killed bool         `json:"killed,omitempty"`
 }
 
 // outcomeJSON is what happened to one input. Accepted means the action
@@ -62,6 +75,9 @@ type outcomeJSON struct {
 	Input    string `json:"input"`
 	Result   string `json:"result"`
 	Accepted bool   `json:"accepted"`
+	// What a successful feeding ate from, and the energy it brought.
+	Target sim.EntityID `json:"target,omitempty"`
+	Gained int64        `json:"gained,omitempty"`
 }
 
 type joinJSON struct {
@@ -70,7 +86,8 @@ type joinJSON struct {
 }
 
 // feedRequest names a plant and how much of it to eat, or a herbivore, which
-// is eaten whole: Amount is then ignored.
+// is eaten whole: Amount is then ignored. Eating a plant takes standing
+// still, so in a tick with a move it is dropped.
 type feedRequest struct {
 	Target sim.EntityID `json:"target"`
 	Amount int64        `json:"amount"`
@@ -81,6 +98,7 @@ type feedRequest struct {
 type inputRequest struct {
 	Move *sim.Position `json:"move"`
 	Feed *feedRequest  `json:"feed"`
+	Hold *holdRequest  `json:"hold"` // the keys held, until the next hold
 }
 
 const maxInputBytes = 4 << 10
@@ -88,7 +106,8 @@ const maxInputBytes = 4 << 10
 // Handler serves the game API:
 //
 //	POST /game/join      start a session; returns {"token", "player"}
-//	POST /game/input     queue inputs for the next tick (bearer token)
+//	POST /game/input     queue a move or feed for the next tick, or say which
+//	                     keys are held from now on (bearer token)
 //	POST /game/leave     remove the person and end the session (bearer token)
 //	GET  /game/events    server-sent events: "tick" (the world) and "you"
 //	                     (this player) after every tick (?token=, because
@@ -147,9 +166,15 @@ func (s *Server) handleInput(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, fmt.Errorf("decode input: %w", err))
 		return
 	}
-	if req.Move == nil && req.Feed == nil {
-		writeError(w, http.StatusBadRequest, errors.New("input has no move or feed"))
+	if req.Move == nil && req.Feed == nil && req.Hold == nil {
+		writeError(w, http.StatusBadRequest, errors.New("input has no move, feed or hold"))
 		return
+	}
+	if req.Hold != nil {
+		if err := req.Hold.validate(); err != nil {
+			writeError(w, http.StatusBadRequest, err)
+			return
+		}
 	}
 
 	s.mu.Lock()
@@ -159,7 +184,12 @@ func (s *Server) handleInput(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnauthorized, errNoSession)
 		return
 	}
-	if ses.creature == 0 {
+	// Held keys outlast a death, so they count without a person too.
+	if req.Hold != nil {
+		ses.hold.update(*req.Hold)
+		ses.lastSeen = s.frameTick
+	}
+	if ses.creature == 0 && (req.Move != nil || req.Feed != nil) {
 		writeError(w, http.StatusConflict, errors.New("no person yet: one appears at the next tick with a free cell"))
 		return
 	}

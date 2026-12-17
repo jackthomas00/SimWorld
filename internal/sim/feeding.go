@@ -14,7 +14,8 @@ type FeedIntent struct {
 	ActorID  EntityID `json:"actor"`
 	TargetID EntityID `json:"target"`
 	// Amount is the energy requested from a plant. It must be positive for
-	// plant targets and is ignored for prey, which is consumed whole.
+	// plant targets and is ignored for prey, which is consumed whole. A
+	// person with more than one health is only wounded.
 	Amount int64 `json:"amount"`
 }
 
@@ -34,6 +35,7 @@ const (
 	FeedRejectedTargetDepleted
 	FeedRejectedInsufficientFood
 	FeedRejectedCorner
+	FeedRejectedBetweenBites
 )
 
 func (r FeedRejection) String() string {
@@ -62,6 +64,8 @@ func (r FeedRejection) String() string {
 		return "plant has less energy than requested"
 	case FeedRejectedCorner:
 		return "structures block the corner"
+	case FeedRejectedBetweenBites:
+		return "between bites"
 	default:
 		return fmt.Sprintf("FeedRejection(%d)", uint8(r))
 	}
@@ -73,12 +77,18 @@ type FeedingRules struct {
 	// An actor must have strictly more energy than the cost, so feeding never
 	// kills the actor that feeds. Rejected intents cost nothing.
 	EnergyCost int64
+	// PersonBiteEvery is how many ticks apart a predator can bite people,
+	// which gives them time to get away after the first. Which ticks those
+	// are depends on the predator's ID. It must be non-negative; 0 and 1 mean
+	// every tick. Other prey is not affected.
+	PersonBiteEvery int32
 }
 
 type FeedOutcome struct {
 	Intent FeedIntent
 	Result FeedRejection
-	// Gained is the energy the actor received before paying EnergyCost.
+	// Gained is the energy the actor received before paying EnergyCost. An
+	// accepted bite that only wounds gains nothing.
 	Gained int64
 }
 
@@ -90,6 +100,8 @@ type FeedingResult struct {
 	// Outcomes holds one entry per submitted intent, ordered by actor ID,
 	// then target ID, then amount.
 	Outcomes []FeedOutcome
+	// Bites are the accepted intents whose target was a person.
+	Bites []Bite
 }
 
 // resolveFeeding resolves feeding intents sequentially in ascending actor ID
@@ -105,6 +117,10 @@ func resolveFeeding(
 ) (FeedingResult, error) {
 	if rules.EnergyCost < 0 {
 		return FeedingResult{}, fmt.Errorf("feeding energy cost must be non-negative: %d", rules.EnergyCost)
+	}
+
+	if rules.PersonBiteEvery < 0 {
+		return FeedingResult{}, fmt.Errorf("ticks between bites must be non-negative: %d", rules.PersonBiteEvery)
 	}
 
 	outcomes := make([]FeedOutcome, len(intents))
@@ -124,6 +140,7 @@ func resolveFeeding(
 		intentCount[o.Intent.ActorID]++
 	}
 
+	var bites []Bite
 	structures := newStructureCells(state)
 	for i := range outcomes {
 		o := &outcomes[i]
@@ -140,9 +157,14 @@ func resolveFeeding(
 			return FeedingResult{}, err
 		}
 		o.Gained = gained
+		if target := state.Creatures[o.Intent.TargetID]; target.Kind == KindPerson {
+			bites = append(bites, Bite{
+				Predator: o.Intent.ActorID, Person: target.ID, Player: target.Controller, Killed: !target.IsAlive(),
+			})
+		}
 	}
 
-	return FeedingResult{Outcomes: outcomes}, nil
+	return FeedingResult{Outcomes: outcomes, Bites: bites}, nil
 }
 
 // validateFeedIntent checks the intent against the current working state
@@ -194,6 +216,9 @@ func validateFeedIntent(state *WorldState, structures structureCells, intent Fee
 		if !prey.IsAlive() {
 			return FeedRejectedTargetDepleted
 		}
+		if prey.Kind == KindPerson && !takesTurn(state.Tick, actor.ID, rules.PersonBiteEvery) {
+			return FeedRejectedBetweenBites
+		}
 		return FeedAccepted
 	}
 
@@ -235,8 +260,12 @@ func applyFeedIntent(state *WorldState, intent FeedIntent, rules FeedingRules) (
 			return 0, fmt.Errorf("plant %d yielded %d energy, want %d", intent.TargetID, taken, gained)
 		}
 		state.Plants[intent.TargetID] = plant
+	} else if prey := state.Creatures[intent.TargetID]; prey.Kind == KindPerson && prey.Health > 1 {
+		// Wounded, not eaten: the predator gets nothing until the last bite.
+		prey.Health--
+		prey.Version++
+		state.Creatures[intent.TargetID] = prey
 	} else {
-		prey := state.Creatures[intent.TargetID]
 		gained = prey.Energy
 		if err := checkEnergyHeadroom(actor, gained, rules.EnergyCost); err != nil {
 			return 0, err
@@ -250,8 +279,10 @@ func applyFeedIntent(state *WorldState, intent FeedIntent, rules FeedingRules) (
 			return 0, fmt.Errorf("charge feeding cost to creature %d: %w", intent.ActorID, err)
 		}
 	}
-	if err := actor.AddEnergy(gained); err != nil {
-		return 0, fmt.Errorf("credit food to creature %d: %w", intent.ActorID, err)
+	if gained > 0 {
+		if err := actor.AddEnergy(gained); err != nil {
+			return 0, fmt.Errorf("credit food to creature %d: %w", intent.ActorID, err)
+		}
 	}
 	state.Creatures[intent.ActorID] = actor
 	return gained, nil

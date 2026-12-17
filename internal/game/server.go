@@ -53,6 +53,10 @@ type Options struct {
 	// closed tab would hold a creature, and re-join after every death,
 	// forever. Zero means 150 (30 seconds at 5 ticks a second).
 	IdleTicks int
+	// RespawnTicks is how long a player who died waits for a new person,
+	// which is when the client says what killed them. Zero means
+	// DefaultRespawnTicks; negative means the next tick.
+	RespawnTicks int
 	// ViewRadius is how far from a player's creature their window reaches
 	// (see view.go). Zero means DefaultViewRadius; negative sends the
 	// whole world.
@@ -61,6 +65,9 @@ type Options struct {
 	// than what changed in it. It exists to measure what changes save.
 	FullUpdates bool
 }
+
+// DefaultRespawnTicks is 2 seconds at 5 ticks a second.
+const DefaultRespawnTicks = 10
 
 // Server runs one world for its players.
 type Server struct {
@@ -76,8 +83,9 @@ type Server struct {
 	sessions   map[string]*session // by token
 	nextPlayer sim.PlayerID
 	subs       map[*subscriber]struct{}
-	view       *tickView // the latest tick, which new subscribers start from
-	frameTick  sim.Tick  // the tick view shows
+	view       *tickView      // the latest tick, which new subscribers start from
+	frameTick  sim.Tick       // the tick view shows
+	state      sim.WorldState // the same tick, for turning held keys into moves; read-only
 	stats      Stats
 
 	// Updated by stream goroutines as they encode and send events.
@@ -99,8 +107,17 @@ type session struct {
 	// per tick, and the last one sent wins.
 	move *sim.Position
 	feed *feedRequest
+	hold holding
 
-	outcomes []outcomeJSON // results of this player's inputs in the last tick
+	grazing sim.EntityID // the plant eaten last, which the eat key sticks to
+	born    sim.Tick     // when the person appeared
+	rejoin  sim.Tick     // after a death, the first tick to join again in
+
+	// What happened to this player in the last tick.
+	outcomes []outcomeJSON
+	bites    []biteJSON
+	died     string
+	lived    sim.Tick // with died, how long the person lasted
 }
 
 type subscriber struct {
@@ -129,6 +146,9 @@ func New(w *sim.World, opts Options) (*Server, error) {
 	if opts.IdleTicks <= 0 {
 		opts.IdleTicks = 150
 	}
+	if opts.RespawnTicks == 0 {
+		opts.RespawnTicks = DefaultRespawnTicks
+	}
 	if opts.ViewRadius == 0 {
 		opts.ViewRadius = DefaultViewRadius
 	}
@@ -148,16 +168,21 @@ func New(w *sim.World, opts Options) (*Server, error) {
 		return nil, fmt.Errorf("game: %w", err)
 	}
 
+	var behavior sim.BehaviorRules
+	if cp.Behavior != nil {
+		behavior = *cp.Behavior
+	}
+
 	s := &Server{
 		world:    w,
 		opts:     opts,
-		rules:    newPlayRules(cp.Rules),
+		rules:    newPlayRules(cp.Rules, behavior),
 		log:      log,
 		sessions: map[string]*session{},
 		subs:     map[*subscriber]struct{}{},
 	}
 	state := w.State()
-	s.frameTick = state.Tick
+	s.frameTick, s.state = state.Tick, state
 	s.view = newTickView(s.rules, w.Config(), state, state.Hash())
 	return s, nil
 }
@@ -233,7 +258,7 @@ func (s *Server) Tick() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.applyReport(report, state)
-	s.view, s.frameTick = view, tick
+	s.view, s.frameTick, s.state = view, tick, state
 	for sub := range s.subs {
 		if !sub.send(push{view, sub.s.creature, youEvent(sub.s, tick)}) {
 			s.stats.DroppedEvents++
@@ -249,11 +274,16 @@ func (s *Server) Tick() error {
 
 // collectInputs turns every session's queue into this tick's inputs and
 // clears the queues. A player without a person joins, and keeps joining every
-// tick until there is a free cell, so one who dies starts over at the next
-// tick. Idle sessions leave. The caller holds s.mu.
+// tick until there is a free cell. One who died first waits RespawnTicks.
+// Idle sessions leave. The caller holds s.mu.
 func (s *Server) collectInputs() sim.TickInputs {
 	var in sim.TickInputs
+	g := ground{view: s.view, state: s.state, rules: s.rules}
 	for _, ses := range s.sessions {
+		if ses.streams == 0 {
+			ses.hold.letGo()
+		}
+		g.act(ses)
 		if ses.streams == 0 && int(s.frameTick-ses.lastSeen) >= s.opts.IdleTicks {
 			ses.leaving = true
 		}
@@ -262,13 +292,15 @@ func (s *Server) collectInputs() sim.TickInputs {
 			if ses.creature != 0 {
 				in.Releases = append(in.Releases, sim.Release{Player: ses.player})
 			}
+		case ses.creature == 0 && s.frameTick < ses.rejoin:
+			// Just died: still reading why.
 		case ses.creature == 0:
 			in.Joins = append(in.Joins, sim.Join{Player: ses.player})
 		default:
 			if ses.move != nil {
 				in.Move = append(in.Move, sim.PlayerMove{Player: ses.player, Intent: sim.MoveIntent{ActorID: ses.creature, To: *ses.move}})
 			}
-			if ses.feed != nil {
+			if ses.feed != nil && !(ses.move != nil && g.plant(ses.feed.Target)) {
 				in.Feed = append(in.Feed, sim.PlayerFeed{Player: ses.player, Intent: sim.FeedIntent{ActorID: ses.creature, TargetID: ses.feed.Target, Amount: ses.feed.Amount}})
 			}
 		}
@@ -283,7 +315,7 @@ func (s *Server) collectInputs() sim.TickInputs {
 func (s *Server) applyReport(report sim.TickReport, state sim.WorldState) {
 	byPlayer := make(map[sim.PlayerID]*session, len(s.sessions))
 	for _, ses := range s.sessions {
-		ses.outcomes = nil
+		ses.outcomes, ses.bites, ses.died, ses.lived = nil, nil, "", 0
 		byPlayer[ses.player] = ses
 	}
 	note := func(player sim.PlayerID, kind, result string, happened bool) {
@@ -293,7 +325,7 @@ func (s *Server) applyReport(report sim.TickReport, state sim.WorldState) {
 	}
 	for _, o := range report.Joins {
 		if ses := byPlayer[o.Input.Player]; ses != nil && o.Accepted() {
-			ses.creature = o.Creature
+			ses.creature, ses.born = o.Creature, state.Tick
 		}
 		// A failed join repeats every tick until a cell is free; it is
 		// not worth reporting each time.
@@ -312,12 +344,28 @@ func (s *Server) applyReport(report sim.TickReport, state sim.WorldState) {
 	}
 	for _, o := range report.Feed {
 		note(o.Input.Player, "feed", o.Reason(), o.Succeeded())
+		if ses := byPlayer[o.Input.Player]; ses != nil && o.Succeeded() {
+			last := &ses.outcomes[len(ses.outcomes)-1]
+			last.Target, last.Gained = o.Input.Intent.TargetID, o.Gained
+		}
+	}
+	for _, b := range report.Bites {
+		if ses := byPlayer[b.Player]; ses != nil {
+			ses.bites = append(ses.bites, biteJSON{By: b.Predator, Killed: b.Killed})
+		}
 	}
 
 	for token, ses := range s.sessions {
 		if ses.creature != 0 {
 			if c, ok := state.Creatures[ses.creature]; !ok || !c.IsAlive() || c.Controller != ses.player {
-				ses.creature = 0 // died; the player joins again next tick
+				ses.creature = 0
+				ses.died, ses.lived = "hunger", state.Tick-ses.born
+				if n := len(ses.bites); n > 0 && ses.bites[n-1].Killed {
+					ses.died = "predator"
+				}
+				if s.opts.RespawnTicks > 0 {
+					ses.rejoin = state.Tick + sim.Tick(s.opts.RespawnTicks)
+				}
 			}
 		}
 		if ses.leaving && ses.creature == 0 {
@@ -383,7 +431,7 @@ func worldJSON(config sim.WorldConfig, state sim.WorldState, hash sim.StateHash)
 	}
 	for _, id := range state.CreatureIDs {
 		c := state.Creatures[id]
-		t.Creatures = append(t.Creatures, creatureJSON{ID: id, Kind: c.Kind, X: c.Position.X, Y: c.Position.Y, Energy: c.Energy, Controller: c.Controller})
+		t.Creatures = append(t.Creatures, creatureJSON{ID: id, Kind: c.Kind, X: c.Position.X, Y: c.Position.Y, Energy: c.Energy, Health: c.Health, Controller: c.Controller})
 	}
 	for _, id := range state.PlantIDs {
 		p := state.Plants[id]
@@ -402,7 +450,7 @@ func worldJSON(config sim.WorldConfig, state sim.WorldState, hash sim.StateHash)
 
 // youEvent encodes the per-player part of a tick's push.
 func youEvent(ses *session, tick sim.Tick) []byte {
-	data, _ := json.Marshal(youJSON{Tick: tick, Player: ses.player, Creature: ses.creature, Outcomes: ses.outcomes})
+	data, _ := json.Marshal(youJSON{Tick: tick, Player: ses.player, Creature: ses.creature, Outcomes: ses.outcomes, Bites: ses.bites, Died: ses.died, Lived: ses.lived})
 	return sseEvent("you", data)
 }
 
