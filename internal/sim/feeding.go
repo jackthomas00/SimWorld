@@ -82,6 +82,23 @@ type FeedingRules struct {
 	// are depends on the predator's ID. It must be non-negative; 0 and 1 mean
 	// every tick. Other prey is not affected.
 	PersonBiteEvery int32
+	// PersonStrike is how far a person can reach prey: 0 or 1 is the eight
+	// neighboring cells, and 2, the most allowed, one cell farther where
+	// nothing solid is in between. Plants are always eaten from next to them.
+	PersonStrike int32
+}
+
+func (r FeedingRules) validate() error {
+	if r.EnergyCost < 0 {
+		return fmt.Errorf("feeding energy cost must be non-negative: %d", r.EnergyCost)
+	}
+	if r.PersonBiteEvery < 0 {
+		return fmt.Errorf("ticks between bites must be non-negative: %d", r.PersonBiteEvery)
+	}
+	if r.PersonStrike < 0 || r.PersonStrike > 2 {
+		return fmt.Errorf("a person's strike must reach between 0 and 2 cells: %d", r.PersonStrike)
+	}
+	return nil
 }
 
 type FeedOutcome struct {
@@ -115,12 +132,8 @@ func resolveFeeding(
 	intents []FeedIntent,
 	rules FeedingRules,
 ) (FeedingResult, error) {
-	if rules.EnergyCost < 0 {
-		return FeedingResult{}, fmt.Errorf("feeding energy cost must be non-negative: %d", rules.EnergyCost)
-	}
-
-	if rules.PersonBiteEvery < 0 {
-		return FeedingResult{}, fmt.Errorf("ticks between bites must be non-negative: %d", rules.PersonBiteEvery)
+	if err := rules.validate(); err != nil {
+		return FeedingResult{}, err
 	}
 
 	outcomes := make([]FeedOutcome, len(intents))
@@ -207,10 +220,13 @@ func validateFeedIntent(state *WorldState, structures structureCells, intent Fee
 		if !hunts(actor.Kind, prey.Kind) {
 			return FeedRejectedWrongDiet
 		}
-		if !withinReach(actor.Position, prey.Position) {
+		far := actor.Kind == KindPerson && rules.PersonStrike == 2 && chebyshevDistance(actor.Position, prey.Position) == 2
+		switch {
+		case far && !clearStrike(actor.Position, prey.Position, structures):
+			return FeedRejectedCorner
+		case !far && !withinReach(actor.Position, prey.Position):
 			return FeedRejectedOutOfReach
-		}
-		if structures.cornerBlocked(actor.Position, prey.Position) {
+		case !far && structures.cornerBlocked(actor.Position, prey.Position):
 			return FeedRejectedCorner
 		}
 		if !prey.IsAlive() {
@@ -295,6 +311,23 @@ func checkEnergyHeadroom(actor Creature, gained, cost int64) error {
 		return fmt.Errorf("feeding creature %d would overflow its energy", actor.ID)
 	}
 	return nil
+}
+
+// clearStrike reports whether a person at a can strike at b, two cells away:
+// whether some cell between them holds no structure and connects to both.
+// Between means inside the rectangle the two span, so a strike never goes
+// around a wall. Creatures do not block it.
+func clearStrike(a, b Position, structures structureCells) bool {
+	for y := min(a.Y, b.Y); y <= max(a.Y, b.Y); y++ {
+		for x := min(a.X, b.X); x <= max(a.X, b.X); x++ {
+			mid := Position{X: x, Y: y}
+			if mid != a && mid != b && withinReach(a, mid) && withinReach(mid, b) &&
+				!structures.filled(mid) && !structures.cornerBlocked(a, mid) && !structures.cornerBlocked(mid, b) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // withinReach reports whether b is in a's cell or one of its eight neighbors.

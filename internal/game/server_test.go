@@ -314,12 +314,12 @@ func TestPlayerBuildsAShelter(t *testing.T) {
 	hold := func(kind string, p sim.Position) {
 		t.Helper()
 		seq++
-		body := fmt.Sprintf(`{"hold":{"work":{"kind":%q,"x":%d,"y":%d},"seq":%d}}`, kind, p.X, p.Y, seq)
+		body := fmt.Sprintf(`{"hold":{"press":{"kind":%q,"x":%d,"y":%d},"seq":%d}}`, kind, p.X, p.Y, seq)
 		if res := h.post("/game/input", j.Token, body); res.StatusCode != http.StatusAccepted {
 			t.Fatalf("%s: status %d", body, res.StatusCode)
 		}
 	}
-	if res := h.post("/game/input", j.Token, `{"hold":{"work":{"kind":"dig","x":1,"y":1}}}`); res.StatusCode != http.StatusBadRequest {
+	if res := h.post("/game/input", j.Token, `{"hold":{"press":{"kind":"dig","x":1,"y":1}}}`); res.StatusCode != http.StatusBadRequest {
 		t.Errorf("unknown work: status %d", res.StatusCode)
 	}
 	if res := h.post("/game/input", j.Token, `{"gather":{"target":1},"build":{"x":1,"y":1}}`); res.StatusCode != http.StatusBadRequest {
@@ -336,7 +336,7 @@ func TestPlayerBuildsAShelter(t *testing.T) {
 	trees := standing()
 	for p, st := range trees {
 		if near(p, me.Position, 1) && st.Kind == sim.StructureTree {
-			hold(workGather, p)
+			hold(pressGather, p)
 			h.tick(12) // two ticks past the last wood: nothing more happens
 			if _, left := standing()[p]; left {
 				t.Fatalf("tree at %v still stands", p)
@@ -352,7 +352,7 @@ func TestPlayerBuildsAShelter(t *testing.T) {
 		p := sim.Position{X: me.Position.X + d.X, Y: me.Position.Y + d.Y}
 		if _, filled := standing()[p]; !filled && p.InBounds(9, 9) {
 			sides = append(sides, p)
-			hold(workBuild, p)
+			hold(pressBuild, p)
 			h.tick(3) // held on after the wall stands
 		}
 	}
@@ -364,7 +364,7 @@ func TestPlayerBuildsAShelter(t *testing.T) {
 	if c, _ := w.Creature(me.ID); c.Wood != int64(10-2*len(sides)) || len(sides) == 0 {
 		t.Fatalf("%d wood left after %d walls", c.Wood, len(sides))
 	}
-	hold(workGather, sides[0])
+	hold(pressGather, sides[0])
 	h.tick(1)
 	if st := standing()[sides[0]]; st.Wood != 1 {
 		t.Fatalf("after one tick of taking it down: %+v", st)
@@ -755,7 +755,7 @@ func TestFailedFeedIsReported(t *testing.T) {
 	h.s.mu.Lock()
 	got := h.s.sessions[j.Token].outcomes
 	h.s.mu.Unlock()
-	if want := []outcomeJSON{{Input: "feed", Result: sim.FeedRejectedOutOfReach.String()}}; !slices.Equal(got, want) {
+	if want := []outcomeJSON{{Input: "feed", Result: sim.FeedRejectedOutOfReach.String(), Target: far}}; !slices.Equal(got, want) {
 		t.Fatalf("outcomes %+v, want %+v", got, want)
 	}
 }

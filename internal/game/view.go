@@ -35,8 +35,8 @@ import (
 //	creature "weak": true below playRules.Weak energy, omitted otherwise
 //
 // Two things about creatures are sent at both levels, since a player must be
-// able to see them: the "health" of a person who is hurt, and "hunting": true on a predator
-// hungry enough to hunt.
+// able to see them: the "health" of a person who is hurt, and "hunting": true on a
+// predator hungry enough to hunt.
 //
 // Structures are always sent whole: they change only when someone takes wood
 // from them.
@@ -57,6 +57,7 @@ type playRules struct {
 	Health   int32 `json:"health"`   // a person's unhurt health: the bites that kill one
 	HealAt   int64 `json:"healAt"`   // the energy from which wounds heal; 0 when they do not
 	Sense    int32 `json:"sense"`    // how far a hunting predator sees, in cells
+	Strike   int32 `json:"strike"`   // how far a person reaches prey, in cells
 	Carry    int64 `json:"carry"`    // the most wood a person holds
 	WallWood int64 `json:"wallWood"` // what a wall costs and holds; 0 when there is no building
 	TreeWood int64 `json:"treeWood"` // what a new tree holds
@@ -90,6 +91,7 @@ func newPlayRules(rules sim.Rules, behavior sim.BehaviorRules) playRules {
 		work = sim.WorkRules{}
 	}
 	return playRules{
+		Strike:   max(1, rules.Feeding.PersonStrike),
 		Carry:    work.Carry,
 		WallWood: work.WallWood,
 		TreeWood: rules.Trees.Wood,

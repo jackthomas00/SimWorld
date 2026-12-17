@@ -116,14 +116,14 @@ func TestPlayerPace(t *testing.T) {
 	}
 
 	s := DefaultWorldSettings()
-	if energy, lived := lifetime(s, false, 2000); lived != int(energy) {
+	if energy, lived := lifetime(s, false, 4000); lived != int(energy) {
 		t.Errorf("sitting still, %d energy lasted %d ticks, want %d", energy, lived, energy)
 	}
-	if energy, lived := lifetime(s, true, 2000); lived != int(energy+1)/2 {
+	if energy, lived := lifetime(s, true, 4000); lived != int(energy+1)/2 {
 		t.Errorf("walking, %d energy lasted %d ticks, want %d", energy, lived, (energy+1)/2)
 	}
 	s.PersonUpkeep = 0
-	if _, lived := lifetime(s, false, 1000); lived != 1000 {
-		t.Errorf("with no upkeep a player died after %d ticks; AI herbivores die of age at 400", lived)
+	if _, lived := lifetime(s, false, 4000); lived != 4000 {
+		t.Errorf("with no upkeep a player died after %d ticks; AI herbivores die of age at 3000", lived)
 	}
 }

@@ -2,15 +2,18 @@ package game
 
 import (
 	"fmt"
+	"math"
 
 	"github.com/jackthomas00/simworld/internal/sim"
 )
 
 // EnergyScale is how many units the game uses for one unit of energy in the
-// engine's default rules. Energy is whole numbers and a step already cost the
-// least possible, 1, so everything else is scaled up instead: that makes room
-// for costs that are small next to a meal.
-const EnergyScale = 10
+// engine's default rules. Energy is whole numbers and a step cannot cost less
+// than 1, so the scale sets the pace: everything that stores energy grows with
+// it and the costs of living do not, so at twice the scale hunger takes twice
+// as long. Walking and eating are as fast as ever. At 75 a full meal lasts a
+// walking person 5 minutes.
+const EnergyScale = 75
 
 // WorldSettings describe the game's world. They start from
 // sim.DefaultExperiment and change only what the game needs: populations per
@@ -36,11 +39,18 @@ type WorldSettings struct {
 	// HerbivoreBirthCost is what a herbivore pays for each birth, in game
 	// units.
 	HerbivoreBirthCost int64
+	// HerbivoreNewborn is the energy a newborn herbivore starts with, in game
+	// units. It must be at most HerbivoreBirthCost.
+	HerbivoreNewborn int64
 	// PredatorBirthAt is the energy at which a predator gives birth and
-	// PredatorBirthCost what it pays, in game units. A predator stops hunting
-	// at 300, so it must reach PredatorBirthAt with one more meal, and a meal
-	// is worth no more than about HerbivoreFull.
+	// PredatorBirthCost what it pays, in game units. At 0 predators never give
+	// birth, and PredatorFloor is how many there are: a new one wanders in for
+	// each that dies. A slow predator rarely starves, so nothing else keeps
+	// their number down (see docs/game.md).
 	PredatorBirthAt, PredatorBirthCost int64
+	// HerbivoreLifespan and PredatorLifespan are the ticks after which each
+	// dies of old age. People do not age.
+	HerbivoreLifespan, PredatorLifespan uint32
 	// PlantGrowth is the energy each plant gains per tick, in game units.
 	PlantGrowth int64
 	// HerbivoreSpacing is the number of neighbors at which an AI herbivore
@@ -67,6 +77,8 @@ type WorldSettings struct {
 	// PersonFleeRadius is how near a person may come before herbivores run.
 	// Zero means they never do.
 	PersonFleeRadius int32
+	// PersonStrike is how far a person can reach a herbivore, 1 or 2 cells.
+	PersonStrike int32
 	// PersonHealth is how many bites kill a person, and BiteEvery how many
 	// ticks a predator takes between two. A wounded person heals one every
 	// HealEvery ticks while they have at least HealAt energy.
@@ -83,48 +95,47 @@ func DefaultWorldSettings() WorldSettings {
 		Fertility: sim.FertilityRules{Scale: 10, Threshold: 500},
 		// Herbivores step apart as soon as they touch and give birth only
 		// with no neighbor. Meadows keep them together without a rule for it.
-		// Without floors a predator limit made predators die out; with them
-		// it only trims their booms (see docs/game.md).
 		HerbivoreSpacing: 1, HerbivoreCrowdLimit: 1, PredatorCrowdLimit: 3,
 		// Floors keep both kinds in the world for good, whatever happens to
 		// them; the populations swing freely above.
-		HerbivoreFloor: 10, PredatorFloor: 2,
+		HerbivoreFloor: 10, PredatorFloor: 5,
 		// After a predator boom, herbivores arriving one at a time were eaten
 		// as fast as they came.
 		HerbivoreArrivals: 4, PredatorArrivals: 1,
-		// A well-fed herbivore (400) lasts 400 ticks sitting still or 200
-		// walking without a meal: 80 and 40 seconds at 5 ticks a second.
+		// A well-fed herbivore lasts 10 minutes sitting still or 5 walking
+		// without a meal, at 5 ticks a second. A predator hunts again about 40
+		// seconds after a meal.
 		HerbivoreUpkeep: 1, PredatorUpkeep: 8, StepCost: 1,
 		// Three times the engine's price: cheaper walking feeds herbivores
 		// better, and at the old price they bred into bigger, denser booms.
-		HerbivoreBirthCost: 300,
-		// With prey worth about 400 at most, predators could never reach the
-		// engine's 800.
-		PredatorBirthAt: 500, PredatorBirthCost: 400,
+		HerbivoreBirthCost: 30 * EnergyScale,
+		HerbivoreNewborn:   10 * EnergyScale,
 		// At the engine's 10 one plant fed about five herbivores forever, so
 		// only predators held their numbers down.
-		PlantGrowth:   2,
-		HerbivoreFull: 400, AlarmRadius: 2,
+		PlantGrowth: 2,
+		// 10 and 20 minutes.
+		HerbivoreLifespan: 3000, PredatorLifespan: 6000,
+		HerbivoreFull: 40 * EnergyScale, AlarmRadius: 2,
 		// Roughly one barren cell in sixteen: a tree is always a short walk
 		// from a meadow, and there is room to walk between them.
 		Trees: 30, TreeWood: 10,
 		// One tree fills your arms, in 10 ticks, and that is five walls: four
 		// close a shelter.
 		Work: sim.WorkRules{Gather: 1, Carry: 10, WallWood: 2},
-		// A person lives as a herbivore does, 300 ticks sitting still from
-		// the start, and can hunt as well as graze.
-		// Going from half full to full takes about 22 bites, 4 seconds in
-		// which you stand still.
-		PersonEnergy: 300, PersonUpkeep: 1, PersonBite: 10, PersonFull: 400,
+		// A person lives as a herbivore does, and can hunt as well as graze.
+		// Going from half full to full takes 20 bites, 4 seconds in which you
+		// stand still.
+		PersonEnergy: 30 * EnergyScale, PersonUpkeep: 1, PersonBite: EnergyScale, PersonFull: 40 * EnergyScale,
 		// Predators see 3 cells, so one 6 away is neither a surprise nor
 		// already hunting you.
 		SpawnClearance: 6,
-		// Catching a herbivore takes about 18 ticks of chasing at 2, against
-		// 5 at 0 and 27 at 3.
-		PersonFleeRadius: 2,
+		// A hunter who reacts 2 ticks late catches a herbivore in 5 ticks on
+		// average and 12 in the slowest tenth. If prey ran only at 2 cells, it
+		// would be 3 and 6, and with a reach of 1 it is 13 and 30.
+		PersonFleeRadius: 3, PersonStrike: 2,
 		// A lone predator needs 8 ticks from its first bite to its third, 1.6
 		// seconds at 5 ticks a second. Healing one takes 10 seconds.
-		PersonHealth: 3, BiteEvery: 4, HealEvery: 50, HealAt: 200,
+		PersonHealth: 3, BiteEvery: 4, HealEvery: 50, HealAt: 20 * EnergyScale,
 	}
 }
 
@@ -148,16 +159,21 @@ func NewWorld(seed uint64, size int32, s WorldSettings) (*sim.World, error) {
 	rules, behavior, initial := e.Rules, e.Behavior, e.Initial
 	scaleEnergy(&rules, &behavior, &initial)
 	rules.Metabolism = sim.MetabolismRules{Herbivore: s.HerbivoreUpkeep, Predator: s.PredatorUpkeep, Person: s.PersonUpkeep}
+	rules.Aging.Herbivore, rules.Aging.Predator = s.HerbivoreLifespan, s.PredatorLifespan
 	rules.People = sim.PersonRules{
 		Energy: s.PersonEnergy, Health: s.PersonHealth, HealEvery: s.HealEvery, HealAt: s.HealAt,
 		Bite: s.PersonBite, Full: s.PersonFull, SpawnClearance: s.SpawnClearance,
 	}
-	rules.Feeding.PersonBiteEvery = s.BiteEvery
+	rules.Feeding.PersonBiteEvery, rules.Feeding.PersonStrike = s.BiteEvery, s.PersonStrike
 	rules.Work = s.Work
 	rules.Movement.EnergyCost = s.StepCost
 	rules.Reproduction.Herbivore.EnergyCost = s.HerbivoreBirthCost
+	rules.Reproduction.Herbivore.OffspringEnergy = s.HerbivoreNewborn
 	rules.Reproduction.Predator.EnergyCost = s.PredatorBirthCost
 	behavior.PredatorReproduceAt = s.PredatorBirthAt
+	if s.PredatorBirthAt == 0 {
+		behavior.PredatorReproduceAt = math.MaxInt64
+	}
 	rules.Environment.Fertility = s.Fertility
 	rules.Environment.PlantGrowth = s.PlantGrowth
 	rules.Reproduction.Herbivore.CrowdLimit = s.HerbivoreCrowdLimit
@@ -185,7 +201,6 @@ func scaleEnergy(rules *sim.Rules, behavior *sim.BehaviorRules, initial *sim.Ini
 	env, births := &rules.Environment, &rules.Reproduction
 	for _, v := range []*int64{
 		&env.PlantGrowth, &env.SeedThreshold, &env.SeedCost, &env.SeedlingEnergy, &env.SproutEnergy,
-		&births.Herbivore.OffspringEnergy,
 		&births.Predator.EnergyCost, &births.Predator.OffspringEnergy,
 		&behavior.HerbivoreBite, &behavior.HerbivoreReproduceAt,
 		&behavior.PredatorReproduceAt, &behavior.PredatorSatedAt,

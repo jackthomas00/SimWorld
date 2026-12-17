@@ -136,3 +136,44 @@ func TestReplayReproducesWounds(t *testing.T) {
 		}
 	}
 }
+
+// With PersonStrike 2 a person reaches prey one cell farther, but not through
+// or around walls, and nobody else does.
+func TestStrikeReachesTwoCells(t *testing.T) {
+	me := pos(0, 0)
+	for name, tt := range map[string]struct {
+		strike int32
+		prey   Position
+		walls  []Position
+		want   FeedRejection
+	}{
+		"next to them":            {2, pos(1, 1), nil, FeedAccepted},
+		"two away":                {2, pos(2, 0), nil, FeedAccepted},
+		"two away, aslant":        {2, pos(2, 1), nil, FeedAccepted},
+		"two away, diagonal":      {2, pos(2, 2), nil, FeedAccepted},
+		"three away":              {2, pos(3, 0), nil, FeedRejectedOutOfReach},
+		"without the rule":        {0, pos(2, 0), nil, FeedRejectedOutOfReach},
+		"wall between":            {2, pos(2, 0), []Position{pos(1, 0)}, FeedRejectedCorner},
+		"one way past a wall":     {2, pos(2, 1), []Position{pos(1, 0)}, FeedAccepted},
+		"both ways walled":        {2, pos(2, 1), []Position{pos(1, 0), pos(1, 1)}, FeedRejectedCorner},
+		"closed corner":           {2, pos(2, 2), []Position{pos(1, 0), pos(0, 1)}, FeedRejectedCorner},
+		"closed corner, far side": {2, pos(2, 2), []Position{pos(2, 1), pos(1, 2)}, FeedRejectedCorner},
+	} {
+		state := feedingState([]Creature{person(1, me, 30, 1), herbivore(2, tt.prey, 10)}, nil)
+		for i, p := range tt.walls {
+			id := EntityID(10 + i)
+			state.Structures[id] = Structure{ID: id, Kind: StructureWall, Position: p, Wood: 2}
+			state.StructureIDs = append(state.StructureIDs, id)
+			state.NextEntity = id + 1
+		}
+		result := feedForTest(t, &state, FeedingRules{PersonStrike: tt.strike}, FeedIntent{ActorID: 1, TargetID: 2})
+		if got := result.Outcomes[0].Result; got != tt.want {
+			t.Errorf("%s: %v, want %v", name, got, tt.want)
+		}
+	}
+	state := feedingState([]Creature{predator(1, me, 30), herbivore(2, pos(2, 0), 10)}, nil)
+	result := feedForTest(t, &state, FeedingRules{PersonStrike: 2}, FeedIntent{ActorID: 1, TargetID: 2})
+	if got := result.Outcomes[0].Result; got != FeedRejectedOutOfReach {
+		t.Errorf("predator: %v", got)
+	}
+}

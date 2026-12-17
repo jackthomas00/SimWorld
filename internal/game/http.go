@@ -75,8 +75,8 @@ type outcomeJSON struct {
 	Input    string `json:"input"`
 	Result   string `json:"result"`
 	Accepted bool   `json:"accepted"`
-	// What a successful feeding or gather took from, and the energy or wood
-	// it brought.
+	// What a feeding or gather was aimed at, and the energy or wood it
+	// brought.
 	Target sim.EntityID `json:"target,omitempty"`
 	Gained int64        `json:"gained,omitempty"`
 }

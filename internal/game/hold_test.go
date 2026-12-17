@@ -104,9 +104,9 @@ func TestHoldingCountsTapsAndIgnoresStaleRequests(t *testing.T) {
 	if dx(&h) != 1 || dx(&h) != 0 {
 		t.Error("a press that arrived after its release is not one step")
 	}
-	h.update(holdRequest{DX: 1, Eat: true, Seq: 7})
+	h.update(holdRequest{DX: 1, Use: true, Seq: 7})
 	h.letGo()
-	if got := h.take(); got.DX != 0 || got.Eat {
+	if got := h.take(); got.DX != 0 || got.Use {
 		t.Errorf("after letting go: %+v", got)
 	}
 }
@@ -129,7 +129,7 @@ func TestHeldKeyWalksEveryTick(t *testing.T) {
 	defer res.Body.Close()
 
 	// Pressed before there is a person: it counts once there is one.
-	if res := h.post("/game/input", j.Token, `{"hold":{"dx":1,"dy":0,"eat":true,"seq":1}}`); res.StatusCode != http.StatusAccepted {
+	if res := h.post("/game/input", j.Token, `{"hold":{"dx":1,"dy":0,"use":true,"seq":1}}`); res.StatusCode != http.StatusAccepted {
 		t.Fatalf("hold: status %d", res.StatusCode)
 	}
 	h.tick(1)
@@ -173,24 +173,24 @@ func TestGrazingTakesStandingStill(t *testing.T) {
 	type creatures = map[sim.Position]sim.EntityKind
 	plants := map[sim.Position]int64{at(5, 4): 9, at(4, 5): 7}
 	g := groundWith(creatures{at(5, 5): sim.KindPerson}, nil, plants)
-	if ses := actAt(g, holdRequest{DX: 1, Eat: true}, 0); ses.feed != nil || ses.move == nil {
+	if ses := actAt(g, holdRequest{DX: 1, Use: true}, 0); ses.feed != nil || ses.move == nil {
 		t.Errorf("walking: feed %+v, move %v", ses.feed, ses.move)
 	}
-	ses := actAt(g, holdRequest{Eat: true}, 0)
+	ses := actAt(g, holdRequest{Use: true}, 0)
 	if ses.feed == nil || g.state.Plants[ses.feed.Target].Position != at(5, 4) || ses.grazing != ses.feed.Target {
 		t.Errorf("standing: feed %+v, grazing %d", ses.feed, ses.grazing)
 	}
 	// A meal stays with its plant, even once another is bigger.
 	for id, p := range g.state.Plants {
 		if p.Position == at(4, 5) {
-			if ses := actAt(g, holdRequest{Eat: true}, id); ses.feed == nil || ses.feed.Target != id {
+			if ses := actAt(g, holdRequest{Use: true}, id); ses.feed == nil || ses.feed.Target != id {
 				t.Errorf("left plant %d for %+v", id, ses.feed)
 			}
 		}
 	}
 	// Prey can be caught on the run.
 	g = groundWith(creatures{at(5, 5): sim.KindPerson, at(7, 5): sim.KindHerbivore}, nil, plants)
-	if ses := actAt(g, holdRequest{DX: 1, Eat: true}, 0); ses.feed == nil || g.plant(ses.feed.Target) {
+	if ses := actAt(g, holdRequest{DX: 1, Use: true}, 0); ses.feed == nil || g.plant(ses.feed.Target) {
 		t.Errorf("chasing: feed %+v, want the herbivore", ses.feed)
 	}
 }
@@ -206,19 +206,19 @@ func TestWorkKeepsToWhatWasPressed(t *testing.T) {
 		gather bool
 		build  bool
 	}{
-		"gather from a tree":        {structures{next: sim.StructureTree}, 0, workGather, next, true, false},
-		"tree is gone":              {nil, 10, workGather, next, false, false},
-		"tree with full arms":       {structures{next: sim.StructureTree}, 10, workGather, next, false, false},
-		"wall with full arms":       {structures{next: sim.StructureWall}, 10, workGather, next, true, false},
-		"build":                     {nil, 2, workBuild, next, false, true},
-		"wall stands":               {structures{next: sim.StructureWall}, 10, workBuild, next, false, false},
-		"too little wood":           {nil, 1, workBuild, next, false, false},
-		"own cell":                  {nil, 10, workBuild, me, false, false},
-		"too far":                   {nil, 10, workBuild, at(7, 5), false, false},
-		"past a closed corner":      {structures{next: sim.StructureWall, at(5, 6): sim.StructureWall}, 10, workBuild, at(6, 6), false, false},
-		"past one half of a corner": {structures{next: sim.StructureWall}, 10, workBuild, at(6, 6), false, true},
+		"gather from a tree":        {structures{next: sim.StructureTree}, 0, pressGather, next, true, false},
+		"tree is gone":              {nil, 10, pressGather, next, false, false},
+		"tree with full arms":       {structures{next: sim.StructureTree}, 10, pressGather, next, false, false},
+		"wall with full arms":       {structures{next: sim.StructureWall}, 10, pressGather, next, true, false},
+		"build":                     {nil, 2, pressBuild, next, false, true},
+		"wall stands":               {structures{next: sim.StructureWall}, 10, pressBuild, next, false, false},
+		"too little wood":           {nil, 1, pressBuild, next, false, false},
+		"own cell":                  {nil, 10, pressBuild, me, false, false},
+		"too far":                   {nil, 10, pressBuild, at(7, 5), false, false},
+		"past a closed corner":      {structures{next: sim.StructureWall, at(5, 6): sim.StructureWall}, 10, pressBuild, at(6, 6), false, false},
+		"past one half of a corner": {structures{next: sim.StructureWall}, 10, pressBuild, at(6, 6), false, true},
 	} {
-		gather, build := groundWith(nil, tt.s, nil).work(me, tt.wood, workRequest{Kind: tt.kind, X: tt.at.X, Y: tt.at.Y})
+		gather, build := groundWith(nil, tt.s, nil).work(me, tt.wood, pressRequest{Kind: tt.kind, X: tt.at.X, Y: tt.at.Y})
 		if (gather != nil) != tt.gather || (build != nil) != tt.build || build != nil && *build != tt.at {
 			t.Errorf("%s: gather %v, build %v", name, gather, build)
 		}
@@ -226,11 +226,11 @@ func TestWorkKeepsToWhatWasPressed(t *testing.T) {
 
 	// Work reaches from where the step lands.
 	g := groundWith(map[sim.Position]sim.EntityKind{me: sim.KindPerson}, structures{at(7, 4): sim.StructureTree}, nil)
-	w := &workRequest{Kind: workGather, X: 7, Y: 4}
-	if ses := actAt(g, holdRequest{Work: w}, 0); ses.gather != nil {
+	w := &pressRequest{Kind: pressGather, X: 7, Y: 4}
+	if ses := actAt(g, holdRequest{Press: w}, 0); ses.gather != nil {
 		t.Error("gathered from two cells away")
 	}
-	if ses := actAt(g, holdRequest{DX: 1, Work: w}, 0); ses.gather == nil {
+	if ses := actAt(g, holdRequest{DX: 1, Press: w}, 0); ses.gather == nil {
 		t.Error("did not gather after stepping into reach")
 	}
 }
@@ -245,9 +245,9 @@ func TestQuickClicksAllCount(t *testing.T) {
 		g.state.Creatures[id] = c
 		ses = &session{creature: id}
 	}
-	build := func(x, y int32) *workRequest { return &workRequest{Kind: workBuild, X: x, Y: y} }
-	for i, w := range []*workRequest{build(6, 5), nil, build(9, 9), nil, build(5, 6), nil} {
-		ses.hold.update(holdRequest{Work: w, Seq: uint64(i + 1)})
+	build := func(x, y int32) *pressRequest { return &pressRequest{Kind: pressBuild, X: x, Y: y} }
+	for i, w := range []*pressRequest{build(6, 5), nil, build(9, 9), nil, build(5, 6), nil} {
+		ses.hold.update(holdRequest{Press: w, Seq: uint64(i + 1)})
 	}
 	var got []sim.Position
 	for range 4 {
@@ -262,13 +262,109 @@ func TestQuickClicksAllCount(t *testing.T) {
 
 	// Walking while a cell is pressed is not another press on it.
 	var h holding
-	h.update(holdRequest{Work: build(6, 5), Seq: 1})
-	h.update(holdRequest{Work: build(6, 5), DX: 1, Seq: 2})
+	h.update(holdRequest{Press: build(6, 5), Seq: 1})
+	h.update(holdRequest{Press: build(6, 5), DX: 1, Seq: 2})
 	if len(h.pressed) != 1 {
 		t.Errorf("pressed %v", h.pressed)
 	}
 	h.letGo()
-	if len(h.pressed) != 0 || h.take().Work != nil {
+	if len(h.pressed) != 0 || h.take().Press != nil {
 		t.Error("still working after letting go")
+	}
+}
+
+// With a reach of 2, people strike prey two cells away, but not through or
+// around walls, and the nearest comes first.
+func TestStrikeFollowsTheEngine(t *testing.T) {
+	type creatures = map[sim.Position]sim.EntityKind
+	type structures = map[sim.Position]sim.StructureKind
+	const sheep, wall = sim.KindHerbivore, sim.StructureWall
+	me := at(5, 5)
+	for name, tt := range map[string]struct {
+		c    creatures
+		s    structures
+		want sim.Position // me means nothing
+	}{
+		"two away":            {creatures{at(7, 5): sheep}, nil, at(7, 5)},
+		"three away":          {creatures{at(8, 5): sheep}, nil, me},
+		"nearest first":       {creatures{at(3, 3): sheep, at(6, 6): sheep}, nil, at(6, 6)},
+		"wall between":        {creatures{at(7, 5): sheep}, structures{at(6, 5): wall}, me},
+		"one way past a wall": {creatures{at(7, 6): sheep}, structures{at(6, 5): wall}, at(7, 6)},
+		"closed corner":       {creatures{at(7, 7): sheep}, structures{at(6, 5): wall, at(5, 6): wall}, me},
+		"far closed corner":   {creatures{at(7, 7): sheep}, structures{at(7, 6): wall, at(6, 7): wall}, me},
+	} {
+		g := groundWith(tt.c, tt.s, nil)
+		g.rules.Strike = 2
+		got := me
+		if f := g.food(me, 0); f != nil {
+			got = g.state.Creatures[f.Target].Position
+		}
+		if got != tt.want {
+			t.Errorf("%s: struck at %v, want %v", name, got, tt.want)
+		}
+	}
+	// Plants are still eaten from next to them.
+	g := groundWith(nil, nil, map[sim.Position]int64{at(7, 5): 9})
+	g.rules.Strike = 2
+	if f := g.food(me, 0); f != nil {
+		t.Errorf("ate a plant two cells away: %+v", f)
+	}
+}
+
+func TestUseKeyPicksTheMostUsefulThing(t *testing.T) {
+	type creatures = map[sim.Position]sim.EntityKind
+	type structures = map[sim.Position]sim.StructureKind
+	me, use := at(5, 5), holdRequest{Use: true}
+	person := creatures{me: sim.KindPerson}
+	tree := structures{at(5, 4): sim.StructureTree}
+	plants := map[sim.Position]int64{at(4, 5): 9}
+
+	g := groundWith(creatures{me: sim.KindPerson, at(5, 6): sim.KindHerbivore}, tree, plants)
+	if ses := actAt(g, use, 0); ses.feed == nil || g.plant(ses.feed.Target) || ses.gather != nil {
+		t.Errorf("by prey, a plant and a tree: feed %+v, gather %+v", ses.feed, ses.gather)
+	}
+	g = groundWith(person, tree, plants)
+	if ses := actAt(g, use, 0); ses.feed == nil || ses.gather != nil {
+		t.Errorf("by a plant and a tree: feed %+v, gather %+v", ses.feed, ses.gather)
+	}
+	// Walking, they cannot graze, but can take wood on the way past.
+	if ses := actAt(g, holdRequest{DY: 1, Use: true}, 0); ses.feed != nil || ses.gather != nil {
+		t.Errorf("walked away from the tree: feed %+v, gather %+v", ses.feed, ses.gather)
+	}
+	if ses := actAt(g, holdRequest{DX: 1, Use: true}, 0); ses.feed != nil || ses.gather == nil {
+		t.Errorf("walking past the tree: feed %+v, gather %+v", ses.feed, ses.gather)
+	}
+	g.rules.Full = 10 // what the person has
+	if ses := actAt(g, use, 0); ses.feed != nil || ses.gather == nil {
+		t.Errorf("full: feed %+v, gather %+v", ses.feed, ses.gather)
+	}
+	// It never takes a shelter down.
+	g = groundWith(person, structures{at(5, 4): sim.StructureWall}, nil)
+	if ses := actAt(g, use, 0); ses.gather != nil || ses.build != nil {
+		t.Errorf("by a wall: gather %+v", ses.gather)
+	}
+}
+
+// Pressing on prey follows it, and strikes it once it is in reach.
+func TestPressingOnFoodFollowsIt(t *testing.T) {
+	type creatures = map[sim.Position]sim.EntityKind
+	g := groundWith(creatures{at(5, 5): sim.KindPerson, at(8, 5): sim.KindHerbivore, at(5, 4): sim.KindHerbivore}, nil, map[sim.Position]int64{at(4, 5): 9})
+	g.rules.Strike = 2
+	id := g.in(at(8, 5))[0].id
+	press := &pressRequest{Kind: pressEat, Target: id}
+	if ses := actAt(g, holdRequest{Press: press}, 0); ses.feed != nil {
+		t.Errorf("struck %+v from too far", ses.feed)
+	}
+	if ses := actAt(g, holdRequest{DX: 1, Press: press}, 0); ses.feed == nil || ses.feed.Target != id {
+		t.Errorf("stepped into reach: feed %+v, want %d", ses.feed, id)
+	}
+	plant := &pressRequest{Kind: pressEat, Target: g.in(at(4, 5))[0].id}
+	if ses := actAt(g, holdRequest{Press: plant}, 0); ses.feed == nil || ses.feed.Target != plant.Target || ses.feed.Amount == 0 || ses.grazing != plant.Target {
+		t.Errorf("pressed on a plant: feed %+v", ses.feed)
+	}
+	for _, p := range []pressRequest{{Kind: "dig"}, {Kind: pressEat}} {
+		if (holdRequest{Press: &p}).validate() == nil {
+			t.Errorf("accepted %+v", p)
+		}
 	}
 }

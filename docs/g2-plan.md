@@ -1,6 +1,6 @@
 # G2 plan: a person who builds
 
-Status: steps 1 to 6 are done, and the playtest (step 7) is next. This is the plan for the next slice in [game.md](game.md#next-slice-a-person-who-builds). Every number here is a starting value to be tuned in playtests.
+Status: steps 1 to 6 are done, and step 7, the playtest, is under way. This is the plan for the next slice in [game.md](game.md#next-slice-a-person-who-builds). Every number here is a starting value to be tuned in playtests.
 
 **The goal.** You spawn as a person, take wood from trees, and build walls that block everything. Shelters, pens and traps should all work without any of them being a feature.
 
@@ -79,14 +79,14 @@ One commit each. The game stays playable after every step.
    - Click a neighboring tree or wall to take wood, and an empty cell to build. The panel shows your wood.
    - Bots gather and build, so load tests cover the new inputs.
    - *Exit:* two browser tabs each build a shelter and see the other's walls. Bytes per player per tick are measured against step 4's baseline at 1000 bots, 1.9 KB. The earlier 0.96 KB was with most bots sharing a few hundred herbivores; people add to the population, and 1000 of them fill a quarter of a 64x64 world. Met: both shelters stood and each tab saw the other's, and building itself adds nothing measurable (2.8 KB with and without it). Hearts had raised the baseline to 2.8, and sending health only for the hurt brought it to 2.4.
-7. **Playtest and tune**, with the results written up in game.md.
+7. **Playtest and tune**, with the results written up in game.md. The first round is done; see [First playtest](game.md#first-playtest). Its first two changes, a slower pace and simpler controls, are in, and day and night come next, followed by another round.
 
 ## What the playtest should answer
 
 - Do you build a second thing without being told to?
 - Is a shelter worth its wood, and do you have a reason to leave it?
 - Can you pen herbivores or trap a predator using only walls?
-- Is hunting too easy? Simulated hunters need about 18 ticks of chasing per herbivore, for a meal worth ten times what the chase costs.
+- Is hunting too easy? Simulated hunters with a human reaction time need about 5 ticks of chasing per herbivore, and one fills them for minutes.
 - Is food alone too easy? A person with a plant inside a sealed shelter may be able to live there forever.
 - Do trees and walls break the population limits, or starve predators at pens?
 

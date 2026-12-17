@@ -352,14 +352,14 @@ func (s *Server) applyReport(report sim.TickReport, state sim.WorldState) {
 	}
 	for _, o := range report.Feed {
 		note(o.Input.Player, "feed", o.Reason(), o.Succeeded())
-		if ses := byPlayer[o.Input.Player]; ses != nil && o.Succeeded() {
+		if ses := byPlayer[o.Input.Player]; ses != nil {
 			last := &ses.outcomes[len(ses.outcomes)-1]
 			last.Target, last.Gained = o.Input.Intent.TargetID, o.Gained
 		}
 	}
 	for _, o := range report.Gather {
 		note(o.Input.Player, "gather", o.Reason(), o.Succeeded())
-		if ses := byPlayer[o.Input.Player]; ses != nil && o.Succeeded() {
+		if ses := byPlayer[o.Input.Player]; ses != nil {
 			last := &ses.outcomes[len(ses.outcomes)-1]
 			last.Target, last.Gained = o.Input.Intent.TargetID, o.Gained
 		}

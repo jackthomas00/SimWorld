@@ -3,6 +3,7 @@ package game
 import (
 	"fmt"
 	"os"
+	"sync"
 	"testing"
 
 	"github.com/jackthomas00/simworld/internal/sim"
@@ -75,7 +76,7 @@ func (p player) keys(g ground, me sim.Creature) holdRequest {
 		return holdRequest{}
 	}
 	toward := func(q sim.Position) holdRequest {
-		return holdRequest{DX: sign(q.X - me.Position.X), DY: sign(q.Y - me.Position.Y), Eat: true}
+		return holdRequest{DX: sign(q.X - me.Position.X), DY: sign(q.Y - me.Position.Y), Use: true}
 	}
 	if p.hunts {
 		if q, d := nearest(kind(sim.KindHerbivore)); d <= DefaultViewRadius {
@@ -85,7 +86,7 @@ func (p player) keys(g ground, me sim.Creature) holdRequest {
 	if p.eats {
 		q, d := nearest(func(e viewEntity) bool { return e.kind == viewPlant && g.state.Plants[e.id].Energy >= g.rules.Bite })
 		if d <= 1 {
-			return holdRequest{Eat: true}
+			return holdRequest{Use: true}
 		}
 		if d <= DefaultViewRadius {
 			return toward(q)
@@ -104,13 +105,13 @@ func TestSurvival(t *testing.T) {
 	if os.Getenv("SURVIVAL") == "" {
 		t.Skip("set SURVIVAL=1")
 	}
-	const size, ticks, each = 64, 2000, 4
-	oneBite := DefaultWorldSettings()
-	oneBite.PersonHealth, oneBite.BiteEvery, oneBite.PersonBite = 1, 1, 30
+	const size, ticks, each = 64, 3000, 4
+	more := DefaultWorldSettings()
+	more.PredatorFloor = 8
 	settings := []struct {
 		name string
 		s    WorldSettings
-	}{{"one bite kills", oneBite}, {"hearts", DefaultWorldSettings()}}
+	}{{"default", DefaultWorldSettings()}, {"8 predators", more}}
 	players := []player{
 		{name: "stands still"},
 		{name: "eats, ignores predators", eats: true},
@@ -120,15 +121,22 @@ func TestSurvival(t *testing.T) {
 	}
 	for _, p := range players {
 		for _, set := range settings {
-			lived, deaths, eaten, bites, prey, predators, herbivores, samples := 0, 0, 0, 0, 0, 0, 0, 0
-			for seed := uint64(1); seed <= 12; seed++ {
+			var sums [8]int
+			var mu sync.Mutex
+			var wg sync.WaitGroup
+			play := func(seed uint64) {
+				defer wg.Done()
+				mine := [8]int{}
+				lived, deaths, eaten, bites, prey, predators, herbivores, samples := &mine[0], &mine[1], &mine[2], &mine[3], &mine[4], &mine[5], &mine[6], &mine[7]
 				w, err := NewWorld(seed, size, set.s)
 				if err != nil {
-					t.Fatal(err)
+					t.Error(err)
+					return
 				}
 				cp, err := w.Checkpoint()
 				if err != nil {
-					t.Fatal(err)
+					t.Error(err)
+					return
 				}
 				rules := newPlayRules(cp.Rules, *cp.Behavior)
 				sessions := map[sim.PlayerID]*session{}
@@ -149,7 +157,7 @@ func TestSurvival(t *testing.T) {
 							history[id] = nil
 							continue
 						}
-						lived++
+						*lived++
 						history[id] = append(history[id], p.keys(g, me))
 						if n := len(history[id]) - 1 - p.late; n >= 0 {
 							ses.hold.now = history[id][n]
@@ -162,13 +170,14 @@ func TestSurvival(t *testing.T) {
 						if ses.feed != nil {
 							in.Feed = append(in.Feed, sim.PlayerFeed{Player: id, Intent: sim.FeedIntent{ActorID: me.ID, TargetID: ses.feed.Target, Amount: ses.feed.Amount}})
 							if !g.plant(ses.feed.Target) {
-								prey++
+								*prey++
 							}
 						}
 					}
 					report, err := w.StepWith(in)
 					if err != nil {
-						t.Fatal(err)
+						t.Error(err)
+						return
 					}
 					for _, o := range report.Joins {
 						if o.Accepted() {
@@ -176,31 +185,42 @@ func TestSurvival(t *testing.T) {
 						}
 					}
 					for _, b := range report.Bites {
-						bites++
+						*bites++
 						if b.Killed {
-							eaten++
+							*eaten++
 						}
 					}
 					after := w.State()
 					for _, ses := range sessions {
 						if _, ok := after.Creatures[ses.creature]; ses.creature != 0 && !ok {
-							deaths++
+							*deaths++
 							ses.creature = 0
 						}
 					}
 					if after.Tick%100 == 0 {
-						samples++
+						*samples++
 						for _, c := range after.Creatures {
 							switch c.Kind {
 							case sim.KindPredator:
-								predators++
+								*predators++
 							case sim.KindHerbivore:
-								herbivores++
+								*herbivores++
 							}
 						}
 					}
 				}
+				mu.Lock()
+				defer mu.Unlock()
+				for i, n := range mine {
+					sums[i] += n
+				}
 			}
+			for seed := uint64(1); seed <= 12; seed++ {
+				wg.Add(1)
+				go play(seed)
+			}
+			wg.Wait()
+			lived, deaths, eaten, bites, prey, predators, herbivores, samples := sums[0], sums[1], sums[2], sums[3], sums[4], sums[5], sums[6], sums[7]
 			fmt.Printf("%-36s %-15s lives %5.0f ticks, %3.0f%% eaten, %4.1f bites and %4.1f strikes at prey per 1000 ticks, %3d predators, %3d herbivores\n",
 				p.name, set.name, float64(lived)/float64(max(deaths, 1)), 100*float64(eaten)/float64(max(deaths, 1)),
 				1000*float64(bites)/float64(lived), 1000*float64(prey)/float64(lived), predators/samples, herbivores/samples)

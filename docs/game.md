@@ -204,7 +204,7 @@ Four engine rules, all off by default so the engine's `DefaultRules`, its golden
 - **Immigration** (`Rules.Immigration`), a floor. While fewer than `Floor` creatures of a kind are alive, up to `PerTick` arrive each tick on random free cells. It is the ecological version of an MMO's respawn, and does for animals what sprouting does for plants.
 - **Herbivore spacing** (`BehaviorRules.HerbivoreSpacing`). An AI herbivore with at least that many neighbors steps to its least crowded free neighbor, and eats what it can reach there, instead of grazing in place. It opens up the inside of a herd, which the ceilings do not.
 
-The game's settings live in `internal/game/world.go` (`WorldSettings`, `DefaultWorldSettings`): a 64x64 world, fertility scale 10 and threshold 500 (about half the cells fertile), herbivore spacing of 3, crowd limits of 1 for herbivores (they breed only when alone) and 3 for predators (spacing is now 1; see [Loose herds](#loose-herds)), and floors of 10 herbivores and 2 predators per 1000 cells (40 and 8 on 64x64), with at most 4 herbivores and 1 predator arriving per tick. The client checks the crowd limit before sending a birth, so the player hears at once rather than a tick later.
+The game's settings live in `internal/game/world.go` (`WorldSettings`, `DefaultWorldSettings`): a 64x64 world, fertility scale 10 and threshold 500 (about half the cells fertile), herbivore spacing of 3, crowd limits of 1 for herbivores (they breed only when alone) and 3 for predators (spacing is now 1; see [Loose herds](#loose-herds)), and floors of 10 herbivores and 2 predators per 1000 cells (40 and 8 on 64x64; predators are now 5, see [A slower life](#a-slower-life)), with at most 4 herbivores and 1 predator arriving per tick. The client checks the crowd limit before sending a birth, so the player hears at once rather than a tick later.
 
 Measured on 64x64 worlds, seeds 1-6 (`SWEEP=1 go test ./internal/game -run TestSweep -v` prints averages):
 
@@ -244,7 +244,7 @@ Still open: a player loses every contest for a cell to a creature with a lower I
 
 The rules were tuned for populations, not for someone playing one animal. At 5 ticks a second, sitting still was free, 40 energy bought 8 seconds of walking, and every herbivore died of old age within 80 seconds, players included. The test for a setting is now how long it lasts in player time.
 
-- **Finer energy.** Energy is whole numbers and a step already cost the minimum of 1, so the game multiplies the engine's energy amounts by 10 (`EnergyScale`) instead of adding fractions.
+- **Finer energy.** Energy is whole numbers and a step already cost the minimum of 1, so the game multiplies the engine's energy amounts by 10 (`EnergyScale`; 75 since [A slower life](#a-slower-life)) instead of adding fractions.
 - **Being alive costs energy, walking a little more.** A herbivore pays 1 a tick, plus 1 for each step. A well-fed one (400) lasts 80 seconds sitting still or 40 walking, about 200 cells. Predators kept paying 10 a tick, as before in the new units (now 8), but their steps dropped from 10 to 1.
 - **Players do not die of old age.** What kills a player should be something they could have avoided. (People do not age at all, so the rule this first needed, `AgingRules.SpareControlled`, is gone.)
 - **Births cost 300, not 100.** Cheaper walking feeds AI herbivores better, and at the old price their booms were bigger and denser.
@@ -318,7 +318,7 @@ Scripted players on 64x64 worlds, seeds 1-12, 2000 ticks, four players at a time
 | Hunts, runs | about 1000 ticks | 96% | 8 |
 
 - **Predators are the danger, not hunger.** Someone who watches for them lives 2 to 3 minutes at 5 ticks a second, and someone who does not about 20 seconds. That is what a shelter is for.
-- **Hunting in the open works, which was not the plan.** Herbivores run as fast as people, but get caught at the world's edge, against each other, or between a person and a predator, and one that is already next to you cannot get away. A kill takes about 18 ticks of chasing (5 if herbivores ignore people, 27 if they run at 3 cells), and one meal fills you. So there is no need to build a pen yet. The numbers stay until the [playtest](g2-plan.md#what-the-playtest-should-answer).
+- **Hunting in the open works, which was not the plan.** Herbivores run as fast as people, but get caught at the world's edge, against each other, or between a person and a predator, and one that is already next to you cannot get away. A kill takes about 18 ticks of chasing (5 if herbivores ignore people, 27 if they run at 3 cells), and one meal fills you. So there is no need to build a pen yet. (Kills are quicker since [Simpler controls](#simpler-controls).) The numbers stay until the [playtest](g2-plan.md#what-the-playtest-should-answer).
 - **People feed predators.** Each new person brings 300 energy into the world. Predators went from 24 to about 30-37 with 4 players, and to 51 with 20. At 60 players herbivores also fell from 277 to 209.
 
 ### Responsiveness
@@ -345,7 +345,7 @@ Dying and eating both happened inside one tick. A predator two cells away could 
 - **People have health and energy; animals only have energy.** Health is injury, energy is hunger. They meet in healing: a heart comes back every 10 seconds, but only at 200 energy or more.
 - **A bite takes one of three hearts and feeds the predator nothing.** A predator bites every 4th tick, so a lone one needs 1.6 seconds from its first bite to the kill, and it eats only then. Herbivores still die in one bite, also yours: the chase is the effort.
 - **Grazing takes standing still**, at 10 energy a bite instead of 30: from half full to full in about 4 seconds. The server enforces it for named inputs too. A herbivore can still be caught on the run.
-- **The client shows it.** A hungry predator that can see you has a "!", the view flashes and shakes at a bite, hurt people have hearts under them, corners mark what Space would eat, and the plant shrinks while a number counts the meal. The server sends who bit you, what a meal brought, and why you died.
+- **The client shows it.** A hungry predator that can see you has a "!", the view flashes and shakes at a bite, hurt people have hearts under them, corners mark what Space would do, and the plant shrinks while a number counts the meal. The server sends who bit you, what a meal brought, and why you died.
 - **You wait 2 seconds for a new person** (`Options.RespawnTicks`), and read what killed you meanwhile.
 
 Scripted players, seeds 1-12, 2000 ticks, four at a time (`TestSurvival`, with `SURVIVAL=1`). They are not the players of the table under [People](#people), so compare only within this one. All but the first two act 2 ticks late, as a person does:
@@ -366,7 +366,7 @@ Left for later: a **carcass** that takes time to eat, so a kill can be shared or
 
 You gather and build with the mouse. Press on a tree or wall next to you and hold to take its wood, 1 a tick; press on an empty cell to build a wall for 2. The panel shows the wood you carry, a ghost shows where a wall would go, and trees shrink as they are used up.
 
-- **A press is a gather or a build from the moment it starts.** It goes to the server as the pressed cell plus which of the two it is (`work` in `hold`). If the server chose by what is in the cell, holding on a tree would put a wall where it stood, and holding on a new wall would take it down again.
+- **A press is a gather or a build from the moment it starts.** It goes to the server as the pressed cell plus which of the two it is (`press` in `hold`). If the server chose by what is in the cell, holding on a tree would put a wall where it stood, and holding on a new wall would take it down again.
 - **Presses queue, one action a tick.** At first the server kept only the last press between two ticks, so clicking quickly around yourself lost walls. Now up to 8 wait their turn, and those with nothing left to do are skipped without costing a tick.
 - **Work reaches from where your step lands** and needs no standing still, so you can drop a wall behind you while running.
 - **Bots build too:** they fill up at trees, put up a wall about once in 8 decisions, and take one down when boxed in.
@@ -383,6 +383,46 @@ At 1000 bots, 10 Hz, 64x64 and 100 ticks, all measured on one day:
 Building costs nothing measurable. What hearts still add is mostly people who live and walk about where they used to die.
 
 **To watch in the playtest:** trees always grow back to their number and walls never decay, so the wood in the world only goes up. A busy world could fill with walls.
+
+### First playtest
+
+Findings from 2026-12-17: survival is easier, which is good, but everything seems to be dying all the time, you need food every 10 seconds, and you have to leave your shelter to get it. Hunting is easy in a crowd and hard elsewhere, and it is hard to press Space while prey is in reach. Switching between mouse and keys is awkward. Above all, eating and building walls is all there is, and that is boring.
+
+The plan from there: slow life down and simplify the controls (both done, below), then day and night, so that walls have a purpose, then things that make a home worth keeping, such as planting, storage and doors.
+
+#### A slower life
+
+Measured on the old settings, a herbivore lived 34 seconds and a predator 11, and something died in a player's window about every 2 seconds. Everything that stores energy now holds 7.5 times as much (`EnergyScale` 75, from 10) while upkeep and steps cost the same, so walking and eating are as fast as before and hunger is slower. `TestPaceSweep` (`PACE=1`) prints these numbers for any settings:
+
+| Over 30 minutes, 12 seeds | Before | Now |
+| --- | --- | --- |
+| A full stomach, walking | 40 s | 5 min |
+| Herbivores: average life | 28 s | 4.5 min |
+| Herbivores: deaths a minute in a window | 37 | 5 |
+| Predators: average life | 10 s | 20 min |
+| Predators: deaths a minute in a window | 13 | 0.06 |
+| Herbivores in the world (lowest to highest) | 34-924 | 275-523 |
+| Predators in the world (lowest to highest) | 3-334 | 19-24 |
+
+- **Predators no longer give birth** (`PredatorBirthAt` 0). Their number used to be held down by starving. Slow predators rarely starve, so at the new pace they bred to over 300 and ate every herbivore. Making births expensive only worked on a knife's edge: at 600 energy units (before scaling) the herds collapsed, at 675 it was fine. Now `PredatorFloor` (5 per 1000 cells, 20 on 64x64) is how many there are, and a new one wanders in for each that dies.
+- **The price is smaller swings.** Predator booms are gone, and the [world quests](#quests) were meant to come from those. They will need another source, such as an event that raises the floor for a while.
+- **Players live longer too.** Scripted players who eat and run from predators 4 cells away last 13 minutes. Those who stand still last 4 and nearly all get eaten, so predators are still what kills you.
+
+#### Simpler controls
+
+- **Space does the most useful thing in reach**: it strikes prey, or else eats a plant, or else takes wood from a tree. Corners mark which. It never touches a wall, so holding it cannot open your shelter.
+- **The mouse does the same to what you press on**, and builds on empty ground. A press on prey follows that animal, so you can hold the button, chase it, and strike once it is in reach. A plant is eaten while you have room for a bite, and the right button builds even there.
+- **People strike prey two cells away** (`FeedingRules.PersonStrike`), which forgives a late key press. Prey now runs from people at 3 cells instead of 2, or it would never get a head start. For a hunter who reacts 2 ticks late:
+
+| Strike reaches | Prey runs at | Ticks per kill (average, slowest tenth) | Misses per kill |
+| --- | --- | --- | --- |
+| 1 cell | 2 cells (before) | 10, 22 | 3.9 |
+| 1 cell | 3 cells | 13, 30 | 4.0 |
+| 2 cells | 2 cells | 3, 6 | 0.3 |
+| **2 cells** | **3 cells** | **5, 12** | **2.2** |
+
+- **The panel speaks in time**, not energy: how full you are and how long that lasts.
+- **Traffic** at 1000 bots is 2.6 KB per bot per tick, from 2.3-2.4. Nobody died in that run, so more bots were walking around.
 
 ## Later, roughly in order
 

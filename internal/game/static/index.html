@@ -98,6 +98,7 @@
     <div id="hearts" role="img"></div>
     <div class="big" id="energy">–</div>
     <div class="bar" id="energyBar"><div></div></div>
+    <div class="muted" id="lasts">&nbsp;</div>
     <div id="wood" style="margin-top:8px"></div>
     <div class="bar" id="woodBar"><div style="background:#b98a56"></div></div>
     <div class="muted" id="where" style="margin-top:6px">&nbsp;</div>
@@ -112,11 +113,12 @@
     <h2>Controls</h2>
     <div class="keys">
       <span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></span><span>walk for as long as you hold it; two for a diagonal (arrows work too)</span>
-      <span><kbd>Space</kbd></span><span>eat for as long as you hold it: a herbivore in reach, or else the marked plant, standing still</span>
-      <span><kbd>Mouse</kbd></span><span>press on a tree or wall next to you and hold to take its wood; press on an empty cell to build a wall, and drag to build more</span>
+      <span><kbd>Space</kbd></span><span>hold to use whatever is marked: strike prey, or else eat a plant, or else chop a tree</span>
+      <span><kbd>Mouse</kbd></span><span>press on prey, a plant or a tree to do the same to that one; press on empty ground to build a wall, and drag to build more. On a wall, it takes the wood back</span>
+      <span><kbd>Right</kbd></span><span>builds even where a plant grows</span>
     </div>
-    <p class="muted" style="margin:8px 0 0">The world ticks five times a second, and you take one step or one bite of a plant a tick. You walk around animals and trees by yourself. <span id="costs"></span></p>
-    <p class="muted" style="margin:8px 0 0">Herbivores run from you, so corner them: you can catch one on the run. A red predator marked <b style="color:var(--bad)">!</b> is hungry and can see you. Its bites cost hearts, and you can't fight back, so run. <span id="healing"></span></p>
+    <p class="muted" style="margin:8px 0 0"><span id="costs"></span> Plants are eaten standing still; everything else works on the run. You walk around animals and trees by yourself.</p>
+    <p class="muted" style="margin:8px 0 0">Herbivores run when you get close. You lunge at one from two cells away, so keep Space down as you chase. A red predator marked <b style="color:var(--bad)">!</b> is hungry and can see you. Its bites cost hearts, and you can't fight back, so run. <span id="healing"></span></p>
     <p class="muted" style="margin:8px 0 0" id="building"></p>
   </section>
 
@@ -155,7 +157,6 @@ const SPRITES = {
   heart:      [".RR..RR.", "RrRRRRRR", "RRRRRRRR", "RRRRRRRR", ".RRRRRR.", "..RRRR..", "...RR...", "........"],
   heartLost:  [".EE..EE.", "EEEEEEEE", "EEEEEEEE", "EEEEEEEE", ".EEEEEE.", "..EEEE..", "...EE...", "........"],
   wallHalf:   ["........", "........", "..N.....", ".DN..D..", "NDDN.DDN", "dddddddd", "DNNDDNND", "DNNDDNND"],
-  log:        ["........", "........", ".DDDDDN.", "DddDdNNN", "DDDDDNDN", ".dddddN.", "........", "........"],
   predator:   ["p......p", "Pp....pP", "PPPPPPPP", "PYKPPYKP", "PPPPPPPP", "pPTpTpPp", ".pPPPPp.", ".p....p."],
 };
 function buildSprite(rows, flip) {
@@ -229,13 +230,21 @@ async function ensureSession() {
   note(`Joined as player ${me.player}. You appear at the next tick.`);
 }
 
+// Energy is shown as how full you are, and how long that lasts.
+const percent = (energy) => Math.round((100 * energy) / rules.full) + "%";
+function lasting(energy, perTick) {
+  if (!perTick) return "forever";
+  const s = (energy / perTick) * tickInterval / 1000;
+  return s < 90 ? `${Math.max(5, Math.round(s / 5) * 5)} seconds` : `${Math.round(s / 60)} minutes`;
+}
+
 async function loadRules() {
   const { status, data } = await call("GET", "/game/rules");
   if (status !== 200) throw new Error("rules failed: " + status);
   rules = data;
-  $("costs").textContent = `Staying alive costs ${rules.upkeep} energy a tick, and each step ${rules.stepCost}${rules.upkeep ? " more" : ""}.`;
+  $("costs").textContent = `A full stomach lasts ${lasting(rules.full, rules.upkeep + rules.stepCost)} of walking, or ${lasting(rules.full, rules.upkeep)} of sitting still.`;
   $("building").textContent = rules.wallWood ? `You carry up to ${rules.carry} wood, and a wall costs ${rules.wallWood}. Walls stop everyone, predators too, also between two that touch at a corner: four around you make a shelter. Take one down to get out.` : "";
-  $("healing").textContent = rules.healAt ? `Hearts come back while you have at least ${rules.healAt} energy.` : "";
+  $("healing").textContent = rules.healAt ? `Hearts come back while your stomach is at least ${percent(rules.healAt)} full.` : "";
 }
 
 async function connect() {
@@ -347,6 +356,7 @@ function onYou(y) {
     if (o.input === "join" && o.accepted) note(lives++ ? "You start over as a new person, somewhere else." : "You are in the world. Find food, and watch for predators.");
     else if (o.input === "release" && o.accepted) note("You left the world.");
     else if (o.input === "feed" && o.accepted) ate(o, now);
+    else if (o.input === "feed" && o.result === "target out of reach" && creatures.has(o.target)) missed(o, now);
     else if (o.input === "gather" && o.accepted) gathered(o, now);
     else if (!o.accepted) note(`${o.input}: ${PLAIN[o.result] || o.result}`, true, y.tick);
   }
@@ -388,26 +398,42 @@ function died(y) {
 }
 
 // One number counts a whole meal or tree up, rather than one for every tick.
-function countUp(unit, gained, at, color, now) {
-  const f = floats.find((f) => f.sum && f.unit === unit && now - f.start < FLOAT_MS && f.x === at.x && f.y === at.y);
-  if (f) { f.sum += gained; f.text = "+" + f.sum + unit; f.start = now; }
-  else floats.push({ text: "+" + gained + unit, sum: gained, unit, x: at.x, y: at.y, color, start: now });
+function countUp(kind, gained, at, color, now) {
+  const text = (n) => "+" + (kind === "wood" ? n + " wood" : percent(n));
+  const f = floats.find((f) => f.sum && f.kind === kind && now - f.start < FLOAT_MS && f.x === at.x && f.y === at.y);
+  if (f) { f.sum += gained; f.text = text(f.sum); f.start = now; }
+  else floats.push({ text: text(gained), sum: gained, kind, x: at.x, y: at.y, color, start: now });
 }
 
 function gathered(o, now) {
   const c = myCreature();
-  if (c && o.gained) countUp(" wood", o.gained, c, "#f0c890", now);
+  if (c && o.gained) countUp("wood", o.gained, c, "#f0c890", now);
 }
 
 function ate(o, now) {
   const c = myCreature();
   if (!c) return;
-  countUp("", o.gained, c, "#b6f09a", now);
+  countUp("food", o.gained, c, "#b6f09a", now);
   const p = plants.get(o.target);
-  if (!p) { if (o.gained > rules.bite) note("You caught a herbivore."); return; }
+  if (!p) {
+    const prey = ghosts.find((g) => g.creature && g.creature.id === o.target);
+    if (prey) lunges.set(c.id, { x: prey.x, y: prey.y, start: now });
+    note("You caught a herbivore.");
+    return;
+  }
   if (grazing !== p.id || !bitesOf.has(p.id)) bitesOf.set(p.id, { from: p.energy + o.gained });
   grazing = p.id;
   bitesOf.get(p.id).start = now;
+}
+
+// A strike at prey that got away. Chasing with Space down tries every tick, so
+// this shows on the prey instead of filling the log.
+function missed(o, now) {
+  const c = myCreature(), prey = creatures.get(o.target);
+  if (!c) return;
+  lunges.set(c.id, { x: c.x + Math.sign(prey.x - c.x), y: c.y + Math.sign(prey.y - c.y), start: now });
+  floats = floats.filter((f) => !f.miss);
+  floats.push({ text: "missed", miss: true, x: prey.x, y: prey.y, color: "#f3ede0", start: now });
 }
 
 // What Space would eat from where you stand: the server's choice, ground.food
@@ -415,12 +441,39 @@ function ate(o, now) {
 function nextFood(c) {
   if (c.energy >= rules.full) return null;
   const filled = filledCells();
-  const near = (o) => Math.abs(o.x - c.x) <= 1 && Math.abs(o.y - c.y) <= 1 && !cornerClosed(c, o.x, o.y, filled);
+  const far = (o) => Math.max(Math.abs(o.x - c.x), Math.abs(o.y - c.y));
   const byCell = (a, b) => a.y - b.y || a.x - b.x;
-  const prey = [...creatures.values()].filter((o) => o.kind === KIND_HERBIVORE && near(o)).sort(byCell)[0];
+  const prey = [...creatures.values()].filter((o) => o.kind === KIND_HERBIVORE && reaches(c, o, filled))
+    .sort((a, b) => far(a) - far(b) || byCell(a, b))[0];
   if (prey) return prey;
   const size = (p) => (p.id === grazing ? Infinity : p.energy);
-  return [...plants.values()].filter((p) => p.energy > 0 && near(p)).sort((a, b) => size(b) - size(a) || byCell(a, b))[0] || null;
+  return [...plants.values()].filter((p) => p.energy > 0 && far(p) <= 1 && !cornerClosed(c, p.x, p.y, filled))
+    .sort((a, b) => size(b) - size(a) || byCell(a, b))[0] || null;
+}
+
+// Whether you can strike prey from where you stand: ground.reaches in
+// internal/game/hold.go.
+function reaches(c, o, filled) {
+  const near = (a, b, d) => Math.abs(a.x - b.x) <= d && Math.abs(a.y - b.y) <= d;
+  if (near(c, o, 1)) return !cornerClosed(c, o.x, o.y, filled);
+  if (rules.strike < 2 || !near(c, o, 2)) return false;
+  for (let y = Math.min(c.y, o.y); y <= Math.max(c.y, o.y); y++) {
+    for (let x = Math.min(c.x, o.x); x <= Math.max(c.x, o.x); x++) {
+      const mid = { x, y };
+      if (near(c, mid, 1) && near(mid, o, 1) && !filled(x, y) && !cornerClosed(c, x, y, filled) && !cornerClosed(mid, o.x, o.y, filled)) return true;
+    }
+  }
+  return false;
+}
+
+// What Space would do: eat, or else chop a tree (ground.act and ground.wood).
+function nextUse(c) {
+  const food = nextFood(c);
+  if (food && !(plants.has(food.id) && heldDirection().some(Boolean))) return food;
+  if (!rules.wallWood || (c.wood || 0) >= rules.carry) return null;
+  const filled = filledCells();
+  return [...structures.values()].filter((s) => s.kind !== STRUCTURE_WALL && Math.abs(s.x - c.x) <= 1 && Math.abs(s.y - c.y) <= 1 && !cornerClosed(c, s.x, s.y, filled))
+    .sort((a, b) => a.y - b.y || a.x - b.x)[0] || null;
 }
 
 let heartsShown = -1;
@@ -454,10 +507,10 @@ function send(input) {
 }
 
 // What your hands are doing. The server is told when that changes, and each
-// tick it steps and eats for as long as the keys are held (internal/game/hold.go).
+// tick it acts for as long as they are held (internal/game/hold.go).
 const held = [];                // movement keys, in the order they went down
-let working = null;             // the pressed cell: {kind: "gather" or "build", x, y}
-let eating = false, seq = Date.now(), sentHold = "0,0,false,";
+let working = null;             // what is pressed: {kind: "gather" or "build", x, y} or {kind: "eat", target}
+let using = false, seq = Date.now(), sentHold = "0,0,false,";
 const DIRS = {
   ArrowUp: [0, -1], w: [0, -1], ArrowDown: [0, 1], s: [0, 1],
   ArrowLeft: [-1, 0], a: [-1, 0], ArrowRight: [1, 0], d: [1, 0],
@@ -470,11 +523,11 @@ function heldDirection() {
   return [dx, dy];
 }
 function sendHold() {
-  const [dx, dy] = heldDirection(), now = [dx, dy, eating, working && [working.kind, working.x, working.y]].join();
+  const [dx, dy] = heldDirection(), now = [dx, dy, using, working && [working.kind, working.x, working.y, working.target]].join();
   if (now === sentHold || !token) return;
   sentHold = now;
   const step = startStep(dx, dy);
-  send({ hold: { dx, dy, eat: eating, work: working || undefined, seq: ++seq } }).then(() => { if (step) step.heard = true; });
+  send({ hold: { dx, dy, use: using, press: working || undefined, seq: ++seq } }).then(() => { if (step) step.heard = true; });
 }
 
 let firstStep = null;           // a step we set off on before its tick: {x, y, heard}
@@ -512,13 +565,13 @@ function startStep(dx, dy) {
   return (firstStep = { x: to.x, y: to.y, heard: false });
 }
 
-// Says why nothing happens when you reach for food. Choosing what to eat is
-// the server's job.
-function explainEating() {
+// Says why Space does nothing. Choosing what it does is the server's job.
+function explainUse() {
   const c = myCreature();
-  if (!c || heldDirection().some(Boolean)) return;
-  if (c.energy >= rules.full) { note("You are full.", true); return; }
-  if (!nextFood(c)) note("Nothing to eat within reach.", true);
+  if (!c || heldDirection().some(Boolean) || nextUse(c)) return;
+  const tree = [...structures.values()].some((s) => s.kind !== STRUCTURE_WALL && Math.abs(s.x - c.x) <= 1 && Math.abs(s.y - c.y) <= 1);
+  if (tree) note("Your arms are full: build something.", true);
+  else note(c.energy >= rules.full ? "You are full." : "Nothing to eat or chop within reach.", true);
 }
 
 const keyOf = (ev) => (ev.key.length === 1 ? ev.key.toLowerCase() : ev.key);
@@ -528,22 +581,23 @@ window.addEventListener("keydown", (ev) => {
   if (!DIRS[key] && key !== " ") return;
   ev.preventDefault();
   if (ev.repeat) return;
-  if (key === " ") { eating = true; explainEating(); }
+  if (key === " ") { using = true; explainUse(); }
   else if (!held.includes(key)) held.push(key);
   sendHold();
 });
 window.addEventListener("keyup", (ev) => {
   const key = keyOf(ev);
-  if (key === " ") eating = false;
+  if (key === " ") using = false;
   else if (held.includes(key)) held.splice(held.indexOf(key), 1);
   sendHold();
 });
-window.addEventListener("blur", () => { held.length = 0; eating = false; working = null; sendHold(); });
+window.addEventListener("blur", () => { held.length = 0; using = false; working = null; sendHold(); });
 
-// ---------- Working with the mouse ----------
-// Pressing on a tree or wall takes wood for as long as you hold, and on an
-// empty cell builds. Which of the two is settled when the button goes down
-// (see workRequest in internal/game/hold.go); dragging takes it to other cells.
+// ---------- The mouse ----------
+// Pressing on prey or a plant eats it, on a tree or wall takes wood, and on an
+// empty cell builds, for as long as you hold. Which of these it is gets settled
+// when the button goes down (see pressRequest in internal/game/hold.go).
+// Dragging takes work to other cells; a press on prey follows the prey.
 let pointer = null;             // the pointer on the canvas, in CSS pixels, or null
 let origin = { x: 0, y: 0 };    // where the world's corner was last drawn on the canvas
 
@@ -553,6 +607,43 @@ function pointedCell() {
   if (!pointer || !cell || !world) return null;
   const x = Math.floor((pointer.x - origin.x) / cell), y = Math.floor((pointer.y - origin.y) / cell);
   return inWorld(x, y) ? { x, y } : null;
+}
+
+// The herbivore under the pointer, where it is drawn rather than where it was
+// at the last tick, with a little room around it since it runs.
+function pointedPrey() {
+  const now = performance.now();
+  let best = null, least = 0.65;
+  for (const o of creatures.values()) {
+    if (o.kind !== KIND_HERBIVORE || !pointer) continue;
+    const p = drawnAt(o, now);
+    const d = Math.hypot((pointer.x - origin.x) / cell - p.x - 0.5, (pointer.y - origin.y) / cell - p.y - 0.5);
+    if (d < least) { best = o; least = d; }
+  }
+  return best;
+}
+
+// What pressing would do, as sent to the server. The right button never eats.
+function pressFor(c, right) {
+  const at = pointedCell(), prey = !right && pointedPrey();
+  if (prey) return { kind: "eat", target: prey.id };
+  if (!at) return null;
+  if (structureAt(at.x, at.y)) return { kind: "gather", ...at };
+  // With no room for a bite, a plant is no reason not to build.
+  const plant = !right && c.energy + rules.bite <= rules.full && [...plants.values()].find((p) => p.x === at.x && p.y === at.y);
+  return plant ? { kind: "eat", target: plant.id } : { kind: "build", ...at };
+}
+
+// Why you cannot do that, or "" if you can.
+function pressTrouble(c, p) {
+  if (p.kind !== "eat") return workTrouble(c, p.kind, p.x, p.y);
+  const filled = filledCells(), prey = creatures.get(p.target), plant = plants.get(p.target);
+  if (c.energy >= rules.full) return "You are full.";
+  if (prey) return reaches(c, prey, filled) ? "" : `Too far: chase it with the button down, and you lunge from ${rules.strike > 1 ? "two cells away" : "next to it"}.`;
+  if (!plant) return "It is gone.";
+  if (Math.abs(plant.x - c.x) > 1 || Math.abs(plant.y - c.y) > 1) return "Too far: you only reach plants next to you.";
+  if (cornerClosed(c, plant.x, plant.y, filled)) return "You can't reach through that corner.";
+  return heldDirection().some(Boolean) ? "Stand still to eat a plant." : "";
 }
 
 // Why you cannot work a cell, or "" if you can.
@@ -573,20 +664,21 @@ function pointAt(ev) {
   pointer = { x: ev.clientX - box.left, y: ev.clientY - box.top };
 }
 grid.addEventListener("pointerdown", (ev) => {
-  if (ev.button !== 0) return;
+  if (ev.button !== 0 && ev.button !== 2) return;
   ev.preventDefault();
   pointAt(ev);
-  const c = myCreature(), at = pointedCell();
-  if (!c || !at) return;
-  const kind = structureAt(at.x, at.y) ? "gather" : "build", trouble = workTrouble(c, kind, at.x, at.y);
+  const c = myCreature(), press = c && pressFor(c, ev.button === 2);
+  if (!press) return;
+  const trouble = pressTrouble(c, press);
   if (trouble) note(trouble, true);
   grid.setPointerCapture(ev.pointerId);
-  working = { kind, ...at };
+  working = press;
   sendHold();
 });
+grid.addEventListener("contextmenu", (ev) => ev.preventDefault());
 grid.addEventListener("pointermove", (ev) => {
   pointAt(ev);
-  const at = working && pointedCell();
+  const at = working && working.kind !== "eat" && pointedCell();
   if (at) { working = { kind: working.kind, ...at }; sendHold(); }
 });
 const stopWork = () => { working = null; sendHold(); };
@@ -755,19 +847,29 @@ function outlined(text, x, y, px, color) {
 }
 
 // Shows what pressing would do: a ghost of the wall, or a frame around what you
-// take wood from. Red means you can't, and cells out of reach show nothing.
-function drawWorkCursor(mine) {
-  const at = pointedCell();
-  if (!mine || !at || (at.x === mine.x && at.y === mine.y) || Math.abs(at.x - mine.x) > 1 || Math.abs(at.y - mine.y) > 1) return;
-  const filled = structureAt(at.x, at.y), kind = working ? working.kind : filled ? "gather" : "build";
-  if ((kind === "gather") !== !!filled) return; // dragged onto something the press is not for
-  const ok = !workTrouble(mine, kind, at.x, at.y), x = at.x * cell, y = at.y * cell;
-  if (kind === "build" && ok) {
+// would eat or take wood from. Red means you can't. Cells out of reach show
+// nothing, but prey does, since you can chase it.
+function drawWorkCursor(mine, now) {
+  const press = mine && (working || pressFor(mine, false));
+  if (!press) return;
+  let p = press;
+  if (press.kind === "eat") {
+    const o = creatures.get(press.target) || plants.get(press.target);
+    if (!o) return;
+    p = creatures.has(o.id) ? drawnAt(o, now) : o;
+  } else if (working) {
+    const filled = structureAt(p.x, p.y);
+    if ((press.kind === "gather") !== !!filled) return; // dragged onto something the press is not for
+  }
+  const far = Math.max(Math.abs(p.x - mine.x), Math.abs(p.y - mine.y));
+  if (!creatures.has(press.target) && (far > 1 || (press.kind !== "eat" && far === 0))) return;
+  const ok = !pressTrouble(mine, press), x = p.x * cell, y = p.y * cell;
+  if (press.kind === "build" && ok) {
     gctx.globalAlpha = 0.5;
     gctx.drawImage(SPR.wall, x, y, cell, cell);
     gctx.globalAlpha = 1;
   }
-  gctx.strokeStyle = ok ? "#f0c890" : "rgba(216,65,58,.8)";
+  gctx.strokeStyle = ok ? "#f0c890" : creatures.has(press.target) ? "rgba(255,255,255,.45)" : "rgba(216,65,58,.8)";
   gctx.lineWidth = Math.max(2, cell / 14);
   gctx.strokeRect(x + 1, y + 1, cell - 2, cell - 2);
 }
@@ -826,11 +928,11 @@ function draw(now, dt) {
     const r = drawnAt(mine, now);
     gctx.fillStyle = colors.me + "22";
     gctx.fillRect((r.x - 1) * cell, (r.y - 1) * cell, cell * 3, cell * 3);
-    // Corners around what Space would eat.
-    const food = nextFood(mine);
-    if (food) {
-      const f = drawnAt(food, now), a = cell * 0.28, o = cell * 0.04;
-      gctx.strokeStyle = eating ? "#fff6b0" : "#ffffff";
+    // Corners around what Space would use.
+    const use = nextUse(mine);
+    if (use) {
+      const f = drawnAt(use, now), a = cell * 0.28, o = cell * 0.04;
+      gctx.strokeStyle = using ? "#fff6b0" : "#ffffff";
       gctx.lineWidth = Math.max(2, cell / 14);
       gctx.beginPath();
       for (const [x, y, dx, dy] of [[0, 0, 1, 1], [1, 0, -1, 1], [0, 1, 1, -1], [1, 1, -1, -1]]) {
@@ -879,7 +981,7 @@ function draw(now, dt) {
       gctx.ellipse(p.x * cell + cell / 2, p.y * cell + cell * 0.84, cell * 0.44, cell * 0.17, 0, 0, Math.PI * 2);
       gctx.stroke();
     }
-    // A biting predator springs at its prey and back; a chewing person nods.
+    // Whoever bites or strikes springs at their prey and back; a chewing person nods.
     let x = p.x, y = p.y;
     const l = lunges.get(c.id);
     if (l) {
@@ -909,7 +1011,7 @@ function draw(now, dt) {
       gctx.fillText(isMe ? "you" : "P" + c.controller, p.x * cell + cell / 2, (p.y - hop) * cell - 3);
     }
   }
-  drawWorkCursor(mine);
+  drawWorkCursor(mine, now);
   floats = floats.filter((f) => now - f.start < FLOAT_MS);
   for (const f of floats) {
     const t = (now - f.start) / FLOAT_MS;
@@ -951,7 +1053,8 @@ function updatePanel() {
   if (c) {
     lastSeen = c;
     drawHearts(c.health);
-    $("energy").textContent = `${c.energy} energy`;
+    $("energy").textContent = `${percent(Math.min(c.energy, rules.full))} full`;
+    $("lasts").textContent = `lasts ${lasting(c.energy, rules.upkeep + rules.stepCost)} of walking`;
     $("energyBar").firstElementChild.style.width = Math.min(100, (100 * c.energy) / rules.full) + "%";
     $("energyBar").classList.toggle("low", c.energy < rules.full / 5);
     const wood = c.wood || 0, walls = rules.wallWood ? Math.floor(wood / rules.wallWood) : 0;
@@ -964,14 +1067,15 @@ function updatePanel() {
     $("wood").textContent = "";
     $("woodBar").firstElementChild.style.width = "0";
     $("energy").textContent = "–";
+    $("lasts").innerHTML = "&nbsp;";
     $("energyBar").firstElementChild.style.width = "0";
     $("where").innerHTML = "&nbsp;";
     banner(token && es && !$("death").classList.contains("on") ? "Finding you a place in the world…" : "");
   }
-  // Only players inside your window are known, and only your own energy.
+  // Only players inside your window are known.
   const players = [...creatures.values()].filter((x) => x.controller).sort((a, b) => a.controller - b.controller);
   $("players").innerHTML = players.length
-    ? players.map((x) => `<span class="${x.controller === me.player ? "me" : ""}">P${x.controller}${x.energy !== undefined ? " · " + x.energy : ""}</span>`).join("")
+    ? players.map((x) => `<span class="${x.controller === me.player ? "me" : ""}">P${x.controller}</span>`).join("")
     : '<span class="muted" style="background:none;color:var(--muted);padding:0">nobody in sight</span>';
 }
 

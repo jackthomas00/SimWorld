@@ -8,44 +8,54 @@ import (
 )
 
 // holdRequest is what a player's hands are doing: the direction they hold,
-// whether they hold the eat key, and the cell they press on to work there. It stays in force until the next one, so
-// a client sends it when a key goes down or up and not once per step. Each
-// tick the server turns it into an ordinary move, feed, gather and build, from where the
-// person then stands. A client that named cells itself would race the tick:
-// one that had just landed would ask for the cell it already stood in.
+// whether they hold the use key, and what they press on with the pointer. It
+// stays in force until the next one, so a client sends it when something goes
+// down or up and not once per step. Each tick the server turns it into an
+// ordinary move, feed, gather and build, from where the person then stands. A
+// client that named cells itself would race the tick: one that had just landed
+// would ask for the cell it already stood in.
 //
 // The input log records the resulting inputs, so replay needs to
 // know nothing about held keys.
 type holdRequest struct {
-	DX  int32 `json:"dx"` // -1, 0 or 1
-	DY  int32 `json:"dy"`
-	Eat bool  `json:"eat"`
-	// Work is nil while nothing is pressed.
-	Work *workRequest `json:"work"`
+	DX int32 `json:"dx"` // -1, 0 or 1
+	DY int32 `json:"dy"`
+	// Use does the most useful thing in reach: see ground.act.
+	Use bool `json:"use"`
+	// Press is nil while nothing is pressed.
+	Press *pressRequest `json:"press"`
 	// Seq grows with every request of a client. Requests can overtake each
 	// other on the way, and a key press that arrived after its release would
 	// otherwise leave the person walking.
 	Seq uint64 `json:"seq"`
 }
 
-// workRequest asks to take wood from what stands in a cell, or to build a wall
-// there. The client says which when the button goes down, and it stays that
-// way: a server that judged by what is in the cell would build a wall where a
-// felled tree stood, and take down each wall it had just built.
-type workRequest struct {
-	Kind string `json:"kind"` // workGather or workBuild
-	X    int32  `json:"x"`
-	Y    int32  `json:"y"`
+// pressRequest asks to eat something, to take wood from what stands in a cell,
+// or to build a wall there. The client says which when the button goes down,
+// and it stays that way: a server that judged by what is in the cell would
+// build a wall where a felled tree stood, and take down each wall it had just
+// built. Food is named by ID instead of by cell, because prey moves.
+type pressRequest struct {
+	Kind   string       `json:"kind"` // pressGather, pressBuild or pressEat
+	X      int32        `json:"x"`
+	Y      int32        `json:"y"`
+	Target sim.EntityID `json:"target"` // what to eat; unused otherwise
 }
 
 const (
-	workGather = "gather"
-	workBuild  = "build"
+	pressGather = "gather"
+	pressBuild  = "build"
+	pressEat    = "eat"
 )
 
 func (h holdRequest) validate() error {
-	if h.Work != nil && h.Work.Kind != workGather && h.Work.Kind != workBuild {
-		return errors.New("hold: work kind must be gather or build")
+	if p := h.Press; p != nil {
+		switch {
+		case p.Kind != pressGather && p.Kind != pressBuild && p.Kind != pressEat:
+			return errors.New("hold: press kind must be gather, build or eat")
+		case p.Kind == pressEat && p.Target == 0:
+			return errors.New("hold: eating needs a target")
+		}
 	}
 	if h.DX < -1 || h.DX > 1 || h.DY < -1 || h.DY > 1 {
 		return errors.New("hold: dx and dy must be -1, 0 or 1")
@@ -57,23 +67,23 @@ func (h holdRequest) validate() error {
 // pressed and released between two ticks still counts once.
 type holding struct {
 	now    holdRequest
-	tap    holdRequest // the last direction, and whether eat was pressed at all
+	tap    holdRequest // the last direction, and whether use was pressed at all
 	tapSeq uint64
-	// pressed are the cells pressed and not worked yet, oldest first. Work is
-	// one action a tick, and clicking four cells quickly or dragging across
+	// pressed are the presses not acted on yet, oldest first. A tick has room
+	// for one, and clicking four cells quickly or dragging across
 	// them means all four.
-	pressed []workRequest
+	pressed []pressRequest
 }
 
 func (h *holding) update(r holdRequest) {
 	if (r.DX != 0 || r.DY != 0) && r.Seq > h.tapSeq {
 		h.tap.DX, h.tap.DY, h.tapSeq = r.DX, r.DY, r.Seq
 	}
-	// A request that only changes a key repeats the cell still pressed.
-	if r.Work != nil && (h.now.Work == nil || *r.Work != *h.now.Work) && len(h.pressed) < maxPressed {
-		h.pressed = append(h.pressed, *r.Work)
+	// A request that only changes a key repeats the press.
+	if r.Press != nil && (h.now.Press == nil || *r.Press != *h.now.Press) && len(h.pressed) < maxPressed {
+		h.pressed = append(h.pressed, *r.Press)
 	}
-	h.tap.Eat = h.tap.Eat || r.Eat
+	h.tap.Use = h.tap.Use || r.Use
 	if r.Seq > h.now.Seq {
 		h.now = r
 	}
@@ -82,21 +92,21 @@ func (h *holding) update(r holdRequest) {
 // maxPressed bounds how far clicks can run ahead of the ticks.
 const maxPressed = 8
 
-// take returns what to do this tick and forgets the taps. The cells pressed
-// stay: act takes as many as it needs to find something to do.
+// take returns what to do this tick and forgets the taps. The presses stay:
+// act takes as many as it needs to find something to do.
 func (h *holding) take() holdRequest {
 	out := h.now
 	if out.DX == 0 && out.DY == 0 {
 		out.DX, out.DY = h.tap.DX, h.tap.DY
 	}
-	out.Eat = out.Eat || h.tap.Eat
+	out.Use = out.Use || h.tap.Use
 	h.tap = holdRequest{}
 	return out
 }
 
 // letGo releases every key, for a player whose stream is gone.
 func (h *holding) letGo() {
-	h.now.DX, h.now.DY, h.now.Eat, h.now.Work = 0, 0, false, nil
+	h.now.DX, h.now.DY, h.now.Use, h.now.Press = 0, 0, false, nil
 	h.tap, h.pressed = holdRequest{}, nil
 }
 
@@ -181,11 +191,49 @@ func (g ground) plant(id sim.EntityID) bool {
 	return ok
 }
 
-// food picks what a person at p should eat: a herbivore in reach, which is
-// eaten whole, or else a plant. That is the one they were last eating from
-// while it lasts, so a meal does not hop between plants, and otherwise the
-// one with the most energy. The client marks the same choice before you eat:
-// nextFood in static/index.html.
+// reaches reports whether a person at a can strike prey at b: next to them, or
+// two cells away where the world's rules allow it and no structure is in
+// between. It is the engine's rule (clearStrike in internal/sim/feeding.go).
+func (g ground) reaches(a, b sim.Position) bool {
+	if near(a, b, 1) {
+		return !g.cornerClosed(a, b)
+	}
+	if g.rules.Strike < 2 || !near(a, b, 2) {
+		return false
+	}
+	for y := min(a.Y, b.Y); y <= max(a.Y, b.Y); y++ {
+		for x := min(a.X, b.X); x <= max(a.X, b.X); x++ {
+			mid := sim.Position{X: x, Y: y}
+			if mid != a && mid != b && near(a, mid, 1) && near(mid, b, 1) &&
+				!g.has(mid, viewStructure) && !g.cornerClosed(a, mid) && !g.cornerClosed(mid, b) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// meal is a person at p eating target: a herbivore they can strike, or a bite
+// of a plant next to them. It is nil when they cannot.
+func (g ground) meal(p sim.Position, target sim.EntityID) *feedRequest {
+	if c, ok := g.state.Creatures[target]; ok {
+		if c.Kind == sim.KindHerbivore && g.reaches(p, c.Position) {
+			return &feedRequest{Target: target}
+		}
+		return nil
+	}
+	plant, ok := g.state.Plants[target]
+	if n := min(plant.Energy, g.rules.Bite); ok && n > 0 && near(p, plant.Position, 1) && !g.cornerClosed(p, plant.Position) {
+		return &feedRequest{Target: target, Amount: n}
+	}
+	return nil
+}
+
+// food picks what a person at p should eat: the nearest herbivore they can
+// strike, which is eaten whole, or else a plant. That is the one they were
+// last eating from while it lasts, so a meal does not hop between plants, and
+// otherwise the one with the most energy. The client marks the same choice
+// before you eat: nextFood in static/index.html.
 func (g ground) food(p sim.Position, last sim.EntityID) *feedRequest {
 	size := func(id sim.EntityID) int64 {
 		if id == last {
@@ -193,28 +241,43 @@ func (g ground) food(p sim.Position, last sim.EntityID) *feedRequest {
 		}
 		return g.state.Plants[id].Energy
 	}
-	var best *feedRequest
-	for dy := int32(-1); dy <= 1; dy++ {
-		for dx := int32(-1); dx <= 1; dx++ {
-			q := sim.Position{X: p.X + dx, Y: p.Y + dy}
-			if g.cornerClosed(p, q) {
-				continue
-			}
-			for _, e := range g.in(q) {
-				switch e.kind {
-				case viewCreature:
-					if g.state.Creatures[e.id].Kind == sim.KindHerbivore {
-						return &feedRequest{Target: e.id}
+	var plant *feedRequest
+	for reach := int32(1); reach <= max(1, g.rules.Strike); reach++ {
+		for dy := -reach; dy <= reach; dy++ {
+			for dx := -reach; dx <= reach; dx++ {
+				for _, e := range g.in(sim.Position{X: p.X + dx, Y: p.Y + dy}) {
+					f := g.meal(p, e.id)
+					if f == nil {
+						continue
 					}
-				case viewPlant:
-					if n := min(g.state.Plants[e.id].Energy, g.rules.Bite); n > 0 && (best == nil || size(e.id) > size(best.Target)) {
-						best = &feedRequest{Target: e.id, Amount: n}
+					if e.kind == viewCreature {
+						return f
+					}
+					if plant == nil || size(e.id) > size(plant.Target) {
+						plant = f
 					}
 				}
 			}
 		}
 	}
-	return best
+	return plant
+}
+
+// wood picks the tree that the use key takes wood from, for a person who will
+// stand at p with the given wood. It never picks a wall: holding a key must
+// not take your shelter down.
+func (g ground) wood(p sim.Position, wood int64) *gatherRequest {
+	for dy := int32(-1); dy <= 1; dy++ {
+		for dx := int32(-1); dx <= 1; dx++ {
+			q := sim.Position{X: p.X + dx, Y: p.Y + dy}
+			if g.tree(q) {
+				if f, _ := g.work(p, wood, pressRequest{Kind: pressGather, X: q.X, Y: q.Y}); f != nil {
+					return f
+				}
+			}
+		}
+	}
+	return nil
 }
 
 // structure returns what stands in a cell.
@@ -231,23 +294,27 @@ func (g ground) structure(p sim.Position) (sim.Structure, bool) {
 // will stand at p with the given wood. It returns neither when there is
 // nothing to do there, or not any more: a press goes on after the tree is
 // gone and the wall stands. The client says why when the button goes down.
-func (g ground) work(p sim.Position, wood int64, w workRequest) (*gatherRequest, *sim.Position) {
+func (g ground) work(p sim.Position, wood int64, w pressRequest) (*gatherRequest, *sim.Position) {
 	to := sim.Position{X: w.X, Y: w.Y}
 	if to == p || !near(p, to, 1) || !to.InBounds(g.view.width, g.view.height) || g.cornerClosed(p, to) {
 		return nil, nil
 	}
 	st, filled := g.structure(to)
 	switch {
-	case w.Kind == workGather && filled && (st.Kind == sim.StructureWall || wood < g.rules.Carry):
+	case w.Kind == pressGather && filled && (st.Kind == sim.StructureWall || wood < g.rules.Carry):
 		return &gatherRequest{Target: st.ID}, nil
-	case w.Kind == workBuild && !filled && wood >= g.rules.WallWood:
+	case w.Kind == pressBuild && !filled && wood >= g.rules.WallWood:
 		return nil, &to
 	}
 	return nil, nil
 }
 
-// act fills in the session's move, feed and work for this tick from its held keys.
-// One the client named itself stands.
+// act fills in the session's move, feed and work for this tick from what is
+// held. One the client named itself stands.
+//
+// The use key strikes prey in reach, or else eats a plant, or else takes wood
+// from a tree. So a person in a chase or on a walk past trees just keeps
+// it down.
 func (g ground) act(ses *session) {
 	h := ses.hold.take()
 	c, ok := g.state.Creatures[ses.creature]
@@ -259,29 +326,39 @@ func (g ground) act(ses *session) {
 			ses.move = &to
 		}
 	}
+	// Eating and work follow moving, so they reach from where the move lands.
 	from := c.Position
 	if ses.move != nil {
 		from = *ses.move
 	}
-	idle := func() bool { return ses.gather == nil && ses.build == nil }
-	for idle() && len(ses.hold.pressed) > 0 {
-		ses.gather, ses.build = g.work(from, c.Wood, ses.hold.pressed[0])
+	hungry := g.rules.Full == 0 || c.Energy < g.rules.Full
+	eat := func(f *feedRequest) bool {
+		// Grazing takes standing still, but prey can be caught on the run.
+		if f == nil || ses.feed != nil || !hungry || ses.move != nil && g.plant(f.Target) {
+			return false
+		}
+		ses.feed = f
+		if g.plant(f.Target) {
+			ses.grazing = f.Target
+		}
+		return true
+	}
+	press := func(p pressRequest) bool {
+		if p.Kind == pressEat {
+			return eat(g.meal(from, p.Target))
+		}
+		ses.gather, ses.build = g.work(from, c.Wood, p)
+		return ses.gather != nil || ses.build != nil
+	}
+	busy := ses.feed != nil || ses.gather != nil || ses.build != nil
+	for !busy && len(ses.hold.pressed) > 0 {
+		busy = press(ses.hold.pressed[0])
 		ses.hold.pressed = ses.hold.pressed[1:]
 	}
-	if idle() && h.Work != nil {
-		ses.gather, ses.build = g.work(from, c.Wood, *h.Work)
+	if !busy && h.Press != nil {
+		busy = press(*h.Press)
 	}
-	if !h.Eat || ses.feed != nil || (g.rules.Full != 0 && c.Energy >= g.rules.Full) {
-		return
-	}
-	// Grazing takes standing still, but a herbivore can be caught on the run.
-	// Eating follows moving, so it reaches from where the move lands.
-	f := g.food(from, ses.grazing)
-	if f == nil || ses.move != nil && g.plant(f.Target) {
-		return
-	}
-	ses.feed = f
-	if g.plant(f.Target) {
-		ses.grazing = f.Target
+	if h.Use && !eat(g.food(from, ses.grazing)) && !busy {
+		ses.gather = g.wood(from, c.Wood)
 	}
 }

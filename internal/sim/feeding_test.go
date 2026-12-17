@@ -295,4 +295,9 @@ func TestFeedingRejectsNegativeCost(t *testing.T) {
 	if _, err := resolveFeeding(&state, nil, FeedingRules{PersonBiteEvery: -1}); err == nil {
 		t.Fatal("resolveFeeding accepted a negative bite interval")
 	}
+	for _, reach := range []int32{-1, 3} {
+		if _, err := resolveFeeding(&state, nil, FeedingRules{PersonStrike: reach}); err == nil {
+			t.Fatalf("resolveFeeding accepted a strike of %d", reach)
+		}
+	}
 }

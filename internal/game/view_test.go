@@ -108,7 +108,7 @@ func decodeViewEvent(t *testing.T, event []byte) viewEventJSON {
 var testPlayRules = newPlayRules(sim.DefaultRules(), sim.DefaultBehaviorRules())
 
 func TestPlayRulesFollowTheWorld(t *testing.T) {
-	want := playRules{Bite: 3, Upkeep: 1, StepCost: 1, Full: 40, Carry: 10, WallWood: 2, Health: 1, Sense: sim.DefaultBehaviorRules().SenseRadius, Weak: 5, Stages: [2]int64{10, 17}, sated: 30}
+	want := playRules{Bite: 3, Upkeep: 1, StepCost: 1, Full: 40, Strike: 1, Carry: 10, WallWood: 2, Health: 1, Sense: sim.DefaultBehaviorRules().SenseRadius, Weak: 5, Stages: [2]int64{10, 17}, sated: 30}
 	if testPlayRules != want {
 		t.Fatalf("default rules: %+v, want %+v", testPlayRules, want)
 	}
@@ -131,9 +131,9 @@ func TestPlayRulesFollowTheWorld(t *testing.T) {
 	s := DefaultWorldSettings()
 	want = playRules{
 		Bite: s.PersonBite, Upkeep: s.PersonUpkeep, StepCost: s.StepCost, Full: s.PersonFull,
-		Carry: s.Work.Carry, WallWood: s.Work.WallWood, TreeWood: s.TreeWood,
+		Strike: s.PersonStrike, Carry: s.Work.Carry, WallWood: s.Work.WallWood, TreeWood: s.TreeWood,
 		Health: s.PersonHealth, HealAt: s.HealAt, Sense: 3,
-		Weak: 5 * EnergyScale, Stages: [2]int64{10 * EnergyScale, 17 * EnergyScale},
+		Weak: s.HerbivoreNewborn, Stages: [2]int64{10 * EnergyScale, 17 * EnergyScale},
 	}
 	if res.Code != 200 || got != want {
 		t.Fatalf("GET /game/rules: %d %+v, want %+v", res.Code, got, want)

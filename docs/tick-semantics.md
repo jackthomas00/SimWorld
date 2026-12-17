@@ -199,7 +199,7 @@ Implementation details:
 
 Implemented.
 
-This is the history of the state layout. The current hash domain tag is `simworld/state/v3` and the current checkpoint `Format` is `6`. Formats 4, 5 and 6 changed the rules stored beside the state (in 4 people came and `AgingRules.SpareControlled` went; 5 added `Rules.Work`; 6 added people's health and healing and `FeedingRules.PersonBiteEvery`), not the state's layout, so the hash tag and the golden hash stayed. Input logs moved to format 2 with checkpoint format 4, because a join now means something else and player births are gone, and to format 3 with 5, for gather and build inputs.
+This is the history of the state layout. The current hash domain tag is `simworld/state/v3` and the current checkpoint `Format` is `7`. Formats 4 to 7 changed the rules stored beside the state (in 4 people came and `AgingRules.SpareControlled` went; 5 added `Rules.Work`; 6 added people's health and healing and `FeedingRules.PersonBiteEvery`; 7 added `FeedingRules.PersonStrike`), not the state's layout, so the hash tag and the golden hash stayed. Input logs moved to format 2 with checkpoint format 4, because a join now means something else and player births are gone, and to format 3 with 5, for gather and build inputs.
 
 **Version 3: structures and wood.**
 
@@ -277,7 +277,7 @@ Implementation details (`resolveFeeding` in `internal/sim/feeding.go`):
 - Intents are sorted by actor ID, then target ID, then amount, and resolved one at a time in that order. Each intent is fully validated before any of its effects apply, and its effects are visible to every later intent.
 - An actor that submitted more than one feeding intent has all of them rejected.
 - Diet: herbivores eat plants, predators eat herbivores and people, and people eat plants and herbivores. Every other pairing is rejected.
-- Reach: the target must be in the actor's cell or one of its eight neighbors (Chebyshev distance at most 1).
+- Reach: the target must be in the actor's cell or one of its eight neighbors (Chebyshev distance at most 1). With `FeedingRules.PersonStrike` at `2`, a person also reaches prey at distance 2, if some cell between them holds no structure and neither step through it crosses a closed corner. "Between" means inside the rectangle the two span, so a strike never goes around a wall; creatures do not block it. Otherwise it is rejected as a blocked corner. Plants and predators keep a reach of 1. `0`, the default, and `1` mean neighbors only, and any other value fails the tick.
 - Each accepted intent charges a flat `FeedingRules.EnergyCost`, which must be non-negative. The actor needs strictly more energy than the cost, so feeding never kills the creature that feeds. Rejected intents are free.
 - Plant intents carry a positive `Amount`. The plant must hold at least that much energy; a plant drained to zero is depleted.
 - Prey is consumed whole: the eater gains all of the prey's current energy, including anything the prey ate earlier in the same phase, and the prey dies.
