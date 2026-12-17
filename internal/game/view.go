@@ -21,7 +21,7 @@ import (
 // with a full window.
 
 // Level of detail: exact values only where a player needs them. A player
-// gets their own creature's energy and the energy of plants within
+// gets their own creature's energy and wood, and the energy of plants within
 // NearRadius of it (what they could eat this tick or after one move). Every
 // other plant is sent as a growth stage and every other creature with a
 // weak flag instead of its energy. Plants grow every tick and predators
@@ -35,7 +35,7 @@ import (
 //	creature "weak": true below playRules.Weak energy, omitted otherwise
 //
 // Two things about creatures are sent at both levels, since a player must be
-// able to see them: a person's "health", and "hunting": true on a predator
+// able to see them: the "health" of a person who is hurt, and "hunting": true on a predator
 // hungry enough to hunt.
 //
 // Structures are always sent whole: they change only when someone takes wood
@@ -57,6 +57,9 @@ type playRules struct {
 	Health   int32 `json:"health"`   // a person's unhurt health: the bites that kill one
 	HealAt   int64 `json:"healAt"`   // the energy from which wounds heal; 0 when they do not
 	Sense    int32 `json:"sense"`    // how far a hunting predator sees, in cells
+	Carry    int64 `json:"carry"`    // the most wood a person holds
+	WallWood int64 `json:"wallWood"` // what a wall costs and holds; 0 when there is no building
+	TreeWood int64 `json:"treeWood"` // what a new tree holds
 	// Weak is the energy below which a creature is drawn weak. Plants are
 	// drawn at stage 0 below Stages[0] energy and 1 below Stages[1].
 	Weak   int64    `json:"weak"`
@@ -82,7 +85,14 @@ func newPlayRules(rules sim.Rules, behavior sim.BehaviorRules) playRules {
 	if rules.People.HealEvery == 0 {
 		healAt = 0
 	}
+	work := rules.Work
+	if work.Gather == 0 {
+		work = sim.WorkRules{}
+	}
 	return playRules{
+		Carry:    work.Carry,
+		WallWood: work.WallWood,
+		TreeWood: rules.Trees.Wood,
 		Health:   rules.People.Health,
 		HealAt:   healAt,
 		Sense:    behavior.SenseRadius,
@@ -191,8 +201,8 @@ func newTickView(rules playRules, config sim.WorldConfig, state sim.WorldState, 
 	return v
 }
 
-func near(a, b sim.Position) bool {
-	return max(a.X-b.X, b.X-a.X, a.Y-b.Y, b.Y-a.Y) <= NearRadius
+func near(a, b sim.Position, within int32) bool {
+	return max(a.X-b.X, b.X-a.X, a.Y-b.Y, b.Y-a.Y) <= within
 }
 
 func (r playRules) appendCreature(b []byte, c sim.Creature, exact bool) []byte {
@@ -207,13 +217,19 @@ func (r playRules) appendCreature(b []byte, c sim.Creature, exact bool) []byte {
 	if exact {
 		b = append(b, `,"energy":`...)
 		b = strconv.AppendInt(b, c.Energy, 10)
+		if c.Wood > 0 {
+			b = append(b, `,"wood":`...)
+			b = strconv.AppendInt(b, c.Wood, 10)
+		}
 	} else if c.Energy < r.Weak {
 		b = append(b, `,"weak":true`...)
 	}
 	switch c.Kind {
 	case sim.KindPerson:
-		b = append(b, `,"health":`...)
-		b = strconv.AppendInt(b, int64(c.Health), 10)
+		if c.Health != r.Health {
+			b = append(b, `,"health":`...)
+			b = strconv.AppendInt(b, int64(c.Health), 10)
+		}
 	case sim.KindPredator:
 		if r.sated == 0 || c.Energy < r.sated {
 			b = append(b, `,"hunting":true`...)
@@ -333,7 +349,7 @@ func (v *viewer) event(tv *tickView, creature sim.EntityID) []byte {
 		lo, hi := tv.cellStart[row+int(max(x0, 0))], tv.cellStart[row+int(min(x1, tv.width-1))+1]
 		for _, e := range tv.byCell[lo:hi] {
 			frag := e.coarse
-			if hasCreature && (e.id == creature || e.kind == viewPlant && near(e.pos, pos)) {
+			if hasCreature && (e.id == creature || e.kind == viewPlant && near(e.pos, pos, NearRadius)) {
 				frag = e.exact
 			}
 			prev, known := v.sent[e.id]

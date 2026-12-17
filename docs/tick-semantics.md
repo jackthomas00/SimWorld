@@ -167,7 +167,7 @@ Implementation details: `PersonRules` and the candidate cells are in `internal/s
 
 #### Rejections and failed ticks
 
-- Every input gets an outcome in the `TickReport`, in canonical order: accepted, or rejected with a reason. An accepted join also reports the creature it was assigned, and an accepted release reports the creature it gave up. An accepted feeding reports the energy gained. The report also lists the tick's bites on people (`TickReport.Bites`), which answer no input.
+- Every input gets an outcome in the `TickReport`, in canonical order: accepted, or rejected with a reason. An accepted join also reports the creature it was assigned, and an accepted release reports the creature it gave up. An accepted feeding reports the energy gained, and an accepted gather the wood. The report also lists the tick's bites on people (`TickReport.Bites`), which answer no input.
 - A player intent's outcome has two parts: the verdict of the input checks, which decide who may act, and, for an intent that passed them, the verdict of the phase that resolved it (a lost cell, a plant out of reach), exactly as for a generated intent. The action happened only if both accepted it.
   - Implemented as `IntentOutcome` (`Accepted`, `Succeeded`, `Reason`). `step` copies each phase's verdicts into the report, matched by actor. That is enough because all of a controlled creature's intents come from its player, and a resolver rejects every one of an actor's duplicates alike.
 - A rejection does not fail the tick, and reports are not part of the state or its hash.

@@ -103,11 +103,13 @@ type session struct {
 	lastSeen sim.Tick // the latest tick at which the player was active
 
 	// What the player asked for since the last tick. A newer input of the
-	// same kind replaces an older one: a player gets one move and one feed
-	// per tick, and the last one sent wins.
-	move *sim.Position
-	feed *feedRequest
-	hold holding
+	// same kind replaces an older one: a player gets one move, one feed and
+	// one gather or build per tick, and the last one sent wins.
+	move   *sim.Position
+	feed   *feedRequest
+	gather *gatherRequest
+	build  *sim.Position
+	hold   holding
 
 	grazing sim.EntityID // the plant eaten last, which the eat key sticks to
 	born    sim.Tick     // when the person appeared
@@ -303,8 +305,14 @@ func (s *Server) collectInputs() sim.TickInputs {
 			if ses.feed != nil && !(ses.move != nil && g.plant(ses.feed.Target)) {
 				in.Feed = append(in.Feed, sim.PlayerFeed{Player: ses.player, Intent: sim.FeedIntent{ActorID: ses.creature, TargetID: ses.feed.Target, Amount: ses.feed.Amount}})
 			}
+			if ses.gather != nil {
+				in.Gather = append(in.Gather, sim.PlayerGather{Player: ses.player, Intent: sim.GatherIntent{ActorID: ses.creature, TargetID: ses.gather.Target}})
+			}
+			if ses.build != nil {
+				in.Build = append(in.Build, sim.PlayerBuild{Player: ses.player, Intent: sim.BuildIntent{ActorID: ses.creature, To: *ses.build}})
+			}
 		}
-		ses.move, ses.feed = nil, nil
+		ses.move, ses.feed, ses.gather, ses.build = nil, nil, nil, nil
 	}
 	return in
 }
@@ -349,6 +357,16 @@ func (s *Server) applyReport(report sim.TickReport, state sim.WorldState) {
 			last.Target, last.Gained = o.Input.Intent.TargetID, o.Gained
 		}
 	}
+	for _, o := range report.Gather {
+		note(o.Input.Player, "gather", o.Reason(), o.Succeeded())
+		if ses := byPlayer[o.Input.Player]; ses != nil && o.Succeeded() {
+			last := &ses.outcomes[len(ses.outcomes)-1]
+			last.Target, last.Gained = o.Input.Intent.TargetID, o.Gained
+		}
+	}
+	for _, o := range report.Build {
+		note(o.Input.Player, "build", o.Reason(), o.Succeeded())
+	}
 	for _, b := range report.Bites {
 		if ses := byPlayer[b.Player]; ses != nil {
 			ses.bites = append(ses.bites, biteJSON{By: b.Predator, Killed: b.Killed})
@@ -358,7 +376,7 @@ func (s *Server) applyReport(report sim.TickReport, state sim.WorldState) {
 	for token, ses := range s.sessions {
 		if ses.creature != 0 {
 			if c, ok := state.Creatures[ses.creature]; !ok || !c.IsAlive() || c.Controller != ses.player {
-				ses.creature = 0
+				ses.creature, ses.hold.pressed = 0, nil
 				ses.died, ses.lived = "hunger", state.Tick-ses.born
 				if n := len(ses.bites); n > 0 && ses.bites[n-1].Killed {
 					ses.died = "predator"

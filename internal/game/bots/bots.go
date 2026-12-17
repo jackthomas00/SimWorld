@@ -4,8 +4,9 @@
 //
 // Each bot joins, reads the event stream and keeps one input in flight:
 // after a tick it decides (run from a predator it can see close by, else eat
-// if hungry and a herbivore or a plant is in reach, else step to a random free
-// neighbor), sends the input, and waits for its
+// if hungry and a herbivore or a plant is in reach, else take wood from a tree
+// in reach while there is room for it, else now and then build a wall, else step
+// to a random free neighbor; one that is boxed in takes a wall down), sends the input, and waits for its
 // outcome before deciding again. Optional one-way latency, with jitter, is
 // added to both directions.
 //
@@ -207,6 +208,14 @@ const (
 	kindPredator  = 3
 )
 
+// structureTree is sim.StructureTree.
+const structureTree = 1
+
+// buildOdds is how rarely a bot that could build does: once in so many
+// decisions. Often enough to load the server with walls, and rarely enough to
+// leave room to walk.
+const buildOdds = 8
+
 // wary is how near a predator may come before a bot runs: one step more than
 // predators see.
 const wary = 4
@@ -217,6 +226,7 @@ type creature struct {
 	X      int32  `json:"x"`
 	Y      int32  `json:"y"`
 	Energy *int64 `json:"energy"`
+	Wood   int64  `json:"wood"`
 }
 
 type plant struct {
@@ -227,9 +237,10 @@ type plant struct {
 }
 
 type structure struct {
-	ID uint64 `json:"id"`
-	X  int32  `json:"x"`
-	Y  int32  `json:"y"`
+	ID   uint64 `json:"id"`
+	Kind uint8  `json:"kind"`
+	X    int32  `json:"x"`
+	Y    int32  `json:"y"`
 }
 
 type youEvent struct {
@@ -263,7 +274,8 @@ type bot struct {
 	token  string
 
 	// From /game/rules.
-	bite, hungry int64
+	bite, hungry    int64
+	carry, wallWood int64 // zero when the world has no building
 
 	creature uint64
 	lastTick uint64
@@ -274,7 +286,7 @@ type bot struct {
 	structures    map[uint64]structure
 
 	// The input in flight, if any.
-	pending     string // "move" or "feed"
+	pending     string // "move", "feed", "gather" or "build"
 	decidedAt   time.Time
 	decidedTick uint64
 }
@@ -358,11 +370,15 @@ func (b *bot) readRules(ctx context.Context) error {
 	var r struct {
 		Bite int64 `json:"bite"`
 		Full int64 `json:"full"`
+
+		Carry    int64 `json:"carry"`
+		WallWood int64 `json:"wallWood"`
 	}
 	if err := json.NewDecoder(res.Body).Decode(&r); err != nil {
 		return fmt.Errorf("rules: %w", err)
 	}
 	b.bite, b.hungry = r.Bite, b.cfg.Hungry
+	b.carry, b.wallWood = r.Carry, r.WallWood
 	if b.hungry == 0 {
 		b.hungry = r.Full * 3 / 4
 	}
@@ -591,10 +607,24 @@ func (b *bot) decide(ctx context.Context, tick uint64) {
 				}
 			}
 		}
-		if len(free) == 0 {
-			return // boxed in: try again next tick
+		// The tree, or wall if boxed in, with the lowest ID in reach.
+		var wood uint64
+		for _, s := range b.structures {
+			if distance(position{s.X, s.Y}, position{me.X, me.Y}) <= 1 && open(s.X, s.Y) && (wood == 0 || s.ID < wood) &&
+				(s.Kind == structureTree && me.Wood < b.carry || s.Kind != structureTree && len(free) == 0) {
+				wood = s.ID
+			}
 		}
-		if len(predators) > 0 {
+		switch {
+		case b.wallWood > 0 && wood != 0 && len(predators) == 0:
+			kind = "gather"
+			input = map[string]any{"gather": map[string]any{"target": wood}}
+		case len(free) == 0:
+			return // boxed in by creatures: try again next tick
+		case b.wallWood > 0 && me.Wood >= b.wallWood && len(predators) == 0 && b.rng.IntN(buildOdds) == 0:
+			kind = "build"
+			input = map[string]any{"build": free[b.rng.IntN(len(free))]}
+		case len(predators) > 0:
 			// Keep only the cells farthest from the nearest predator.
 			safety := func(p position) int32 {
 				nearest := int32(math.MaxInt32)
@@ -609,8 +639,10 @@ func (b *bot) decide(ctx context.Context, tick uint64) {
 			}
 			free = slices.DeleteFunc(free, func(p position) bool { return safety(p) < best })
 		}
-		kind = "move"
-		input = map[string]any{"move": free[b.rng.IntN(len(free))]}
+		if kind == "" {
+			kind = "move"
+			input = map[string]any{"move": free[b.rng.IntN(len(free))]}
+		}
 	}
 
 	body, _ := json.Marshal(input)

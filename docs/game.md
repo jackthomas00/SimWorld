@@ -30,8 +30,8 @@ In progress; the plan and its status are in [g2-plan.md](g2-plan.md). The smalle
 It needs these engine changes, each through the engine's process (see [Boundaries](#boundaries)):
 
 - **A person kind.** Done; see [People](#people).
-- **A material and an inventory.** Done in the engine: wood, from trees ([spec](tick-semantics.md#work)).
-- **Walls.** Done in the engine: they fill a cell and block every creature. Sending these actions from the client comes next.
+- **A material and an inventory.** Done: wood, from trees ([spec](tick-semantics.md#work)).
+- **Walls.** Done: they fill a cell and block every creature. Players gather and build from the client; see [Building](#building).
 
 ### Quests
 
@@ -361,6 +361,28 @@ Scripted players, seeds 1-12, 2000 ticks, four at a time (`TestSurvival`, with `
 Reacting about doubles a life, and not reacting still ends it. There are 23-28 predators either way, except that one case had 36 before.
 
 Left for later: a **carcass** that takes time to eat, so a kill can be shared or stolen and a feeding predator is a chance to get away (a herbivore is still eaten in one tick); a predator that visibly **winds up** before it bites; and fighting back.
+
+### Building
+
+You gather and build with the mouse. Press on a tree or wall next to you and hold to take its wood, 1 a tick; press on an empty cell to build a wall for 2. The panel shows the wood you carry, a ghost shows where a wall would go, and trees shrink as they are used up.
+
+- **A press is a gather or a build from the moment it starts.** It goes to the server as the pressed cell plus which of the two it is (`work` in `hold`). If the server chose by what is in the cell, holding on a tree would put a wall where it stood, and holding on a new wall would take it down again.
+- **Presses queue, one action a tick.** At first the server kept only the last press between two ticks, so clicking quickly around yourself lost walls. Now up to 8 wait their turn, and those with nothing left to do are skipped without costing a tick.
+- **Work reaches from where your step lands** and needs no standing still, so you can drop a wall behind you while running.
+- **Bots build too:** they fill up at trees, put up a wall about once in 8 decisions, and take one down when boxed in.
+
+At 1000 bots, 10 Hz, 64x64 and 100 ticks, all measured on one day:
+
+| Version | KB/bot/tick | Moves made | Deaths |
+| --- | --- | --- | --- |
+| People, before hearts | 2.0 | 38,000 | 600-1250 |
+| Hearts | 2.8 | 54,000 | 1-6 |
+| Hearts and building | 2.8 | 52,000 | 3-4 |
+| Health sent only for the hurt | 2.3-2.4 | | |
+
+Building costs nothing measurable. What hearts still add is mostly people who live and walk about where they used to die.
+
+**To watch in the playtest:** trees always grow back to their number and walls never decay, so the wood in the world only goes up. A busy world could fill with walls.
 
 ## Later, roughly in order
 

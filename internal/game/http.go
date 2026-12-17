@@ -75,7 +75,8 @@ type outcomeJSON struct {
 	Input    string `json:"input"`
 	Result   string `json:"result"`
 	Accepted bool   `json:"accepted"`
-	// What a successful feeding ate from, and the energy it brought.
+	// What a successful feeding or gather took from, and the energy or wood
+	// it brought.
 	Target sim.EntityID `json:"target,omitempty"`
 	Gained int64        `json:"gained,omitempty"`
 }
@@ -93,12 +94,20 @@ type feedRequest struct {
 	Amount int64        `json:"amount"`
 }
 
+// gatherRequest names the tree or wall to take wood from.
+type gatherRequest struct {
+	Target sim.EntityID `json:"target"`
+}
+
 // inputRequest is one POST /game/input. Each field is optional; a field
 // replaces any earlier input of the same kind queued for the next tick.
 type inputRequest struct {
 	Move *sim.Position `json:"move"`
 	Feed *feedRequest  `json:"feed"`
-	Hold *holdRequest  `json:"hold"` // the keys held, until the next hold
+	// A person does one or the other in a tick. The last one sent wins.
+	Gather *gatherRequest `json:"gather"`
+	Build  *sim.Position  `json:"build"`
+	Hold   *holdRequest   `json:"hold"` // the keys held, until the next hold
 }
 
 const maxInputBytes = 4 << 10
@@ -106,8 +115,8 @@ const maxInputBytes = 4 << 10
 // Handler serves the game API:
 //
 //	POST /game/join      start a session; returns {"token", "player"}
-//	POST /game/input     queue a move or feed for the next tick, or say which
-//	                     keys are held from now on (bearer token)
+//	POST /game/input     queue a move, feed, gather or build for the next tick, or
+//	                     say which keys are held from now on (bearer token)
 //	POST /game/leave     remove the person and end the session (bearer token)
 //	GET  /game/events    server-sent events: "tick" (the world) and "you"
 //	                     (this player) after every tick (?token=, because
@@ -166,8 +175,13 @@ func (s *Server) handleInput(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, fmt.Errorf("decode input: %w", err))
 		return
 	}
-	if req.Move == nil && req.Feed == nil && req.Hold == nil {
-		writeError(w, http.StatusBadRequest, errors.New("input has no move, feed or hold"))
+	named := req.Move != nil || req.Feed != nil || req.Gather != nil || req.Build != nil
+	if !named && req.Hold == nil {
+		writeError(w, http.StatusBadRequest, errors.New("input has no move, feed, gather, build or hold"))
+		return
+	}
+	if req.Gather != nil && req.Build != nil {
+		writeError(w, http.StatusBadRequest, errors.New("input has both a gather and a build"))
 		return
 	}
 	if req.Hold != nil {
@@ -189,7 +203,7 @@ func (s *Server) handleInput(w http.ResponseWriter, r *http.Request) {
 		ses.hold.update(*req.Hold)
 		ses.lastSeen = s.frameTick
 	}
-	if ses.creature == 0 && (req.Move != nil || req.Feed != nil) {
+	if ses.creature == 0 && named {
 		writeError(w, http.StatusConflict, errors.New("no person yet: one appears at the next tick with a free cell"))
 		return
 	}
@@ -198,6 +212,9 @@ func (s *Server) handleInput(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.Feed != nil {
 		ses.feed = req.Feed
+	}
+	if req.Gather != nil || req.Build != nil {
+		ses.gather, ses.build = req.Gather, req.Build
 	}
 	ses.lastSeen = s.frameTick
 	w.WriteHeader(http.StatusAccepted)

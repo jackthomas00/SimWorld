@@ -1,6 +1,6 @@
 # G2 plan: a person who builds
 
-Status: steps 1 to 5 are done. This is the plan for the next slice in [game.md](game.md#next-slice-a-person-who-builds). Every number here is a starting value to be tuned in playtests.
+Status: steps 1 to 6 are done, and the playtest (step 7) is next. This is the plan for the next slice in [game.md](game.md#next-slice-a-person-who-builds). Every number here is a starting value to be tuned in playtests.
 
 **The goal.** You spawn as a person, take wood from trees, and build walls that block everything. Shelters, pens and traps should all work without any of them being a feature.
 
@@ -75,10 +75,10 @@ One commit each. The game stays playable after every step.
 5. **Gather and build.** Done, in the engine only: the work phase, its inputs and the drawn tie-break ([spec](tick-semantics.md#work)). Players cannot send them until step 6.
    - *Exit:* a session that gathers, builds and takes down walls replays the same way. Two people who repeatedly contest a cell each win a fair share. Wood is conserved: every unit that leaves a tree or wall ends up with a person, in a wall, or lost by a documented rule. Met: `TestReplayReproducesBuildingSession` and `TestContestedWorkIsFair`. Wood is lost with people who die or leave, and when someone with full arms takes a wall down.
    Added before step 6, because nobody can build while one bite kills: people have hearts and grazing takes time. Done; see [Hearts and meals](game.md#hearts-and-meals).
-6. **Server and client.**
+6. **Server and client.** Done; see [Building](game.md#building).
    - Click a neighboring tree or wall to take wood, and an empty cell to build. The panel shows your wood.
    - Bots gather and build, so load tests cover the new inputs.
-   - *Exit:* two browser tabs each build a shelter and see the other's walls. Bytes per player per tick are measured against step 4's baseline at 1000 bots, 1.9 KB. The earlier 0.96 KB was with most bots sharing a few hundred herbivores; people add to the population, and 1000 of them fill a quarter of a 64x64 world.
+   - *Exit:* two browser tabs each build a shelter and see the other's walls. Bytes per player per tick are measured against step 4's baseline at 1000 bots, 1.9 KB. The earlier 0.96 KB was with most bots sharing a few hundred herbivores; people add to the population, and 1000 of them fill a quarter of a 64x64 world. Met: both shelters stood and each tab saw the other's, and building itself adds nothing measurable (2.8 KB with and without it). Hearts had raised the baseline to 2.8, and sending health only for the hurt brought it to 2.4.
 7. **Playtest and tune**, with the results written up in game.md.
 
 ## What the playtest should answer

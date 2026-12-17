@@ -120,6 +120,8 @@ type workIntents struct {
 type WorkOutcome struct {
 	ActorID EntityID
 	Result  WorkRejection
+	// Gained is the wood a gather brought the actor.
+	Gained int64
 	// Lost is wood that left a wall and was not carried off, because the
 	// actor had no room for it.
 	Lost int64
@@ -217,7 +219,7 @@ func resolveWork(config WorldConfig, state *WorldState, work workIntents, rules 
 			if target.Kind == StructureTree {
 				taken = kept
 			}
-			o.Lost = taken - kept
+			o.Gained, o.Lost = kept, taken-kept
 			if kept > 0 {
 				actor.Wood += kept
 				actor.Version++

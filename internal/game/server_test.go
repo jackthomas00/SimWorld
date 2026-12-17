@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -281,6 +282,114 @@ func TestDeathIsExplainedAndRespawnWaits(t *testing.T) {
 	}
 	if h.tick(1); h.creatureOf(j.Token) == 0 {
 		t.Fatal("no new person after the wait")
+	}
+}
+
+// Over HTTP alone, a player empties a tree into their arms, closes a shelter
+// around themselves and takes a wall down again, and the recording replays.
+func TestPlayerBuildsAShelter(t *testing.T) {
+	rules := sim.DefaultRules()
+	rules.People.Energy, rules.People.Full = 1000, 0
+	config := sim.WorldConfig{Width: 9, Height: 9, RegionWidth: 9, RegionHeight: 9, Seed: 1}
+	w := sim.NewWorld("plot", config, sim.WithRules(rules), sim.WithBehavior(sim.DefaultBehaviorRules()))
+	for x := int32(0); x < 9; x += 2 { // a tree next to wherever the person appears
+		for y := int32(0); y < 9; y += 2 {
+			w.AddStructure(sim.Structure{Kind: sim.StructureTree, Position: sim.Position{X: x, Y: y}, Wood: 10})
+		}
+	}
+	h := newHarness(t, w, Options{})
+	j := h.join()
+	h.tick(1)
+	me, ok := w.Creature(h.creatureOf(j.Token))
+	if !ok {
+		t.Fatal("no person")
+	}
+	res, err := http.Get(h.url + "/game/events?token=" + j.Token) // held keys need an open stream
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+
+	seq := 0
+	hold := func(kind string, p sim.Position) {
+		t.Helper()
+		seq++
+		body := fmt.Sprintf(`{"hold":{"work":{"kind":%q,"x":%d,"y":%d},"seq":%d}}`, kind, p.X, p.Y, seq)
+		if res := h.post("/game/input", j.Token, body); res.StatusCode != http.StatusAccepted {
+			t.Fatalf("%s: status %d", body, res.StatusCode)
+		}
+	}
+	if res := h.post("/game/input", j.Token, `{"hold":{"work":{"kind":"dig","x":1,"y":1}}}`); res.StatusCode != http.StatusBadRequest {
+		t.Errorf("unknown work: status %d", res.StatusCode)
+	}
+	if res := h.post("/game/input", j.Token, `{"gather":{"target":1},"build":{"x":1,"y":1}}`); res.StatusCode != http.StatusBadRequest {
+		t.Errorf("gather and build at once: status %d", res.StatusCode)
+	}
+
+	standing := func() map[sim.Position]sim.Structure {
+		out := map[sim.Position]sim.Structure{}
+		for _, st := range w.State().Structures {
+			out[st.Position] = st
+		}
+		return out
+	}
+	trees := standing()
+	for p, st := range trees {
+		if near(p, me.Position, 1) && st.Kind == sim.StructureTree {
+			hold(workGather, p)
+			h.tick(12) // two ticks past the last wood: nothing more happens
+			if _, left := standing()[p]; left {
+				t.Fatalf("tree at %v still stands", p)
+			}
+			break
+		}
+	}
+	if c, _ := w.Creature(me.ID); c.Wood != 10 {
+		t.Fatalf("carrying %d wood, want 10", c.Wood)
+	}
+	var sides []sim.Position
+	for _, d := range []sim.Position{{X: 1}, {X: -1}, {Y: 1}, {Y: -1}} {
+		p := sim.Position{X: me.Position.X + d.X, Y: me.Position.Y + d.Y}
+		if _, filled := standing()[p]; !filled && p.InBounds(9, 9) {
+			sides = append(sides, p)
+			hold(workBuild, p)
+			h.tick(3) // held on after the wall stands
+		}
+	}
+	for _, p := range sides {
+		if st := standing()[p]; st.Kind != sim.StructureWall || st.Wood != 2 {
+			t.Fatalf("at %v: %+v, want a whole wall", p, st)
+		}
+	}
+	if c, _ := w.Creature(me.ID); c.Wood != int64(10-2*len(sides)) || len(sides) == 0 {
+		t.Fatalf("%d wood left after %d walls", c.Wood, len(sides))
+	}
+	hold(workGather, sides[0])
+	h.tick(1)
+	if st := standing()[sides[0]]; st.Wood != 1 {
+		t.Fatalf("after one tick of taking it down: %+v", st)
+	}
+	h.tick(1)
+	if _, left := standing()[sides[0]]; left {
+		t.Fatal("the wall is still there")
+	}
+
+	if err := h.s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	cp, err := checkpoint.Load(filepath.Join(h.dir, CheckpointFile(0)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	replay, err := sim.Restore(cp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sim.Replay(replay, loadLog(t, h.dir).Records); err != nil {
+		t.Fatal(err)
+	}
+	if replay.StateHash() != w.StateHash() {
+		t.Fatal("the recording ends at a different state")
 	}
 }
 

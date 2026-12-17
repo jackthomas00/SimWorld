@@ -132,7 +132,8 @@ type IntentOutcome[T any, R interface {
 	// Phase is the resolver's verdict. It means something only when Result is
 	// InputAccepted: an intent that fails the checks never reaches its phase.
 	Phase R
-	// Gained is the energy a feeding brought, and zero for anything else.
+	// Gained is the energy a feeding brought or the wood a gather did, and
+	// zero for anything else.
 	Gained int64
 }
 
@@ -220,18 +221,20 @@ func (r *TickReport) addWork(result WorkResult) {
 	if len(result.Outcomes) == 0 {
 		return
 	}
-	verdicts := make(map[EntityID]WorkRejection, len(result.Outcomes))
+	verdicts := make(map[EntityID]WorkOutcome, len(result.Outcomes))
 	for _, o := range result.Outcomes {
-		verdicts[o.ActorID] = o.Result
+		verdicts[o.ActorID] = o
 	}
 	for i := range r.Gather {
 		if o := &r.Gather[i]; o.Accepted() {
-			o.Phase = verdicts[o.Input.Intent.ActorID]
+			v := verdicts[o.Input.Intent.ActorID]
+			o.Phase, o.Gained = v.Result, v.Gained
 		}
 	}
 	for i := range r.Build {
 		if o := &r.Build[i]; o.Accepted() {
-			o.Phase = verdicts[o.Input.Intent.ActorID]
+			v := verdicts[o.Input.Intent.ActorID]
+			o.Phase, o.Gained = v.Result, v.Gained
 		}
 	}
 }

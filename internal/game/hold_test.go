@@ -2,6 +2,7 @@ package game
 
 import (
 	"net/http"
+	"slices"
 	"testing"
 
 	"github.com/jackthomas00/simworld/internal/sim"
@@ -191,5 +192,83 @@ func TestGrazingTakesStandingStill(t *testing.T) {
 	g = groundWith(creatures{at(5, 5): sim.KindPerson, at(7, 5): sim.KindHerbivore}, nil, plants)
 	if ses := actAt(g, holdRequest{DX: 1, Eat: true}, 0); ses.feed == nil || g.plant(ses.feed.Target) {
 		t.Errorf("chasing: feed %+v, want the herbivore", ses.feed)
+	}
+}
+
+func TestWorkKeepsToWhatWasPressed(t *testing.T) {
+	type structures = map[sim.Position]sim.StructureKind
+	me, next := at(5, 5), at(6, 5)
+	for name, tt := range map[string]struct {
+		s      structures
+		wood   int64
+		kind   string
+		at     sim.Position
+		gather bool
+		build  bool
+	}{
+		"gather from a tree":        {structures{next: sim.StructureTree}, 0, workGather, next, true, false},
+		"tree is gone":              {nil, 10, workGather, next, false, false},
+		"tree with full arms":       {structures{next: sim.StructureTree}, 10, workGather, next, false, false},
+		"wall with full arms":       {structures{next: sim.StructureWall}, 10, workGather, next, true, false},
+		"build":                     {nil, 2, workBuild, next, false, true},
+		"wall stands":               {structures{next: sim.StructureWall}, 10, workBuild, next, false, false},
+		"too little wood":           {nil, 1, workBuild, next, false, false},
+		"own cell":                  {nil, 10, workBuild, me, false, false},
+		"too far":                   {nil, 10, workBuild, at(7, 5), false, false},
+		"past a closed corner":      {structures{next: sim.StructureWall, at(5, 6): sim.StructureWall}, 10, workBuild, at(6, 6), false, false},
+		"past one half of a corner": {structures{next: sim.StructureWall}, 10, workBuild, at(6, 6), false, true},
+	} {
+		gather, build := groundWith(nil, tt.s, nil).work(me, tt.wood, workRequest{Kind: tt.kind, X: tt.at.X, Y: tt.at.Y})
+		if (gather != nil) != tt.gather || (build != nil) != tt.build || build != nil && *build != tt.at {
+			t.Errorf("%s: gather %v, build %v", name, gather, build)
+		}
+	}
+
+	// Work reaches from where the step lands.
+	g := groundWith(map[sim.Position]sim.EntityKind{me: sim.KindPerson}, structures{at(7, 4): sim.StructureTree}, nil)
+	w := &workRequest{Kind: workGather, X: 7, Y: 4}
+	if ses := actAt(g, holdRequest{Work: w}, 0); ses.gather != nil {
+		t.Error("gathered from two cells away")
+	}
+	if ses := actAt(g, holdRequest{DX: 1, Work: w}, 0); ses.gather == nil {
+		t.Error("did not gather after stepping into reach")
+	}
+}
+
+// Every cell clicked between two ticks gets its turn, one a tick and in order,
+// without waiting on those where there is nothing to do.
+func TestQuickClicksAllCount(t *testing.T) {
+	g := groundWith(map[sim.Position]sim.EntityKind{at(5, 5): sim.KindPerson}, nil, nil)
+	var ses *session
+	for id, c := range g.state.Creatures {
+		c.Wood = 10
+		g.state.Creatures[id] = c
+		ses = &session{creature: id}
+	}
+	build := func(x, y int32) *workRequest { return &workRequest{Kind: workBuild, X: x, Y: y} }
+	for i, w := range []*workRequest{build(6, 5), nil, build(9, 9), nil, build(5, 6), nil} {
+		ses.hold.update(holdRequest{Work: w, Seq: uint64(i + 1)})
+	}
+	var got []sim.Position
+	for range 4 {
+		ses.gather, ses.build = nil, nil
+		if g.act(ses); ses.build != nil {
+			got = append(got, *ses.build)
+		}
+	}
+	if !slices.Equal(got, []sim.Position{at(6, 5), at(5, 6)}) {
+		t.Errorf("built at %v", got)
+	}
+
+	// Walking while a cell is pressed is not another press on it.
+	var h holding
+	h.update(holdRequest{Work: build(6, 5), Seq: 1})
+	h.update(holdRequest{Work: build(6, 5), DX: 1, Seq: 2})
+	if len(h.pressed) != 1 {
+		t.Errorf("pressed %v", h.pressed)
+	}
+	h.letGo()
+	if len(h.pressed) != 0 || h.take().Work != nil {
+		t.Error("still working after letting go")
 	}
 }

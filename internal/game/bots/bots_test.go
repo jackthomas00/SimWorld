@@ -28,6 +28,12 @@ func serve(t *testing.T, hz float64) (url, dir string, srv *game.Server, stop fu
 	if err != nil {
 		t.Fatal(err)
 	}
+	return serveWorld(t, w, hz)
+}
+
+// serveWorld is serve for a world of the caller's.
+func serveWorld(t *testing.T, w *sim.World, hz float64) (url, dir string, srv *game.Server, stop func()) {
+	t.Helper()
 	dir = t.TempDir()
 	s, err := game.New(w, game.Options{Dir: dir, CheckpointEvery: 20})
 	if err != nil {
@@ -98,6 +104,24 @@ func TestBotsPlayAndMeasure(t *testing.T) {
 	}
 	if uint64(replay.Tick()) != srv.Stats().Ticks || replay.StateHash() != log.Records[len(log.Records)-1].Hash {
 		t.Fatalf("replay ends at tick %d, server ran %d ticks", replay.Tick(), srv.Stats().Ticks)
+	}
+}
+
+// In the game's own world, with trees, bots take wood and build with it.
+func TestBotsGatherAndBuild(t *testing.T) {
+	s := game.DefaultWorldSettings()
+	s.Trees = 250 // a tree next to almost everyone
+	w, err := game.NewWorld(1, 32, s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	url, _, _, _ := serveWorld(t, w, 50)
+	r, err := Run(context.Background(), Config{URL: url, Bots: 10, Duration: 3 * time.Second, Seed: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Failures > 0 || r.Outcomes["gather: accepted"] == 0 || r.Outcomes["build: accepted"] == 0 {
+		t.Fatalf("failures %v, outcomes %v", r.Errors, r.Outcomes)
 	}
 }
 
