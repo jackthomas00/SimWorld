@@ -17,11 +17,23 @@ func TestValidateStateRejectsInvalidStructures(t *testing.T) {
 		want   string
 	}{
 		{"valid", func(*WorldState, *Structure) {}, ""},
-		{"unknown kind", func(_ *WorldState, st *Structure) { st.Kind = 3 }, "unknown kind"},
+		{"unknown kind", func(_ *WorldState, st *Structure) { st.Kind = 4 }, "unknown kind"},
 		{"no wood", func(_ *WorldState, st *Structure) { st.Wood = 0 }, "must hold wood"},
 		{"out of bounds", func(_ *WorldState, st *Structure) { st.Position.X = 4 }, "outside world bounds"},
 		{"wrong key", func(_ *WorldState, st *Structure) { st.ID = 11 }, "does not match structure ID"},
 		{"on a living creature", func(_ *WorldState, st *Structure) { st.Position = pos(1, 0) }, "living creature 3 is inside structure 10"},
+		{"door on an animal", func(_ *WorldState, st *Structure) {
+			st.Kind, st.Position = StructureDoor, pos(1, 0)
+		}, "living creature 3 is inside structure 10"},
+		{"door on a person", func(s *WorldState, st *Structure) {
+			st.Kind, st.Position = StructureDoor, pos(1, 0)
+			c := s.Creatures[3]
+			c.Kind, c.Controller = KindPerson, 1
+			s.Creatures[3] = c
+		}, ""},
+		{"door on a living plant", func(_ *WorldState, st *Structure) {
+			st.Kind, st.Position = StructureDoor, pos(2, 2)
+		}, "living plant 2 is inside structure 10"},
 		{"on a living plant", func(_ *WorldState, st *Structure) { st.Position = pos(2, 2) }, "living plant 2 is inside structure 10"},
 		{"on another structure", func(s *WorldState, _ *Structure) {
 			s.StructureIDs = append(s.StructureIDs, 12)

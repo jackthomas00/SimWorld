@@ -152,7 +152,8 @@ func validatePlants(config WorldConfig, state WorldState, seen map[EntityID]stri
 }
 
 // validateStructures checks each structure and that nothing shares its cell:
-// no other structure, living creature or living plant.
+// no other structure, living creature or living plant. The one exception is a
+// person in a door.
 func validateStructures(
 	config WorldConfig,
 	state WorldState,
@@ -189,7 +190,7 @@ func validateStructures(
 		}
 		seen[id] = "existing entity ID"
 
-		if structure.Kind != StructureTree && structure.Kind != StructureWall {
+		if structure.Kind != StructureTree && structure.Kind != StructureWall && structure.Kind != StructureDoor {
 			return fmt.Errorf("structure %d has unknown kind %d", id, structure.Kind)
 		}
 		if !structure.Position.InBounds(config.Width, config.Height) {
@@ -202,7 +203,7 @@ func validateStructures(
 			return fmt.Errorf("structures %d and %d share position (%d,%d)", min(other, id), max(other, id), structure.Position.X, structure.Position.Y)
 		}
 		positions[structure.Position] = id
-		if creature, taken := creaturePositions[structure.Position]; taken {
+		if creature, taken := creaturePositions[structure.Position]; taken && !passes(state.Creatures[creature].Kind, structure.Kind) {
 			return fmt.Errorf("living creature %d is inside structure %d at (%d,%d)", creature, id, structure.Position.X, structure.Position.Y)
 		}
 	}

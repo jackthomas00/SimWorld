@@ -5,8 +5,9 @@
 // Each bot joins, reads the event stream and keeps one input in flight:
 // after a tick it decides (run from a predator it can see close by, else eat
 // if hungry and a herbivore or a plant is in reach, else take wood from a tree
-// in reach while there is room for it, else now and then build a wall, else step
-// to a random free neighbor; one that is boxed in takes a wall down), sends the input, and waits for its
+// in reach while there is room for it, else now and then build a wall or a door,
+// else step to a random free neighbor, doors included; one that is boxed in
+// takes a wall down), sends the input, and waits for its
 // outcome before deciding again. Optional one-way latency, with jitter, is
 // added to both directions.
 //
@@ -208,8 +209,15 @@ const (
 	kindPredator  = 3
 )
 
-// structureTree is sim.StructureTree.
-const structureTree = 1
+// The structure kinds a bot cares about (sim.StructureKind).
+const (
+	structureTree = 1
+	structureDoor = 3
+)
+
+// doorOdds is how many of the things a bot builds are doors, one in so many,
+// where it has the wood.
+const doorOdds = 3
 
 // buildOdds is how rarely a bot that could build does: once in so many
 // decisions. Often enough to load the server with walls, and rarely enough to
@@ -276,6 +284,7 @@ type bot struct {
 	// From /game/rules.
 	bite, hungry    int64
 	carry, wallWood int64 // zero when the world has no building
+	doorWood        int64 // zero when the world has no doors
 
 	creature uint64
 	lastTick uint64
@@ -373,12 +382,13 @@ func (b *bot) readRules(ctx context.Context) error {
 
 		Carry    int64 `json:"carry"`
 		WallWood int64 `json:"wallWood"`
+		DoorWood int64 `json:"doorWood"`
 	}
 	if err := json.NewDecoder(res.Body).Decode(&r); err != nil {
 		return fmt.Errorf("rules: %w", err)
 	}
 	b.bite, b.hungry = r.Bite, b.cfg.Hungry
-	b.carry, b.wallWood = r.Carry, r.WallWood
+	b.carry, b.wallWood, b.doorWood = r.Carry, r.WallWood, r.DoorWood
 	if b.hungry == 0 {
 		b.hungry = r.Full * 3 / 4
 	}
@@ -563,11 +573,16 @@ func (b *bot) decide(ctx context.Context, tick uint64) {
 			predators = append(predators, at)
 		}
 	}
+	// What keeps a person out: every structure but a door. A door's cell is
+	// free to walk into, but not to build on.
 	filled := make(map[position]bool, len(b.structures))
+	built := make(map[position]bool, len(b.structures))
 	for _, s := range b.structures {
-		filled[position{s.X, s.Y}] = true
+		built[position{s.X, s.Y}] = true
+		filled[position{s.X, s.Y}] = s.Kind != structureDoor
 	}
-	// Two structures beside a diagonal close it (the engine's corner rule).
+	// Two structures that keep people out, beside a diagonal, close it (the
+	// engine's corner rule).
 	open := func(x, y int32) bool {
 		return x == me.X || y == me.Y || !filled[position{me.X, y}] || !filled[position{x, me.Y}]
 	}
@@ -622,8 +637,14 @@ func (b *bot) decide(ctx context.Context, tick uint64) {
 		case len(free) == 0:
 			return // boxed in by creatures: try again next tick
 		case b.wallWood > 0 && me.Wood >= b.wallWood && len(predators) == 0 && b.rng.IntN(buildOdds) == 0:
+			ground := slices.DeleteFunc(slices.Clone(free), func(p position) bool { return built[p] })
+			if len(ground) == 0 {
+				break
+			}
+			at := ground[b.rng.IntN(len(ground))]
+			door := b.doorWood > 0 && me.Wood >= b.doorWood && b.rng.IntN(doorOdds) == 0
 			kind = "build"
-			input = map[string]any{"build": free[b.rng.IntN(len(free))]}
+			input = map[string]any{"build": map[string]any{"x": at.X, "y": at.Y, "door": door}}
 		case len(predators) > 0:
 			// Keep only the cells farthest from the nearest predator.
 			safety := func(p position) int32 {

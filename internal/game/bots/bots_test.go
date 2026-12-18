@@ -107,7 +107,8 @@ func TestBotsPlayAndMeasure(t *testing.T) {
 	}
 }
 
-// In the game's own world, with trees, bots take wood and build with it.
+// In the game's own world, with trees, bots take wood and build walls and
+// doors with it.
 func TestBotsGatherAndBuild(t *testing.T) {
 	s := game.DefaultWorldSettings()
 	s.Trees = 250 // a tree next to almost everyone
@@ -122,6 +123,15 @@ func TestBotsGatherAndBuild(t *testing.T) {
 	}
 	if r.Failures > 0 || r.Outcomes["gather: accepted"] == 0 || r.Outcomes["build: accepted"] == 0 {
 		t.Fatalf("failures %v, outcomes %v", r.Errors, r.Outcomes)
+	}
+	doors := 0
+	for _, st := range w.StructureList() {
+		if st.Kind == sim.StructureDoor {
+			doors++
+		}
+	}
+	if doors == 0 {
+		t.Fatal("no bot built a door")
 	}
 }
 

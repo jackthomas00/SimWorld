@@ -16,7 +16,7 @@ type Rules struct {
 	Trees TreeRules
 	// People configures players' creatures. The zero value takes none.
 	People PersonRules
-	// Work configures gathering wood and building walls. The zero value
+	// Work configures gathering wood and building walls and doors. The zero value
 	// disables both.
 	Work WorkRules
 }
@@ -97,6 +97,6 @@ func DefaultRules() Rules {
 			Predator:  BirthRules{EnergyCost: 50, OffspringEnergy: 25, OffspringHealth: 1},
 		},
 		People: PersonRules{Energy: 30, Health: 1, Bite: 3, Full: 40, SpawnClearance: 5},
-		Work:   WorkRules{Gather: 1, Carry: 10, WallWood: 2},
+		Work:   WorkRules{Gather: 1, Carry: 10, WallWood: 2, DoorWood: 3},
 	}
 }

@@ -99,6 +99,22 @@ type gatherRequest struct {
 	Target sim.EntityID `json:"target"`
 }
 
+// buildRequest names the cell to build on, and whether a door goes there
+// instead of a wall.
+type buildRequest struct {
+	X    int32 `json:"x"`
+	Y    int32 `json:"y"`
+	Door bool  `json:"door,omitempty"`
+}
+
+func (b buildRequest) intent(actor sim.EntityID) sim.BuildIntent {
+	kind := sim.StructureWall
+	if b.Door {
+		kind = sim.StructureDoor
+	}
+	return sim.BuildIntent{ActorID: actor, To: sim.Position{X: b.X, Y: b.Y}, Kind: kind}
+}
+
 // inputRequest is one POST /game/input. Each field is optional; a field
 // replaces any earlier input of the same kind queued for the next tick.
 type inputRequest struct {
@@ -106,7 +122,7 @@ type inputRequest struct {
 	Feed *feedRequest  `json:"feed"`
 	// A person does one or the other in a tick. The last one sent wins.
 	Gather *gatherRequest `json:"gather"`
-	Build  *sim.Position  `json:"build"`
+	Build  *buildRequest  `json:"build"`
 	Hold   *holdRequest   `json:"hold"` // the keys held, until the next hold
 }
 

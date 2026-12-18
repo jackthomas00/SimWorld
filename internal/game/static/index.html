@@ -107,6 +107,7 @@
     <div class="muted" id="lasts">&nbsp;</div>
     <div id="wood" style="margin-top:8px"></div>
     <div class="bar" id="woodBar"><div style="background:#b98a56"></div></div>
+    <div class="muted" id="builds">&nbsp;</div>
     <div class="muted" id="where" style="margin-top:6px">&nbsp;</div>
   </section>
 
@@ -120,8 +121,9 @@
     <div class="keys">
       <span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></span><span>walk for as long as you hold it; two for a diagonal (arrows work too)</span>
       <span><kbd>Space</kbd></span><span>hold to use whatever is marked: strike prey, or else eat a plant, or else chop a tree</span>
-      <span><kbd>Mouse</kbd></span><span>press on prey, a plant or a tree to do the same to that one; press on empty ground to build a wall, and drag to build more. On a wall, it takes the wood back</span>
+      <span><kbd>Mouse</kbd></span><span>press on prey, a plant or a tree to do the same to that one; press on empty ground to build a wall, and drag to build more. On a wall or door, it takes the wood back</span>
       <span><kbd>Right</kbd></span><span>builds even where a plant grows</span>
+      <span><kbd>E</kbd></span><span>switch between building walls and doors</span>
     </div>
     <p class="muted" style="margin:8px 0 0"><span id="costs"></span> Plants are eaten standing still; everything else works on the run. You walk around animals and trees by yourself.</p>
     <p class="muted" style="margin:8px 0 0">Herbivores run when you get close. You lunge at one from two cells away, so keep Space down as you chase. A red predator marked <b style="color:var(--bad)">!</b> is after you. Its bites cost hearts, and you can't fight back, so run. <span id="nights"></span> <span id="healing"></span></p>
@@ -163,6 +165,8 @@ const SPRITES = {
   heart:      [".RR..RR.", "RrRRRRRR", "RRRRRRRR", "RRRRRRRR", ".RRRRRR.", "..RRRR..", "...RR...", "........"],
   heartLost:  [".EE..EE.", "EEEEEEEE", "EEEEEEEE", "EEEEEEEE", ".EEEEEE.", "..EEEE..", "...EE...", "........"],
   wallHalf:   ["........", "........", "..N.....", ".DN..D..", "NDDN.DDN", "dddddddd", "DNNDDNND", "DNNDDNND"],
+  door:       ["dddddddd", "dNNdNNNd", "dNNdNNNd", "dNNdNNNd", "dNNdNYNd", "dNNdNNNd", "dNNdNNNd", "dNNdNNNd"],
+  doorHalf:   ["........", "........", "........", "dd...ddd", "dNNdNYNd", "dNNdNNNd", "dNNdNNNd", "dNNdNNNd"],
   predator:   ["p......p", "Pp....pP", "PPPPPPPP", "PYKPPYKP", "PPPPPPPP", "pPTpTpPp", ".pPPPPp.", ".p....p."],
 };
 function buildSprite(rows, flip) {
@@ -184,12 +188,14 @@ for (const [name, rows] of Object.entries(SPRITES)) {
 // Plants near you come with their energy; farther ones only with a growth
 // stage (0 to 2), which is all drawing needs. See internal/game/view.go.
 const stageOf = (p) => p.energy !== undefined ? (p.energy >= rules.stages[1] ? 2 : p.energy >= rules.stages[0] ? 1 : 0) : p.stage;
-const structureSprite = (s) => s.kind !== STRUCTURE_WALL ? SPR.tree : s.wood < rules.wallWood ? SPR.wallHalf : SPR.wall;
+const structureSprite = (s) => s.kind === STRUCTURE_TREE ? SPR.tree
+  : s.kind === STRUCTURE_DOOR ? (s.wood < rules.doorWood ? SPR.doorHalf : SPR.door)
+  : s.wood < rules.wallWood ? SPR.wallHalf : SPR.wall;
 const plantSprite = (p) => [SPR.plantSmall, SPR.plantMid, SPR.plantBig][stageOf(p)];
 
 // ---------- Game API ----------
 const KIND_HERBIVORE = 2, KIND_PREDATOR = 3, KIND_PERSON = 4; // sim.EntityKind
-const STRUCTURE_WALL = 2; // sim.StructureKind
+const STRUCTURE_TREE = 1, STRUCTURE_WALL = 2, STRUCTURE_DOOR = 3; // sim.StructureKind
 const TOKEN_KEY = "simworld-game-token"; // sessionStorage: one session per tab, kept across reloads
 
 let token = sessionStorage.getItem(TOKEN_KEY);
@@ -249,7 +255,8 @@ async function loadRules() {
   if (status !== 200) throw new Error("rules failed: " + status);
   rules = data;
   $("costs").textContent = `A full stomach lasts ${lasting(rules.full, rules.upkeep + rules.stepCost)} of walking, or ${lasting(rules.full, rules.upkeep)} of sitting still.`;
-  $("building").textContent = rules.wallWood ? `You carry up to ${rules.carry} wood, and a wall costs ${rules.wallWood}. Walls stop everyone, predators too, also between two that touch at a corner: four around you make a shelter. Take one down to get out.` : "";
+  $("building").textContent = !rules.wallWood ? "" : `You carry up to ${rules.carry} wood, and a wall costs ${rules.wallWood}. Walls stop everyone, predators too, also between two that touch at a corner: four around you make a shelter.` +
+    (rules.doorWood ? ` A door costs ${rules.doorWood}: people walk through it and animals don't, so make one side of your shelter a door. Standing in the doorway, you can still be bitten.` : " Take one down to get out.");
   $("nights").textContent = rules.night.Cycle ? `By day, only hungry ones hunt you, and only if they see you within ${rules.sense} cells: trees and walls hide you. At night they all do, and they smell you from ${rules.night.PredatorSense} cells, even through walls. Be walled in before dark.` : "";
   $("time").style.display = rules.night.Cycle ? "" : "none";
   $("healing").textContent = rules.healAt ? `Hearts come back while your stomach is at least ${percent(rules.healAt)} full.` : "";
@@ -302,7 +309,7 @@ function onTick(t) {
   for (const s of t.structures || []) {
     const was = structures.get(s.id);
     if (was && s.wood < was.wood) chops.set(s.id, now);
-    else if (!was && !t.full && s.kind === STRUCTURE_WALL) raised.set(s.id, now);
+    else if (!was && !t.full && s.kind !== STRUCTURE_TREE) raised.set(s.id, now);
     structures.set(s.id, s);
   }
   for (const c of t.creatures) {
@@ -352,6 +359,8 @@ const PLAIN = {
   "a creature is in the cell": "something is standing there",
   "the cell already holds a structure": "something was built there first",
   "not enough wood": "you don't have enough wood",
+  "this world has no doors": "doors can't be built here",
+  "only walls and doors can be built": "only walls and doors can be built",
   "destination is not adjacent": "you can only move one cell",
 };
 function onYou(y) {
@@ -387,7 +396,9 @@ function passTime(tick) {
   const was = partOfDay, at = phaseOf(tick);
   partOfDay = at >= nightStart() ? "night" : at >= nightStart() - DUSK ? "dusk" : "day";
   if (partOfDay === was) return;
-  if (partOfDay === "dusk") note(`It is getting dark. Get ${4 * rules.wallWood} wood and wall yourself in.`, true);
+  if (partOfDay === "dusk") note(rules.doorWood
+    ? `It is getting dark. Get ${3 * rules.wallWood + rules.doorWood} wood for three walls and a door, and shut yourself in.`
+    : `It is getting dark. Get ${4 * rules.wallWood} wood and wall yourself in.`, true);
   if (partOfDay === "night") {
     outAt = was ? me.creature : 0;
     note("Night. Every predator is hunting, and they can smell you.", true);
@@ -426,7 +437,7 @@ function afterYou(c, mine) {
   return !!c.hunting && far <= rules.sense && (!rules.night.Cycle || sees(c, mine));
 }
 function sees(a, b) {
-  const filled = filledCells(), steps = Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y));
+  const filled = filledCells(true), steps = Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y));
   const along = (d, i) => Math.sign(d) * Math.floor((2 * Math.abs(d) * i + steps) / (2 * steps));
   let last = a;
   for (let i = 1; i <= steps; i++) {
@@ -567,7 +578,7 @@ function nextUse(c) {
   if (food && !(plants.has(food.id) && heldDirection().some(Boolean))) return food;
   if (!rules.wallWood || (c.wood || 0) >= rules.carry) return null;
   const filled = filledCells();
-  return [...structures.values()].filter((s) => s.kind !== STRUCTURE_WALL && Math.abs(s.x - c.x) <= 1 && Math.abs(s.y - c.y) <= 1 && !cornerClosed(c, s.x, s.y, filled))
+  return [...structures.values()].filter((s) => s.kind === STRUCTURE_TREE && Math.abs(s.x - c.x) <= 1 && Math.abs(s.y - c.y) <= 1 && !cornerClosed(c, s.x, s.y, filled))
     .sort((a, b) => a.y - b.y || a.x - b.x)[0] || null;
 }
 
@@ -586,9 +597,10 @@ function drawHearts(health) {
 // ---------- Actions ----------
 const myCreature = () => (me.creature ? creatures.get(me.creature) : null);
 // Trees and walls fill their cell, and two of them beside a diagonal close it:
-// the engine's corner rule (internal/sim/structures.go).
-function filledCells() {
-  const cells = new Set([...structures.values()].map((s) => s.x + "," + s.y));
+// the engine's corner rule (internal/sim/structures.go). Doors let people
+// through, so for you they are open; for a predator's eyes, all is filled.
+function filledCells(all) {
+  const cells = new Set([...structures.values()].filter((s) => all || s.kind !== STRUCTURE_DOOR).map((s) => s.x + "," + s.y));
   return (x, y) => cells.has(x + "," + y);
 }
 const cornerClosed = (a, x, y, filled) => a.x !== x && a.y !== y && filled(a.x, y) && filled(x, a.y);
@@ -604,7 +616,8 @@ function send(input) {
 // What your hands are doing. The server is told when that changes, and each
 // tick it acts for as long as they are held (internal/game/hold.go).
 const held = [];                // movement keys, in the order they went down
-let working = null;             // what is pressed: {kind: "gather" or "build", x, y} or {kind: "eat", target}
+let working = null;             // what is pressed: {kind: "gather", "build" or "door", x, y} or {kind: "eat", target}
+let buildDoors = false;         // whether pressing on empty ground builds a door instead of a wall
 let using = false, seq = Date.now(), sentHold = "0,0,false,";
 const DIRS = {
   ArrowUp: [0, -1], w: [0, -1], ArrowDown: [0, 1], s: [0, 1],
@@ -632,7 +645,7 @@ let firstStep = null;           // a step we set off on before its tick: {x, y, 
 function nextStep(c, dx, dy) {
   const filled = filledCells();
   const taken = new Set([...creatures.values()].map((o) => o.x + "," + o.y));
-  const tree = (x, y) => [...structures.values()].some((s) => s.x === x && s.y === y && s.kind !== STRUCTURE_WALL);
+  const tree = (x, y) => [...structures.values()].some((s) => s.x === x && s.y === y && s.kind === STRUCTURE_TREE);
   const at = (dx, dy) => ({ x: c.x + dx, y: c.y + dy });
   const ahead = at(dx, dy), ways = [ahead];
   if (dx && dy) ways.push(at(dx, 0), at(0, dy));
@@ -664,7 +677,7 @@ function startStep(dx, dy) {
 function explainUse() {
   const c = myCreature();
   if (!c || heldDirection().some(Boolean) || nextUse(c)) return;
-  const tree = [...structures.values()].some((s) => s.kind !== STRUCTURE_WALL && Math.abs(s.x - c.x) <= 1 && Math.abs(s.y - c.y) <= 1);
+  const tree = [...structures.values()].some((s) => s.kind === STRUCTURE_TREE && Math.abs(s.x - c.x) <= 1 && Math.abs(s.y - c.y) <= 1);
   if (tree) note("Your arms are full: build something.", true);
   else note(c.energy >= rules.full ? "You are full." : "Nothing to eat or chop within reach.", true);
 }
@@ -673,6 +686,7 @@ const keyOf = (ev) => (ev.key.length === 1 ? ev.key.toLowerCase() : ev.key);
 window.addEventListener("keydown", (ev) => {
   if (ev.metaKey || ev.ctrlKey || ev.altKey) return;
   const key = keyOf(ev);
+  if (key === "e") { ev.preventDefault(); if (!ev.repeat) switchBuilding(); return; }
   if (!DIRS[key] && key !== " ") return;
   ev.preventDefault();
   if (ev.repeat) return;
@@ -687,6 +701,14 @@ window.addEventListener("keyup", (ev) => {
   sendHold();
 });
 window.addEventListener("blur", () => { held.length = 0; using = false; working = null; sendHold(); });
+
+// E switches what pressing on empty ground builds.
+function switchBuilding() {
+  if (!rules.doorWood) { note("Doors can't be built in this world.", true); return; }
+  buildDoors = !buildDoors;
+  note(buildDoors ? `Now building doors, for ${rules.doorWood} wood: people walk through them, animals don't.` : "Now building walls.");
+  updatePanel();
+}
 
 // ---------- The mouse ----------
 // Pressing on prey or a plant eats it, on a tree or wall takes wood, and on an
@@ -726,7 +748,7 @@ function pressFor(c, right) {
   if (structureAt(at.x, at.y)) return { kind: "gather", ...at };
   // With no room for a bite, a plant is no reason not to build.
   const plant = !right && c.energy + rules.bite <= rules.full && [...plants.values()].find((p) => p.x === at.x && p.y === at.y);
-  return plant ? { kind: "eat", target: plant.id } : { kind: "build", ...at };
+  return plant ? { kind: "eat", target: plant.id } : { kind: buildDoors ? "door" : "build", ...at };
 }
 
 // Why you cannot do that, or "" if you can.
@@ -748,8 +770,10 @@ function workTrouble(c, kind, x, y) {
   if (Math.abs(x - c.x) > 1 || Math.abs(y - c.y) > 1) return "Too far: you only reach the cells next to you.";
   if (cornerClosed(c, x, y, filledCells())) return "You can't reach through that corner.";
   const wood = c.wood || 0, s = structureAt(x, y);
-  if (kind === "gather") return s && s.kind !== STRUCTURE_WALL && wood >= rules.carry ? "Your arms are full: build something." : "";
-  if (wood < rules.wallWood) return `A wall costs ${rules.wallWood} wood, and you have ${wood}. Take some from a tree.`;
+  if (kind === "gather") return s && s.kind === STRUCTURE_TREE && wood >= rules.carry ? "Your arms are full: build something." : "";
+  const [what, cost] = kind === "door" ? ["door", rules.doorWood] : ["wall", rules.wallWood];
+  if (!cost) return "Doors can't be built in this world.";
+  if (wood < cost) return `A ${what} costs ${cost} wood, and you have ${wood}. Take some from a tree.`;
   if ([...creatures.values()].some((o) => o.x === x && o.y === y)) return "Something is standing there.";
   return "";
 }
@@ -959,9 +983,9 @@ function drawWorkCursor(mine, now) {
   const far = Math.max(Math.abs(p.x - mine.x), Math.abs(p.y - mine.y));
   if (!creatures.has(press.target) && (far > 1 || (press.kind !== "eat" && far === 0))) return;
   const ok = !pressTrouble(mine, press), x = p.x * cell, y = p.y * cell;
-  if (press.kind === "build" && ok) {
+  if ((press.kind === "build" || press.kind === "door") && ok) {
     gctx.globalAlpha = 0.5;
-    gctx.drawImage(SPR.wall, x, y, cell, cell);
+    gctx.drawImage(press.kind === "door" ? SPR.door : SPR.wall, x, y, cell, cell);
     gctx.globalAlpha = 1;
   }
   gctx.strokeStyle = ok ? "#f0c890" : creatures.has(press.target) ? "rgba(255,255,255,.45)" : "rgba(216,65,58,.8)";
@@ -1051,17 +1075,19 @@ function draw(now, dt) {
   }
 
   // Lower rows in front, so a creature walking up passes behind the one below.
+  // In a row, structures go first, so a person in a doorway stands in front
+  // of the door.
   const drawn = [
     ...[...creatures.values()].map((c) => ({ c, p: drawnAt(c, now) })),
     ...[...structures.values()].map((s) => ({ c: s, s, p: s })),
-  ].sort((a, b) => a.p.y - b.p.y || a.c.id - b.c.id);
+  ].sort((a, b) => a.p.y - b.p.y || !!b.s - !!a.s || a.c.id - b.c.id);
   const eyes = [], alerts = [];
   for (const { c, s, p } of drawn) {
     if (s) {
       // They fill the cell, so they are drawn edge to edge.
       // A tree shrinks as its wood goes, and both shake when some is taken.
       const chop = (now - (chops.get(s.id) ?? -1e9)) / CHOP_MS, up = (now - (raised.get(s.id) ?? -1e9)) / RAISE_MS;
-      const left = s.kind !== STRUCTURE_WALL && rules.treeWood ? 0.6 + 0.4 * Math.min(1, s.wood / rules.treeWood) : 1;
+      const left = s.kind === STRUCTURE_TREE && rules.treeWood ? 0.6 + 0.4 * Math.min(1, s.wood / rules.treeWood) : 1;
       const w = cell * left, h = w * (up < 1 ? 0.3 + 0.7 * up : 1);
       const dx = chop < 1 && !calm.matches ? Math.sin(chop * Math.PI * 4) * (1 - chop) * cell * 0.09 : 0;
       gctx.drawImage(structureSprite(s), s.x * cell + (cell - w) / 2 + dx, (s.y + 1) * cell - h, w, h);
@@ -1162,6 +1188,7 @@ function updatePanel() {
     const wood = c.wood || 0, walls = rules.wallWood ? Math.floor(wood / rules.wallWood) : 0;
     $("wood").textContent = `${wood} of ${rules.carry} wood` + (walls ? `, enough for ${walls} wall${walls > 1 ? "s" : ""}` : "");
     $("woodBar").firstElementChild.style.width = (100 * wood) / (rules.carry || 1) + "%";
+    $("builds").textContent = rules.doorWood ? `Building ${buildDoors ? `doors (${rules.doorWood} wood)` : `walls (${rules.wallWood} wood)`} · E switches` : "";
     $("where").textContent = `at (${c.x}, ${c.y})`;
     banner("");
   } else {

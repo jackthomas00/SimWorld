@@ -60,6 +60,7 @@ type playRules struct {
 	Strike   int32 `json:"strike"`   // how far a person reaches prey, in cells
 	Carry    int64 `json:"carry"`    // the most wood a person holds
 	WallWood int64 `json:"wallWood"` // what a wall costs and holds; 0 when there is no building
+	DoorWood int64 `json:"doorWood"` // what a door costs and holds; 0 when there are no doors
 	TreeWood int64 `json:"treeWood"` // what a new tree holds
 	// Night is when predators sense you from farther away, and hunt you even
 	// when they are fed. Its zero value is a world without nights.
@@ -97,6 +98,7 @@ func newPlayRules(rules sim.Rules, behavior sim.BehaviorRules) playRules {
 		Strike:   max(1, rules.Feeding.PersonStrike),
 		Carry:    work.Carry,
 		WallWood: work.WallWood,
+		DoorWood: work.DoorWood,
 		TreeWood: rules.Trees.Wood,
 		Health:   rules.People.Health,
 		HealAt:   healAt,

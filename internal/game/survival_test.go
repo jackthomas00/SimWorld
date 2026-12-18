@@ -207,7 +207,7 @@ func TestSurvival(t *testing.T) {
 							in.Gather = append(in.Gather, sim.PlayerGather{Player: id, Intent: sim.GatherIntent{ActorID: me.ID, TargetID: ses.gather.Target}})
 						}
 						if ses.build != nil {
-							in.Build = append(in.Build, sim.PlayerBuild{Player: id, Intent: sim.BuildIntent{ActorID: me.ID, To: *ses.build}})
+							in.Build = append(in.Build, sim.PlayerBuild{Player: id, Intent: ses.build.intent(me.ID)})
 						}
 						if ses.feed != nil {
 							in.Feed = append(in.Feed, sim.PlayerFeed{Player: id, Intent: sim.FeedIntent{ActorID: me.ID, TargetID: ses.feed.Target, Amount: ses.feed.Amount}})

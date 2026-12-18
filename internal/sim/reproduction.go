@@ -271,7 +271,7 @@ func validateReproductionIntent(
 	if _, occupied := occupancy[intent.To]; occupied || structures.filled(intent.To) {
 		return ReproductionRejectedOccupied
 	}
-	if structures.cornerBlocked(parent.Position, intent.To) {
+	if structures.cornerBlocked(parent.Kind, parent.Position, intent.To) {
 		return ReproductionRejectedCorner
 	}
 	return ReproductionAccepted

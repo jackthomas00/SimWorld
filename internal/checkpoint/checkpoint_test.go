@@ -142,8 +142,14 @@ func TestEncodePreservesStructures(t *testing.T) {
 	config := sim.WorldConfig{Width: 8, Height: 8, RegionWidth: 8, RegionHeight: 8}
 	// Only reproduction, whose rules must be valid: nothing keeps plants off
 	// structures yet.
-	w := sim.NewWorld("built", config, sim.WithRules(sim.Rules{Reproduction: sim.DefaultRules().Reproduction}))
+	w := sim.NewWorld("built", config, sim.WithRules(sim.Rules{
+		Reproduction: sim.DefaultRules().Reproduction,
+		Work:         sim.WorkRules{Gather: 1, Carry: 10, WallWood: 2, DoorWood: 3},
+	}))
 	w.AddCreature(sim.Creature{Kind: sim.KindHerbivore, Position: sim.Position{X: 1, Y: 1}, Energy: 5, Health: 1, Wood: 3})
+	// A person in a doorway, the one structure a creature may share.
+	w.AddCreature(sim.Creature{Kind: sim.KindPerson, Controller: 1, Position: sim.Position{X: 3, Y: 3}, Energy: 5, Health: 1})
+	w.AddStructure(sim.Structure{ID: 7, Kind: sim.StructureDoor, Position: sim.Position{X: 3, Y: 3}, Wood: 3})
 	w.AddPlant(sim.Plant{Position: sim.Position{X: 6, Y: 6}, Energy: 5, Health: 1})
 	w.AddStructure(sim.Structure{ID: 9, Kind: sim.StructureWall, Position: sim.Position{X: 2, Y: 1}, Wood: 2, Version: 4})
 	w.AddStructure(sim.Structure{ID: 5, Kind: sim.StructureTree, Position: sim.Position{X: 4, Y: 4}, Wood: 10})
@@ -160,6 +166,9 @@ func TestEncodePreservesStructures(t *testing.T) {
 	}
 	if !reflect.DeepEqual(got.State, want.State) {
 		t.Fatalf("state changed across encoding:\n got %+v\nwant %+v", got.State, want.State)
+	}
+	if got.Rules.Work != want.Rules.Work {
+		t.Fatalf("work rules changed across encoding: %+v, want %+v", got.Rules.Work, want.Rules.Work)
 	}
 	restored, err := sim.Restore(got)
 	if err != nil {

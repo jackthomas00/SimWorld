@@ -313,7 +313,7 @@ func generateRegion(config WorldConfig, rules BehaviorRules, in RegionInput) (In
 	}
 
 	for _, st := range in.Structures {
-		if id := b.creatureAt[b.cell(st.Position)]; id != 0 {
+		if id := b.creatureAt[b.cell(st.Position)]; id != 0 && !passes(b.creatureKind[b.cell(st.Position)], st.Kind) {
 			return Intents{}, fmt.Errorf("region %d: creature %d is inside structure %d at %+v", r.ID, id, st.ID, st.Position)
 		}
 	}

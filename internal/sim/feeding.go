@@ -201,7 +201,7 @@ func validateFeedIntent(state *WorldState, structures structureCells, intent Fee
 		if !withinReach(actor.Position, plant.Position) {
 			return FeedRejectedOutOfReach
 		}
-		if structures.cornerBlocked(actor.Position, plant.Position) {
+		if structures.cornerBlocked(actor.Kind, actor.Position, plant.Position) {
 			return FeedRejectedCorner
 		}
 		if intent.Amount <= 0 {
@@ -226,7 +226,7 @@ func validateFeedIntent(state *WorldState, structures structureCells, intent Fee
 			return FeedRejectedCorner
 		case !far && !withinReach(actor.Position, prey.Position):
 			return FeedRejectedOutOfReach
-		case !far && structures.cornerBlocked(actor.Position, prey.Position):
+		case !far && structures.cornerBlocked(actor.Kind, actor.Position, prey.Position):
 			return FeedRejectedCorner
 		}
 		if !prey.IsAlive() {
@@ -314,15 +314,17 @@ func checkEnergyHeadroom(actor Creature, gained, cost int64) error {
 }
 
 // clearStrike reports whether a person at a can strike at b, two cells away:
-// whether some cell between them holds no structure and connects to both.
-// Between means inside the rectangle the two span, so a strike never goes
-// around a wall. Creatures do not block it.
+// whether some cell between them holds nothing that blocks a person, and
+// connects to both. Between means inside the rectangle the two span, so a
+// strike never goes around a wall. Creatures do not block it, and doors do
+// not either.
 func clearStrike(a, b Position, structures structureCells) bool {
 	for y := min(a.Y, b.Y); y <= max(a.Y, b.Y); y++ {
 		for x := min(a.X, b.X); x <= max(a.X, b.X); x++ {
 			mid := Position{X: x, Y: y}
 			if mid != a && mid != b && withinReach(a, mid) && withinReach(mid, b) &&
-				!structures.filled(mid) && !structures.cornerBlocked(a, mid) && !structures.cornerBlocked(mid, b) {
+				!structures.blocks(KindPerson, mid) &&
+				!structures.cornerBlocked(KindPerson, a, mid) && !structures.cornerBlocked(KindPerson, mid, b) {
 				return true
 			}
 		}

@@ -31,12 +31,12 @@ type holdRequest struct {
 }
 
 // pressRequest asks to eat something, to take wood from what stands in a cell,
-// or to build a wall there. The client says which when the button goes down,
+// or to build a wall or a door there. The client says which when the button goes down,
 // and it stays that way: a server that judged by what is in the cell would
 // build a wall where a felled tree stood, and take down each wall it had just
 // built. Food is named by ID instead of by cell, because prey moves.
 type pressRequest struct {
-	Kind   string       `json:"kind"` // pressGather, pressBuild or pressEat
+	Kind   string       `json:"kind"` // pressGather, pressBuild, pressDoor or pressEat
 	X      int32        `json:"x"`
 	Y      int32        `json:"y"`
 	Target sim.EntityID `json:"target"` // what to eat; unused otherwise
@@ -44,15 +44,16 @@ type pressRequest struct {
 
 const (
 	pressGather = "gather"
-	pressBuild  = "build"
+	pressBuild  = "build" // a wall
+	pressDoor   = "door"
 	pressEat    = "eat"
 )
 
 func (h holdRequest) validate() error {
 	if p := h.Press; p != nil {
 		switch {
-		case p.Kind != pressGather && p.Kind != pressBuild && p.Kind != pressEat:
-			return errors.New("hold: press kind must be gather, build or eat")
+		case p.Kind != pressGather && p.Kind != pressBuild && p.Kind != pressDoor && p.Kind != pressEat:
+			return errors.New("hold: press kind must be gather, build, door or eat")
 		case p.Kind == pressEat && p.Target == 0:
 			return errors.New("hold: eating needs a target")
 		}
@@ -139,10 +140,17 @@ func (g ground) tree(p sim.Position) bool {
 	return ok && st.Kind == sim.StructureTree
 }
 
-// cornerClosed is the engine's corner rule.
+// blocked reports whether what stands in p keeps a person out: anything but a
+// door.
+func (g ground) blocked(p sim.Position) bool {
+	st, ok := g.structure(p)
+	return ok && st.Kind != sim.StructureDoor
+}
+
+// cornerClosed is the engine's corner rule, for a person.
 func (g ground) cornerClosed(a, b sim.Position) bool {
 	return a.X != b.X && a.Y != b.Y &&
-		g.has(sim.Position{X: a.X, Y: b.Y}, viewStructure) && g.has(sim.Position{X: b.X, Y: a.Y}, viewStructure)
+		g.blocked(sim.Position{X: a.X, Y: b.Y}) && g.blocked(sim.Position{X: b.X, Y: a.Y})
 }
 
 // step picks the cell to move to when walking from a in a direction, or
@@ -150,7 +158,7 @@ func (g ground) cornerClosed(a, b sim.Position) bool {
 // that walking does not stop at every animal and tree:
 //   - a blocked diagonal becomes whichever straight step is open;
 //   - a straight step into a creature or tree becomes a diagonal past it. A
-//     wall is there to stop people, so it does.
+//     wall is there to stop people, so it does. A door lets them through.
 //
 // With no way around, it still tries a cell that only a creature holds,
 // since the creature may leave it this tick.
@@ -176,7 +184,7 @@ func (g ground) step(a sim.Position, dx, dy int32) (sim.Position, bool) {
 	}
 	for _, creaturesToo := range []bool{false, true} {
 		for _, p := range ways {
-			if p.InBounds(g.view.width, g.view.height) && !g.has(p, viewStructure) && !g.cornerClosed(a, p) &&
+			if p.InBounds(g.view.width, g.view.height) && !g.blocked(p) && !g.cornerClosed(a, p) &&
 				(creaturesToo || !g.has(p, viewCreature)) {
 				return p, true
 			}
@@ -192,8 +200,8 @@ func (g ground) plant(id sim.EntityID) bool {
 }
 
 // reaches reports whether a person at a can strike prey at b: next to them, or
-// two cells away where the world's rules allow it and no structure is in
-// between. It is the engine's rule (clearStrike in internal/sim/feeding.go).
+// two cells away where the world's rules allow it and nothing but a door is
+// in between. It is the engine's rule (clearStrike in internal/sim/feeding.go).
 func (g ground) reaches(a, b sim.Position) bool {
 	if near(a, b, 1) {
 		return !g.cornerClosed(a, b)
@@ -205,7 +213,7 @@ func (g ground) reaches(a, b sim.Position) bool {
 		for x := min(a.X, b.X); x <= max(a.X, b.X); x++ {
 			mid := sim.Position{X: x, Y: y}
 			if mid != a && mid != b && near(a, mid, 1) && near(mid, b, 1) &&
-				!g.has(mid, viewStructure) && !g.cornerClosed(a, mid) && !g.cornerClosed(mid, b) {
+				!g.blocked(mid) && !g.cornerClosed(a, mid) && !g.cornerClosed(mid, b) {
 				return true
 			}
 		}
@@ -291,20 +299,23 @@ func (g ground) structure(p sim.Position) (sim.Structure, bool) {
 }
 
 // work turns a press on a cell into a gather or a build for a person who
-// will stand at p with the given wood. It returns neither when there is
+// will stand at p with the given wood. Walls and doors come down with full
+// arms; trees need room for their wood. It returns neither when there is
 // nothing to do there, or not any more: a press goes on after the tree is
 // gone and the wall stands. The client says why when the button goes down.
-func (g ground) work(p sim.Position, wood int64, w pressRequest) (*gatherRequest, *sim.Position) {
+func (g ground) work(p sim.Position, wood int64, w pressRequest) (*gatherRequest, *buildRequest) {
 	to := sim.Position{X: w.X, Y: w.Y}
 	if to == p || !near(p, to, 1) || !to.InBounds(g.view.width, g.view.height) || g.cornerClosed(p, to) {
 		return nil, nil
 	}
 	st, filled := g.structure(to)
 	switch {
-	case w.Kind == pressGather && filled && (st.Kind == sim.StructureWall || wood < g.rules.Carry):
+	case w.Kind == pressGather && filled && (st.Kind != sim.StructureTree || wood < g.rules.Carry):
 		return &gatherRequest{Target: st.ID}, nil
 	case w.Kind == pressBuild && !filled && wood >= g.rules.WallWood:
-		return nil, &to
+		return nil, &buildRequest{X: to.X, Y: to.Y}
+	case w.Kind == pressDoor && !filled && g.rules.DoorWood > 0 && wood >= g.rules.DoorWood:
+		return nil, &buildRequest{X: to.X, Y: to.Y, Door: true}
 	}
 	return nil, nil
 }

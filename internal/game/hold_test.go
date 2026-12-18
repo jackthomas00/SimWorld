@@ -31,7 +31,7 @@ func groundWith(creatures map[sim.Position]sim.EntityKind, structures map[sim.Po
 func TestStepGoesAroundThings(t *testing.T) {
 	type creatures = map[sim.Position]sim.EntityKind
 	type structures = map[sim.Position]sim.StructureKind
-	const sheep, tree, wall = sim.KindHerbivore, sim.StructureTree, sim.StructureWall
+	const sheep, tree, wall, door = sim.KindHerbivore, sim.StructureTree, sim.StructureWall, sim.StructureDoor
 	me := at(5, 5)
 	for name, tt := range map[string]struct {
 		c      creatures
@@ -48,6 +48,8 @@ func TestStepGoesAroundThings(t *testing.T) {
 		"not past a wall":           {nil, structures{at(6, 5): wall}, 1, 0, me},
 		"along a wall":              {nil, structures{at(6, 4): wall, at(6, 5): wall}, 1, -1, at(5, 4)},
 		"not through a corner":      {nil, structures{at(6, 5): wall, at(5, 4): wall}, 1, -1, me},
+		"into a door":               {nil, structures{at(6, 5): door}, 1, 0, at(6, 5)},
+		"past a door and a wall":    {nil, structures{at(6, 5): door, at(5, 4): wall}, 1, -1, at(6, 4)},
 		"hoping a creature leaves":  {creatures{at(6, 4): sheep, at(6, 5): sheep, at(6, 6): sheep}, nil, 1, 0, at(6, 5)},
 		"tree with no way round it": {creatures{at(6, 4): sheep, at(6, 6): sheep}, structures{at(6, 5): tree}, 1, 0, at(6, 4)},
 	} {
@@ -217,9 +219,14 @@ func TestWorkKeepsToWhatWasPressed(t *testing.T) {
 		"too far":                   {nil, 10, pressBuild, at(7, 5), false, false},
 		"past a closed corner":      {structures{next: sim.StructureWall, at(5, 6): sim.StructureWall}, 10, pressBuild, at(6, 6), false, false},
 		"past one half of a corner": {structures{next: sim.StructureWall}, 10, pressBuild, at(6, 6), false, true},
+		"door":                      {nil, 3, pressDoor, next, false, true},
+		"too little for a door":     {nil, 2, pressDoor, next, false, false},
+		"door stands":               {structures{next: sim.StructureDoor}, 10, pressDoor, next, false, false},
+		"door with full arms":       {structures{next: sim.StructureDoor}, 10, pressGather, next, true, false},
+		"past a door and a wall":    {structures{next: sim.StructureDoor, at(5, 6): sim.StructureWall}, 10, pressBuild, at(6, 6), false, true},
 	} {
 		gather, build := groundWith(nil, tt.s, nil).work(me, tt.wood, pressRequest{Kind: tt.kind, X: tt.at.X, Y: tt.at.Y})
-		if (gather != nil) != tt.gather || (build != nil) != tt.build || build != nil && *build != tt.at {
+		if (gather != nil) != tt.gather || (build != nil) != tt.build || build != nil && (build.X != tt.at.X || build.Y != tt.at.Y) {
 			t.Errorf("%s: gather %v, build %v", name, gather, build)
 		}
 	}
@@ -253,7 +260,7 @@ func TestQuickClicksAllCount(t *testing.T) {
 	for range 4 {
 		ses.gather, ses.build = nil, nil
 		if g.act(ses); ses.build != nil {
-			got = append(got, *ses.build)
+			got = append(got, sim.Position{X: ses.build.X, Y: ses.build.Y})
 		}
 	}
 	if !slices.Equal(got, []sim.Position{at(6, 5), at(5, 6)}) {

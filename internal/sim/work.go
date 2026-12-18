@@ -6,23 +6,37 @@ import (
 	"slices"
 )
 
-// Work is what people do with wood: take it from trees and walls, and build
-// walls with it. It has its own phase, after reproduction. Only players ask
+// Work is what people do with wood: take it from trees, walls and doors, and
+// build walls and doors with it. It has its own phase, after reproduction. Only players ask
 // for it, so it is not part of Intents, which generators and distributed
 // workers produce.
 
 // GatherIntent asks the actor to take wood from a structure next to them.
-// Taking the last of it removes the structure, so this is also how walls come
-// down.
+// Taking the last of it removes the structure, so this is also how walls and
+// doors come down.
 type GatherIntent struct {
 	ActorID  EntityID `json:"actor"`
 	TargetID EntityID `json:"target"`
 }
 
-// BuildIntent asks the actor to build a wall on a cell next to them.
+// BuildIntent asks the actor to build a wall or a door on a cell next to them.
 type BuildIntent struct {
 	ActorID EntityID `json:"actor"`
 	To      Position `json:"to"`
+	// Kind is StructureWall or StructureDoor. Zero means a wall.
+	Kind StructureKind `json:"kind,omitempty"`
+}
+
+// built is the kind of structure the intent asks for, or zero when it asks for
+// something that cannot be built.
+func (i BuildIntent) built() StructureKind {
+	switch i.Kind {
+	case 0, StructureWall:
+		return StructureWall
+	case StructureDoor:
+		return StructureDoor
+	}
+	return 0
 }
 
 // WorkRules configure the work phase. The zero value disables it.
@@ -37,6 +51,10 @@ type WorkRules struct {
 	// WallWood is what a wall costs, and the wood it then holds. It must be
 	// positive.
 	WallWood int64
+	// DoorWood is what a door costs, and the wood it then holds. Zero means
+	// doors cannot be built. It must be non-negative and, when positive, at
+	// most Carry.
+	DoorWood int64
 }
 
 func (r WorkRules) validate() error {
@@ -51,6 +69,12 @@ func (r WorkRules) validate() error {
 	}
 	if r.Carry < r.WallWood {
 		return fmt.Errorf("wood carried (%d) must be at least what a wall costs (%d)", r.Carry, r.WallWood)
+	}
+	if r.DoorWood < 0 {
+		return fmt.Errorf("door wood must be non-negative: %d", r.DoorWood)
+	}
+	if r.Carry < r.DoorWood {
+		return fmt.Errorf("wood carried (%d) must be at least what a door costs (%d)", r.Carry, r.DoorWood)
 	}
 	return nil
 }
@@ -73,7 +97,21 @@ const (
 	WorkRejectedOccupied
 	WorkRejectedStructure
 	WorkRejectedNotEnoughWood
+	WorkRejectedUnknownKind
+	WorkRejectedNoDoors
 )
+
+// cost is what a structure of the given kind costs to build, or zero when it
+// cannot be built.
+func (r WorkRules) cost(kind StructureKind) int64 {
+	switch kind {
+	case StructureWall:
+		return r.WallWood
+	case StructureDoor:
+		return r.DoorWood
+	}
+	return 0
+}
 
 func (r WorkRejection) String() string {
 	switch r {
@@ -105,6 +143,10 @@ func (r WorkRejection) String() string {
 		return "the cell already holds a structure"
 	case WorkRejectedNotEnoughWood:
 		return "not enough wood"
+	case WorkRejectedUnknownKind:
+		return "only walls and doors can be built"
+	case WorkRejectedNoDoors:
+		return "this world has no doors"
 	default:
 		return fmt.Sprintf("WorkRejection(%d)", uint8(r))
 	}
@@ -235,22 +277,23 @@ func resolveWork(config WorldConfig, state *WorldState, work workIntents, rules 
 			}
 
 		default:
-			to := a.build.To
-			if o.Result = validateBuild(config, structures, occupancy, actor, to, rules); o.Result != WorkAccepted {
+			to, kind := a.build.To, a.build.built()
+			if o.Result = validateBuild(config, structures, occupancy, actor, *a.build, rules); o.Result != WorkAccepted {
 				break
 			}
 			if err := checkIDAllocation(state, 1); err != nil {
-				return WorkResult{}, fmt.Errorf("wall: %w", err)
+				return WorkResult{}, fmt.Errorf("%s: %w", kind, err)
 			}
+			cost := rules.cost(kind)
 			id := state.NextEntity
 			state.NextEntity++
 			if state.Structures == nil {
 				state.Structures = make(map[EntityID]Structure)
 			}
-			state.Structures[id] = Structure{ID: id, Kind: StructureWall, Position: to, Wood: rules.WallWood}
+			state.Structures[id] = Structure{ID: id, Kind: kind, Position: to, Wood: cost}
 			state.StructureIDs = append(state.StructureIDs, id)
-			structures[to] = id
-			actor.Wood -= rules.WallWood
+			structures[to] = kind
+			actor.Wood -= cost
 			actor.Version++
 			state.Creatures[actor.ID] = actor
 			// What grew there is destroyed, and removed with the dead.
@@ -272,7 +315,7 @@ func validateGather(state *WorldState, structures structureCells, actor Creature
 		return WorkRejectedUnknownTarget
 	case !withinReach(actor.Position, target.Position):
 		return WorkRejectedOutOfReach
-	case structures.cornerBlocked(actor.Position, target.Position):
+	case structures.cornerBlocked(actor.Kind, actor.Position, target.Position):
 		return WorkRejectedCorner
 	case target.Kind == StructureTree && actor.Wood >= rules.Carry:
 		// Walls still come down with full hands, or a person carrying all
@@ -287,11 +330,16 @@ func validateBuild(
 	structures structureCells,
 	occupancy map[Position]EntityID,
 	actor Creature,
-	to Position,
+	intent BuildIntent,
 	rules WorkRules,
 ) WorkRejection {
+	to, kind := intent.To, intent.built()
 	_, occupied := occupancy[to]
 	switch {
+	case kind == 0:
+		return WorkRejectedUnknownKind
+	case rules.cost(kind) == 0:
+		return WorkRejectedNoDoors
 	case !to.InBounds(config.Width, config.Height):
 		return WorkRejectedOutOfBounds
 	case !withinReach(actor.Position, to):
@@ -300,9 +348,9 @@ func validateBuild(
 		return WorkRejectedStructure
 	case occupied: // the actor's own cell included
 		return WorkRejectedOccupied
-	case structures.cornerBlocked(actor.Position, to):
+	case structures.cornerBlocked(actor.Kind, actor.Position, to):
 		return WorkRejectedCorner
-	case actor.Wood < rules.WallWood:
+	case actor.Wood < rules.cost(kind):
 		return WorkRejectedNotEnoughWood
 	}
 	return WorkAccepted

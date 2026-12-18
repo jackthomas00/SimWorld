@@ -2,7 +2,7 @@
 
 SimWorld is a deterministic ecosystem simulator in Go (plants, herbivores, predators on a grid). The ecosystem is only the workload. The real goals are atomic ticks, reproducible runs, checkpoints and replay, and eventually a world partitioned across workers that gives the same results as a single process.
 
-There are two tracks: the **engine** (everything above, tracked in the roadmap) and a **game**, an MMO built on the engine to learn real-time multiplayer system design. The game track is planned in [docs/game.md](docs/game.md). G1, the first slice, is built: the engine side (creature controllers, player inputs, an input log with replay), the game server and its browser client. G2, people who gather and build, is in progress; see [docs/g2-plan.md](docs/g2-plan.md). G3, doors, farming, terrain, homes and a beginner village, is proposed in [docs/g3-plan.md](docs/g3-plan.md).
+There are two tracks: the **engine** (everything above, tracked in the roadmap) and a **game**, an MMO built on the engine to learn real-time multiplayer system design. The game track is planned in [docs/game.md](docs/game.md). G1, the first slice, is built: the engine side (creature controllers, player inputs, an input log with replay), the game server and its browser client. G2, people who gather and build, is in progress; see [docs/g2-plan.md](docs/g2-plan.md). G3, doors, farming, terrain, homes and a beginner village, has started: doors are in; see [docs/g3-plan.md](docs/g3-plan.md).
 
 ## Commands
 

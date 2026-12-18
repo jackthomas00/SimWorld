@@ -388,7 +388,7 @@ Building costs nothing measurable. What hearts still add is mostly people who li
 
 Findings from 2026-12-17: survival is easier, which is good, but everything seems to be dying all the time, you need food every 10 seconds, and you have to leave your shelter to get it. Hunting is easy in a crowd and hard elsewhere, and it is hard to press Space while prey is in reach. Switching between mouse and keys is awkward. Above all, eating and building walls is all there is, and that is boring.
 
-The plan from there: slow life down, simplify the controls, and add day and night, so that walls have a purpose (all done, below), then things that make a home worth keeping, such as planting, storage and doors. The next slice, G3, is proposed in [g3-plan.md](g3-plan.md): doors, planting, terrain, rooms with beds, a world that survives restarts, and a beginner village.
+The plan from there: slow life down, simplify the controls, and add day and night, so that walls have a purpose (all done, below), then things that make a home worth keeping, such as planting, storage and doors. The next slice, G3, is planned in [g3-plan.md](g3-plan.md): doors (done, see [Doors](#doors)), planting, terrain, rooms with beds, a world that survives restarts, and a beginner village.
 
 #### A slower life
 
@@ -448,6 +448,16 @@ Nights do not change the animals: herds, predator numbers and lifespans are the 
 - Is a minute behind walls tense or dull? There is nothing to do in there yet.
 - A shelter costs 8 wood, about 3 seconds at a tree. Is that too cheap to care about, or to come back to?
 - Someone who joins, or comes back from death, at night starts in the open without wood, and will probably die again.
+
+### Doors
+
+A door is a wall that lets people through ([g3-plan.md](g3-plan.md), step 1). Animals treat it as a wall, so three walls and a door make a shelter you can leave without taking it apart. It costs 3 wood against a wall's 2, so a shelter with a door still takes one tree.
+
+- **E switches** what a press on empty ground builds, walls or doors, and the panel says which. The press goes to the server as `door` instead of `build` (`pressDoor`), settled when the button goes down like every press.
+- **The doorway is the weak point.** You can stand in a door, and a predator beside it can bite you there. Behind the door, you are as safe as behind a wall, also from diagonals: a door and a wall close a corner for animals but not for you.
+- **Doors hide you** from a predator's eyes by day, as walls do. By night they smell you through them, as through walls.
+- **Doors come down like walls**, with full arms too, and from inside the doorway.
+- **Bots** walk through doors, and one build in three is a door when they have the wood.
 
 ## Later, roughly in order
 

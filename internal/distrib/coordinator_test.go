@@ -501,7 +501,7 @@ func TestDistributedAmongStructuresMatchesSequential(t *testing.T) {
 					continue
 				}
 				if free++; free%4 == 0 {
-					w.AddStructure(sim.Structure{Kind: sim.StructureKind(1 + free/4%2), Position: p, Wood: 2})
+					w.AddStructure(sim.Structure{Kind: sim.StructureKind(1 + free/4%3), Position: p, Wood: 2})
 				}
 			}
 		}

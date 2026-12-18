@@ -2,11 +2,11 @@ package sim
 
 import "fmt"
 
-// structureCells maps each cell that holds a structure to that structure. It
-// answers the two questions every phase asks: whether a cell is filled, and
-// whether one cell can be reached from a neighbor. A nil map is a world
-// without structures.
-type structureCells map[Position]EntityID
+// structureCells maps each cell that holds a structure to that structure's
+// kind. It answers the questions every phase asks: whether a cell is filled,
+// whether it blocks a given creature, and whether one cell can be reached
+// from a neighbor. A nil map is a world without structures.
+type structureCells map[Position]StructureKind
 
 func newStructureCells(state *WorldState) structureCells {
 	if len(state.StructureIDs) == 0 {
@@ -14,26 +14,44 @@ func newStructureCells(state *WorldState) structureCells {
 	}
 	cells := make(structureCells, len(state.StructureIDs))
 	for _, id := range state.StructureIDs {
-		cells[state.Structures[id].Position] = id
+		st := state.Structures[id]
+		cells[st.Position] = st.Kind
 	}
 	return cells
 }
 
-// filled reports whether p holds a structure.
+// filled reports whether p holds a structure of any kind. Nothing is placed
+// or built in a filled cell.
 func (s structureCells) filled(p Position) bool {
 	_, ok := s[p]
 	return ok
 }
 
-// cornerBlocked reports whether structures close the corner between a and b.
-func (s structureCells) cornerBlocked(a, b Position) bool {
-	return len(s) > 0 && cornerBlocked(a, b, s.filled)
+// blocks reports whether p's structure keeps a creature of the given kind
+// out: every structure does, except a door, which lets people through.
+func (s structureCells) blocks(kind EntityKind, p Position) bool {
+	st, ok := s[p]
+	return ok && !passes(kind, st)
+}
+
+// cornerBlocked reports whether structures close the corner between a and b
+// for a creature of the given kind.
+func (s structureCells) cornerBlocked(kind EntityKind, a, b Position) bool {
+	return len(s) > 0 && cornerBlocked(a, b, func(p Position) bool { return s.blocks(kind, p) })
+}
+
+// passes reports whether a creature of the given kind may stand in, step
+// through and reach across a structure of kind st: only people, and only
+// through doors.
+func passes(kind EntityKind, st StructureKind) bool {
+	return st == StructureDoor && kind == KindPerson
 }
 
 // cornerBlocked is the corner rule: b, diagonally next to a, cannot be
 // reached from it when both cells beside the diagonal are filled. Without it,
 // walls that touch only at a corner would leak. It is false for cells that
-// are not diagonal neighbors.
+// are not diagonal neighbors. What counts as filled depends on who moves: a
+// door is filled for animals and open for people.
 //
 // Every action that reaches a neighboring cell uses this one function, in the
 // phases and in the intent generator.

@@ -20,24 +20,27 @@ These rules define the initial single-process implementation. Distributed execut
 
 ### Structures and wood
 
-A structure fills a whole cell. It is a tree or a wall, has an entity ID, and holds a positive amount of wood. A creature carries a non-negative amount of wood.
+A structure fills a whole cell. It is a tree, a wall or a door, has an entity ID, and holds a positive amount of wood. A creature carries a non-negative amount of wood.
 
 - Structures are stored in their own ID slice and map, like creatures and plants, and share the world's entity IDs.
-- At commit, no two structures share a cell, and no living creature or living plant is in a structure's cell.
+- At commit, no two structures share a cell, and no living creature or living plant is in a structure's cell, with one exception: a door's cell may hold one living person.
+
+**Doors** are walls that let people through. For a person, a door is an empty cell: they may step into it and stand in it, step diagonally past it, and reach or strike across it. For every animal, a door is a wall. So a person standing in a doorway can be bitten from outside, and one behind the door cannot. Nothing is placed, born, grown or built in a door's cell, whoever moves.
 
 **Structures block.** The rules, which every phase and the intent generator share:
 
-- **Filled cells.** Nothing moves into, is born into, arrives in or grows in a structure's cell.
-- **The corner rule.** A cell diagonally next to another cannot be reached from it when both cells beside the diagonal hold structures. This applies to moving, eating (plants and prey) and giving birth. Without it, walls that touch only at a corner would leak. With it, four walls around one cell are a closed shelter.
+- **Filled cells.** Nothing moves into, is born into, arrives in or grows in a structure's cell, except a person moving into a door.
+- **The corner rule.** A cell diagonally next to another cannot be reached from it when both cells beside the diagonal hold structures that block the one reaching: any structure for an animal, and any but a door for a person. This applies to moving, eating (plants and prey), giving birth and work. Without it, walls that touch only at a corner would leak. With it, four walls around one cell are a closed shelter, and so are three walls and a door.
 - Seeds are the exception to the corner rule: a plant may seed past a closed corner, but never into a structure's cell.
 - Structures are not creatures, so they do not count toward crowd limits or herbivore spacing.
 - Creatures sense over structures and do not plan a way around them. They do ignore food in a neighboring cell behind a closed corner; otherwise they would stand next to it and starve.
+- The intent generator treats a door as a wall, also for hiding prey from a predator's sight by day. People's own generated intents are always dropped, since every person is controlled, so nothing in it needs to know that people pass doors.
 
 Each phase uses the structures in the working state, and the generator those in S_t. Structures change when trees grow, before movement, and in the [work](#work) phase, after every phase that they block. A wall built or taken down in tick T therefore first matters to movement and eating in T+1.
 
 **Trees** (`Rules.Trees`, off by default). `NewPopulatedWorld` starts with `Floor` trees. While fewer stand, `min(PerTick, Floor - standing)` cells are tried each tick, after immigration. Each attempt draws exactly two values, X then Y, from one stream (actor `0`, decision kind `10`, ordinal `0`). A tree with `Wood` wood grows there unless a structure, a living creature, a living plant or an earlier attempt holds the cell. With a fertility map, trees grow only on barren cells, so they stay out of the meadows.
 
-Implementation details: `Structure` and `Creature.Wood` in `internal/sim/entity.go`, `cornerBlocked`, `structureCells` and `applyTrees` in `internal/sim/structures.go`, `validateStructures` in `internal/sim/validate.go`. Initial trees use the initial placement stream with ordinal `3`, so a world without trees is placed as before.
+Implementation details: `Structure` and `Creature.Wood` in `internal/sim/entity.go`, `cornerBlocked`, `structureCells` and `applyTrees` in `internal/sim/structures.go`, `validateStructures` in `internal/sim/validate.go`. `structureCells.filled` (any structure) decides placement and building, and `structureCells.blocks` and `structureCells.cornerBlocked`, which take the mover's kind, decide moving and reaching; `passes` holds the one exception, people through doors. `GenerateRegion` accepts a person in a door's cell and rejects any other creature in a structure's cell. Initial trees use the initial placement stream with ordinal `3`, so a world without trees is placed as before.
 
 
 ## 3. Transition Rules
@@ -199,7 +202,7 @@ Implementation details:
 
 Implemented.
 
-This is the history of the state layout. The current hash domain tag is `simworld/state/v3` and the current checkpoint `Format` is `8`. Formats 4 to 8 changed the rules stored beside the state (in 4 people came and `AgingRules.SpareControlled` went; 5 added `Rules.Work`; 6 added people's health and healing and `FeedingRules.PersonBiteEvery`; 7 added `FeedingRules.PersonStrike`; 8 added `BehaviorRules.Night`), not the state's layout, so the hash tag and the golden hash stayed. Input logs moved to format 2 with checkpoint format 4, because a join now means something else and player births are gone, and to format 3 with 5, for gather and build inputs.
+This is the history of the state layout. The current hash domain tag is `simworld/state/v3` and the current checkpoint `Format` is `9`. Formats 4 to 9 changed the rules stored beside the state (in 4 people came and `AgingRules.SpareControlled` went; 5 added `Rules.Work`; 6 added people's health and healing and `FeedingRules.PersonBiteEvery`; 7 added `FeedingRules.PersonStrike`; 8 added `BehaviorRules.Night`; 9 added `WorkRules.DoorWood`), not the state's layout, so the hash tag and the golden hash stayed. Doors are a new value of a structure's kind, which the hash already covers. Input logs moved to format 2 with checkpoint format 4, because a join now means something else and player births are gone, to format 3 with 5, for gather and build inputs, and to format 4 with 9, for the kind a build asks for.
 
 **Version 3: structures and wood.**
 
@@ -277,7 +280,7 @@ Implementation details (`resolveFeeding` in `internal/sim/feeding.go`):
 - Intents are sorted by actor ID, then target ID, then amount, and resolved one at a time in that order. Each intent is fully validated before any of its effects apply, and its effects are visible to every later intent.
 - An actor that submitted more than one feeding intent has all of them rejected.
 - Diet: herbivores eat plants, predators eat herbivores and people, and people eat plants and herbivores. Every other pairing is rejected.
-- Reach: the target must be in the actor's cell or one of its eight neighbors (Chebyshev distance at most 1). With `FeedingRules.PersonStrike` at `2`, a person also reaches prey at distance 2, if some cell between them holds no structure and neither step through it crosses a closed corner. "Between" means inside the rectangle the two span, so a strike never goes around a wall; creatures do not block it. Otherwise it is rejected as a blocked corner. Plants and predators keep a reach of 1. `0`, the default, and `1` mean neighbors only, and any other value fails the tick.
+- Reach: the target must be in the actor's cell or one of its eight neighbors (Chebyshev distance at most 1). With `FeedingRules.PersonStrike` at `2`, a person also reaches prey at distance 2, if some cell between them holds no structure but perhaps a door, and neither step through it crosses a closed corner. "Between" means inside the rectangle the two span, so a strike never goes around a wall; creatures do not block it. Otherwise it is rejected as a blocked corner. Plants and predators keep a reach of 1. `0`, the default, and `1` mean neighbors only, and any other value fails the tick.
 - Each accepted intent charges a flat `FeedingRules.EnergyCost`, which must be non-negative. The actor needs strictly more energy than the cost, so feeding never kills the creature that feeds. Rejected intents are free.
 - Plant intents carry a positive `Amount`. The plant must hold at least that much energy; a plant drained to zero is depleted.
 - Prey is consumed whole: the eater gains all of the prey's current energy, including anything the prey ate earlier in the same phase, and the prey dies.
@@ -317,7 +320,7 @@ Implementation details (`resolveReproduction` in `internal/sim/reproduction.go`)
 
 ### Work
 
-People take wood from structures and build walls with it. `WorkRules` (`Rules.Work`) sets the most wood taken in one action (`Gather`), the most a person can carry (`Carry`) and what a wall costs (`WallWood`). A `Gather` of `0` turns the phase off, and every gather and build is rejected. `DefaultRules` has `1`, `10` and `2`, which change nothing in a world without people.
+People take wood from structures and build walls and doors with it. `WorkRules` (`Rules.Work`) sets the most wood taken in one action (`Gather`), the most a person can carry (`Carry`), what a wall costs (`WallWood`) and what a door costs (`DoorWood`; `0` means doors cannot be built, and it may not exceed `Carry`). A `Gather` of `0` turns the phase off, and every gather and build is rejected. `DefaultRules` has `1`, `10`, `2` and `3`, which change nothing in a world without people.
 
 **Order.** This is the one phase not resolved in actor ID order, because players contest it with each other and the lower ID would win every time. Each actor with a gather or build draws exactly one value (decision kind `12`, ordinal `0`, S_t's tick), whether or not the action is valid. Actions are resolved one at a time, lowest draw first, with the lower actor ID breaking equal draws. Each sees what the ones before it left.
 
@@ -327,16 +330,16 @@ People take wood from structures and build walls with it. `WorkRules` (`Rules.Wo
 
 - The structure must stand in a neighboring cell and not past a [closed corner](#structures-and-wood).
 - The person gets `min(Gather, the structure's wood, the room they have)`. With no room, a tree cannot be gathered from.
-- A wall gives up `min(Gather, its wood)` however much room the person has, and what they cannot carry is lost. Otherwise someone with full arms could be walled in for good.
-- A structure whose wood reaches zero is removed at once, so a later action in the same phase may build there. Anyone may take down any wall.
+- A wall or door gives up `min(Gather, its wood)` however much room the person has, and what they cannot carry is lost. Otherwise someone with full arms could be walled in for good.
+- A structure whose wood reaches zero is removed at once, so a later action in the same phase may build there. Anyone may take down any wall or door, also the door they stand in, which leaves them standing on open ground.
 
-**Building** puts a wall holding `WallWood` wood on a cell, and takes that much from the person:
+**Building** puts a wall or a door on a cell. `BuildIntent.Kind` says which: `StructureWall`, or `0`, means a wall, and `StructureDoor` a door. Any other kind is rejected, and so is a door where `DoorWood` is `0`. The structure holds what it costs, `WallWood` or `DoorWood`, and the person pays that much:
 
 - The cell must be in bounds, next to the actor and not past a closed corner, with no structure and no living creature in it, the actor included.
 - Living plants in the cell are destroyed.
-- The wall gets the next entity ID, in the order actions are resolved. Rejected builds consume none. A failed allocation aborts the tick.
+- The structure gets the next entity ID, in the order actions are resolved. Rejected builds consume none. A failed allocation aborts the tick.
 
-**Wood is conserved.** It enters the world only in new trees. It leaves only with people who die or leave, and from walls taken down by someone without room for it.
+**Wood is conserved.** It enters the world only in new trees. It leaves only with people who die or leave, and from walls and doors taken down by someone without room for it.
 
 Implementation details: `resolveWork` in `internal/sim/work.go`. Outcomes are in `TickReport.Gather` and `TickReport.Build`. `TestContestedWorkIsFair` checks the shares of two and three people contesting a cell or the last wood of a tree, and `TestReplayReproducesBuildingSession` accounts for all wood after every tick of a session and replays it.
 

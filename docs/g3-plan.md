@@ -1,6 +1,6 @@
 # G3 plan: a home worth keeping
 
-Status: proposed. No step has started. This follows [G2](g2-plan.md), whose first playtest found that eating and building walls is all there is, and whose plan named doors and farming as next ([First playtest](game.md#first-playtest)). Every number here is a starting value to be tuned in playtests.
+Status: step 1, doors, is done. Step 2, planting, is next. This follows [G2](g2-plan.md), whose first playtest found that eating and building walls is all there is, and whose plan named doors and farming as next ([First playtest](game.md#first-playtest)). Every number here is a starting value to be tuned in playtests.
 
 **The goal.** A shelter becomes a home: you walk in and out through a door, grow food beside it, keep animals in a pen that feeds itself if you look after it, and respawn in your own bed. New players start in a small village instead of alone in the open. Terrain gives places a reason to be settled.
 
@@ -70,14 +70,14 @@ Terrain is derived from the seed and the rules, so a worker can compute it for i
 | Area | Change |
 | --- | --- |
 | State | `StructureDoor` and `StructureBed` kinds. A `Seeds` count on creatures. |
-| State formats | State hash version bump for `Seeds`; checkpoint format bump. `validateState`: the doorway rule, and beds only where a structure may stand. |
+| State formats | State hash version bump for `Seeds`; checkpoint format bump (9 for `WorkRules.DoorWood`). `validateState`: the doorway rule (done), and beds only where a structure may stand. Doors needed no hash change: the kind was already hashed. |
 | Corner rule | `cornerBlocked` takes the mover's kind; doors are open to people only. Water counts as filled for everyone. |
 | Work phase | A build names its kind (wall, door, bed). A plant action spends a seed and places a seedling, and is resolved in the same drawn order as other work. |
 | Feeding | A person's plant bite also gives a seed, up to `WorkRules.SeedCarry` |
 | Terrain | `TerrainRules` beside `FertilityRules`: water from the seed, recomputed where needed, never hashed or saved. Placement, movement and the generator all treat water as filled. |
 | Joins | A join may name a cell. The engine uses it if the cell is free and not water, and otherwise places the person by the seeded draw as today. Whether the cell is in a room is the game layer's concern, not the engine's. |
-| Distributed workers | Region inputs carry door and bed kinds and the terrain rules: region task hash and worker protocol bump. |
-| Inputs | Build kind and plant inputs; input log format bump. Old recordings no longer replay. |
+| Distributed workers | Region inputs carry door and bed kinds and the terrain rules: worker protocol bump (8 for doors). The region task hash already covers a structure's kind, so it moves only for the terrain rules. |
+| Inputs | Build kind and plant inputs; input log format bump (4 for the build kind). Old recordings no longer replay. |
 
 `DefaultRules` worlds have no people, structures or terrain, so their simulation results must not change. The golden hash moves once, for the layout.
 
@@ -85,8 +85,8 @@ Terrain is derived from the seed and the rules, so a worker can compute it for i
 
 One commit each. The game stays playable after every step.
 
-1. **Doors.** The kind, the doorway rule, corners by mover, building a door from the client, a door sprite, and bots that use doors.
-   - *Exit:* a person walks in and out of a shelter through a door; no herbivore or predator ever enters it, also diagonally past it, in sequential, parallel and distributed runs alike. A predator can bite a person standing in the doorway and nobody inside. A session that builds and passes doors replays hash for hash.
+1. **Doors.** Done. The kind, the doorway rule, corners by mover, building a door from the client (E switches between walls and doors), a door sprite, and bots that walk through doors and build them. See [Doors](game.md#doors).
+   - *Exit:* a person walks in and out of a shelter through a door; no herbivore or predator ever enters it, also diagonally past it, in sequential, parallel and distributed runs alike. A predator can bite a person standing in the doorway and nobody inside. A session that builds and passes doors replays hash for hash. Met: `door_test.go` covers moving, the doorway, a shelter closed by a door against hungry predators, building and taking doors down, and region inputs with people in doorways. The generator agreement tests and `TestDistributedAmongStructuresMatchesSequential` now scatter doors too, and `TestReplayReproducesBuildingSession` builds, passes and takes down doors and replays. In the browser, a shelter of three walls and a door was built and walked out of and back into.
 2. **Seeds and planting.** Seeds from bites, the plant action in the work phase, planting from the client, and the pen measurements.
    - *Exit:* a session that plants replays hash for hash. Seeds are conserved: every one gained is held, planted, or lost by a documented rule. Measured with scripted players over 12 seeds: how long a pen of N herbivores and M planted plants lasts with and without replanting, and how long a person sealed in with a farm survives.
 3. **Playtest doors and farming**, written up in game.md. If nobody plants or builds a door unprompted, fix that before step 4.

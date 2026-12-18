@@ -217,7 +217,7 @@ func TestGeneratorIgnoresFoodBehindACorner(t *testing.T) {
 }
 
 // woodedWorld is a default ecosystem with structures scattered over it: about
-// density per 1000 cells, half of them walls, so corners of every kind occur.
+// density per 1000 cells, a third each trees, walls and doors, so corners of every kind occur.
 func woodedWorld(t testing.TB, size int32, seed uint64, density int, rules BehaviorRules, opts ...WorldOption) *World {
 	t.Helper()
 	e := DefaultExperiment()
@@ -244,7 +244,7 @@ func woodedWorld(t testing.TB, size int32, seed uint64, density int, rules Behav
 			continue
 		}
 		held[p] = true
-		w.AddStructure(Structure{Kind: StructureKind(1 + n%2), Position: p, Wood: 3})
+		w.AddStructure(Structure{Kind: StructureKind(1 + n%3), Position: p, Wood: 3})
 		n--
 	}
 	return w
@@ -306,13 +306,13 @@ func TestGeneratorsAgreeAmongStructuresAndPeople(t *testing.T) {
 				structures := newStructureCells(&snapshot)
 				for _, m := range want.Move {
 					from := snapshot.Creatures[m.ActorID].Position
-					if structures.filled(m.To) || structures.cornerBlocked(from, m.To) {
+					if structures.filled(m.To) || structures.cornerBlocked(snapshot.Creatures[m.ActorID].Kind, from, m.To) {
 						t.Fatalf("seed %d tick %d: creature %d at %v asks to move into or past a structure at %v", seed, snapshot.Tick, m.ActorID, from, m.To)
 					}
 				}
 				for _, r := range want.Reproduce {
 					from := snapshot.Creatures[r.ParentID].Position
-					if structures.filled(r.To) || structures.cornerBlocked(from, r.To) {
+					if structures.filled(r.To) || structures.cornerBlocked(snapshot.Creatures[r.ParentID].Kind, from, r.To) {
 						t.Fatalf("seed %d tick %d: birth from %v blocked at %v", seed, snapshot.Tick, from, r.To)
 					}
 				}

@@ -220,10 +220,10 @@ func validateMoveIntent(
 	if !withinReach(creature.Position, c.intent.To) {
 		return MoveRejectedNotAdjacent
 	}
-	if structures.filled(c.intent.To) {
+	if structures.blocks(creature.Kind, c.intent.To) {
 		return MoveRejectedStructure
 	}
-	if structures.cornerBlocked(creature.Position, c.intent.To) {
+	if structures.cornerBlocked(creature.Kind, creature.Position, c.intent.To) {
 		return MoveRejectedCorner
 	}
 	return MoveAccepted

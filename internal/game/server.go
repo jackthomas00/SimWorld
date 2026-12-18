@@ -108,7 +108,7 @@ type session struct {
 	move   *sim.Position
 	feed   *feedRequest
 	gather *gatherRequest
-	build  *sim.Position
+	build  *buildRequest
 	hold   holding
 
 	grazing sim.EntityID // the plant eaten last, which the eat key sticks to
@@ -309,7 +309,7 @@ func (s *Server) collectInputs() sim.TickInputs {
 				in.Gather = append(in.Gather, sim.PlayerGather{Player: ses.player, Intent: sim.GatherIntent{ActorID: ses.creature, TargetID: ses.gather.Target}})
 			}
 			if ses.build != nil {
-				in.Build = append(in.Build, sim.PlayerBuild{Player: ses.player, Intent: sim.BuildIntent{ActorID: ses.creature, To: *ses.build}})
+				in.Build = append(in.Build, sim.PlayerBuild{Player: ses.player, Intent: ses.build.intent(ses.creature)})
 			}
 		}
 		ses.move, ses.feed, ses.gather, ses.build = nil, nil, nil, nil

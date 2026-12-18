@@ -69,6 +69,10 @@ type StructureKind uint8
 const (
 	StructureTree StructureKind = iota + 1
 	StructureWall
+	// StructureDoor is a wall that lets people through: a person may stand
+	// in its cell and step or reach across it. It blocks every animal, and
+	// nothing else may be placed in it.
+	StructureDoor
 )
 
 func (k StructureKind) String() string {
@@ -77,14 +81,16 @@ func (k StructureKind) String() string {
 		return "tree"
 	case StructureWall:
 		return "wall"
+	case StructureDoor:
+		return "door"
 	default:
 		return fmt.Sprintf("StructureKind(%d)", uint8(k))
 	}
 }
 
 // Structure is something that fills a whole cell: no living creature, living
-// plant or other structure shares it. It holds wood, and one with none left
-// does not exist.
+// plant or other structure shares it, except a person in a door. It holds
+// wood, and one with none left does not exist.
 type Structure struct {
 	ID       EntityID      `json:"id"`
 	Kind     StructureKind `json:"kind"`

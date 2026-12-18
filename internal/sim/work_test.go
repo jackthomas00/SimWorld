@@ -145,7 +145,7 @@ func TestWorkRejections(t *testing.T) {
 		"build without wood":    {b(5, 8, 8), WorkRejectedNotEnoughWood},
 		"gather twice":          {workIntents{gather: []GatherIntent{{1, beside}, {1, 102}}}, WorkRejectedDuplicate},
 		"gather and build": {workIntents{
-			gather: []GatherIntent{{1, beside}}, build: []BuildIntent{{1, pos(3, 2)}},
+			gather: []GatherIntent{{1, beside}}, build: []BuildIntent{{ActorID: 1, To: pos(3, 2)}},
 		}, WorkRejectedDuplicate},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -366,7 +366,11 @@ func buildingSession(t *testing.T, w *World, ticks int, rules Rules) (records []
 				in.Move = append(in.Move, PlayerMove{Player: player, Intent: MoveIntent{ActorID: id, To: near()}})
 			}
 			if rng.IntN(4) == 0 {
-				in.Build = append(in.Build, buildBy(player, id, near()))
+				b := buildBy(player, id, near())
+				if rng.IntN(2) == 0 {
+					b.Intent.Kind = StructureDoor
+				}
+				in.Build = append(in.Build, b)
 				continue
 			}
 			for _, sid := range before.StructureIDs {
@@ -411,13 +415,18 @@ func buildingSession(t *testing.T, w *World, ticks int, rules Rules) (records []
 			if kind == StructureTree {
 				seen["wood from a tree"]++
 			}
-			if _, stands := after.Structures[o.Input.Intent.TargetID]; !stands && kind == StructureWall {
-				seen["wall taken down"]++
+			if _, stands := after.Structures[o.Input.Intent.TargetID]; !stands && kind != StructureTree {
+				seen[kind.String()+" taken down"]++
 			}
 		}
 		for _, o := range report.Build {
 			if o.Succeeded() {
-				seen["wall built"]++
+				seen[o.Input.Intent.built().String()+" built"]++
+			}
+		}
+		for _, id := range after.StructureIDs {
+			if st := after.Structures[id]; st.Kind == StructureDoor && occupiedBy(after, st.Position) {
+				seen["person in a doorway"]++
 			}
 		}
 		if got := totalWood(after); got != want {
@@ -435,12 +444,13 @@ func TestReplayReproducesBuildingSession(t *testing.T) {
 	rules := w.rules
 	rules.People.Energy = 300
 	rules.Trees = TreeRules{Floor: 70, PerTick: 2, Wood: 5}
-	rules.Work = WorkRules{Gather: 1, Carry: 4, WallWood: 2}
+	rules.Work = WorkRules{Gather: 1, Carry: 4, WallWood: 2, DoorWood: 3}
 	w.rules = rules
 
 	records, checkpoints, seen := buildingSession(t, w, 240, rules)
 	for _, what := range []string{
-		"wood from a tree", "wall built", "wall taken down", "wood lost with a person", "wood lost to full arms",
+		"wood from a tree", "wall built", "wall taken down", "door built", "door taken down", "person in a doorway",
+		"wood lost with a person", "wood lost to full arms",
 	} {
 		if seen[what] == 0 {
 			t.Errorf("session too tame: no %s in %v", what, seen)
