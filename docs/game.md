@@ -388,7 +388,7 @@ Building costs nothing measurable. What hearts still add is mostly people who li
 
 Findings from 2026-12-17: survival is easier, which is good, but everything seems to be dying all the time, you need food every 10 seconds, and you have to leave your shelter to get it. Hunting is easy in a crowd and hard elsewhere, and it is hard to press Space while prey is in reach. Switching between mouse and keys is awkward. Above all, eating and building walls is all there is, and that is boring.
 
-The plan from there: slow life down, simplify the controls, and add day and night, so that walls have a purpose (all done, below), then things that make a home worth keeping, such as planting, storage and doors.
+The plan from there: slow life down, simplify the controls, and add day and night, so that walls have a purpose (all done, below), then things that make a home worth keeping, such as planting, storage and doors. The next slice, G3, is proposed in [g3-plan.md](g3-plan.md): doors, planting, terrain, rooms with beds, a world that survives restarts, and a beginner village.
 
 #### A slower life
 
