@@ -90,10 +90,17 @@ func GridRegions(width, height, regionWidth, regionHeight int32) ([]Region, erro
 // With Night on, predators read PredatorSense cells at night. Sight in the day
 // reads only cells between a predator and its prey.
 //
+// With HerbivoreEscapeSteps on, a cornered herbivore reads the cells within that
+// many steps, and with Stroll on, a strolling predator reads the herbivores
+// within Stroll.Follow and everyone within FleeRadius + 1.
+//
 // The corner rule adds nothing: it reads the two cells beside a diagonal step,
 // which are no farther from the creature than the step's two ends.
 func HaloWidth(rules BehaviorRules) int32 {
-	halo := max(rules.SenseRadius, rules.Night.PredatorSense)
+	halo := max(rules.SenseRadius, rules.Night.PredatorSense, rules.HerbivoreEscapeSteps, rules.Stroll.Follow)
+	if rules.Stroll.On() {
+		halo = max(halo, rules.FleeRadius+1)
+	}
 	if rules.HerbivoreSpacing > 0 {
 		halo = max(halo, 2)
 	}

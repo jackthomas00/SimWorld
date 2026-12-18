@@ -69,6 +69,11 @@ type WorldSettings struct {
 	// AlarmRadius is how near another herbivore must be for its fright of a
 	// predator to spread. Zero disables it.
 	AlarmRadius int32
+	// EscapeSteps is how far ahead a cornered herbivore looks for a way around
+	// a predator or person. Zero makes it stand still.
+	EscapeSteps int32
+	// Stroll is how predators that are not hungry spend their time.
+	Stroll sim.StrollRules
 	// People are what players play: what one starts with, pays per tick to
 	// live, may bite off a plant and is full at, in game units, and how far
 	// from predators one appears when there is room. Each pays StepCost too.
@@ -119,6 +124,13 @@ func DefaultWorldSettings() WorldSettings {
 		// 10 and 20 minutes.
 		HerbivoreLifespan: 3000, PredatorLifespan: 6000,
 		HerbivoreFull: 40 * EnergyScale, AlarmRadius: 2,
+		// Enough to slip out of a corner of the map past a predator 3 cells
+		// away.
+		EscapeSteps: 7,
+		// Predators are fed seven eighths of the time. They walk at half the
+		// pace of a hunt for 6 seconds at a time, two times in three, and
+		// shadow herds from where the herd does not see them.
+		Stroll: sim.StrollRules{Bout: 30, Walk: 65, StepEvery: 2, Follow: 7},
 		// Roughly one barren cell in sixteen: a tree is always a short walk
 		// from a meadow, and there is room to walk between them.
 		Trees: 30, TreeWood: 10,
@@ -197,6 +209,8 @@ func NewWorld(seed uint64, size int32, s WorldSettings) (*sim.World, error) {
 	behavior.HerbivoreSatedAt = s.HerbivoreFull
 	behavior.HerbivoreAlarmRadius = s.AlarmRadius
 	behavior.PersonFleeRadius = s.PersonFleeRadius
+	behavior.HerbivoreEscapeSteps = s.EscapeSteps
+	behavior.Stroll = s.Stroll
 	behavior.Night = s.Night
 	return sim.NewPopulatedWorld(fmt.Sprintf("game-seed-%d", seed), config, initial, sim.WithRules(rules), sim.WithBehavior(behavior))
 }

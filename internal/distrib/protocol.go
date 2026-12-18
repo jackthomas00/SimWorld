@@ -32,8 +32,9 @@ import (
 // silently ignore. Version 4 added Creature.Wood, version 5
 // RegionInput.Structures, version 6 people (KindPerson and
 // BehaviorRules.PersonFleeRadius). Version 7 added BehaviorRules.Night, and
-// version 8 doors, whose cell may hold a person.
-const ProtocolVersion = 8
+// version 8 doors, whose cell may hold a person. Version 9 added
+// BehaviorRules.HerbivoreEscapeSteps and BehaviorRules.Stroll.
+const ProtocolVersion = 9
 
 // WorkID identifies one piece of work. A result answers a task only if
 // their IDs are equal.

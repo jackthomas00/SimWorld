@@ -46,9 +46,62 @@ type BehaviorRules struct {
 	// alarm. It must be at most SenseRadius. Zero means herbivores ignore
 	// people.
 	PersonFleeRadius int32
+	// HerbivoreEscapeSteps, when positive, lets a fleeing herbivore that no
+	// single step takes farther from danger look for a way around it, up to
+	// this many steps long, and graze if there is none. It must be at most
+	// MaxEscapeSteps. Zero makes such a herbivore stand still.
+	HerbivoreEscapeSteps int32
+	// Stroll makes predators that are not hungry walk about. The zero value
+	// makes them rest in place.
+	Stroll StrollRules
 	// Night makes predators more dangerous for part of every day. The zero
 	// value turns it off.
 	Night NightRules
+}
+
+// StrollRules are what a predator at or above PredatorSatedAt does when it
+// neither reproduces nor hunts. Its time is divided into bouts, and one draw
+// per bout decides whether it walks or rests. Walking, it keeps near a herd it
+// senses, just out of the herd's sight, or else keeps to one heading. Resting,
+// it lies down beside a tree if it senses one. It never walks up to a herbivore
+// or a person: no step brings it within FleeRadius of one and nearer to the
+// nearest. At night (see NightRules) it does not stroll, it lies still.
+//
+// Which bout it is follows from the tick and the predator's ID, so strolling
+// adds nothing to the state.
+type StrollRules struct {
+	// Bout is the length of a bout in ticks. Zero turns strolling off, and
+	// then the other fields must be zero too.
+	Bout int32
+	// Walk is how many bouts in a hundred are spent walking, from 1 to 100.
+	Walk int32
+	// StepEvery is how many ticks one step takes, from 1 to Bout. Hunters
+	// step every tick.
+	StepEvery int32
+	// Follow is how far a walking predator senses herbivores to follow. Zero
+	// means it follows none. Otherwise it must be at least FleeRadius + 2,
+	// because it follows no closer than FleeRadius + 1, and at most
+	// MaxSenseRadius.
+	Follow int32
+}
+
+// On reports whether predators that are not hungry walk about.
+func (s StrollRules) On() bool { return s.Bout > 0 }
+
+func (s StrollRules) validate(fleeRadius int32) error {
+	switch {
+	case s == (StrollRules{}):
+		return nil
+	case s.Bout < 1:
+		return fmt.Errorf("a stroll bout must last at least 1 tick: %d", s.Bout)
+	case s.Walk < 1 || s.Walk > 100:
+		return fmt.Errorf("walking bouts must be between 1 and 100 percent: %d", s.Walk)
+	case s.StepEvery < 1 || s.StepEvery > s.Bout:
+		return fmt.Errorf("a stroll step must take between 1 and %d ticks: %d", s.Bout, s.StepEvery)
+	case s.Follow != 0 && (s.Follow < fleeRadius+2 || s.Follow > MaxSenseRadius):
+		return fmt.Errorf("follow radius must be 0 or between %d and %d: %d", fleeRadius+2, MaxSenseRadius, s.Follow)
+	}
+	return nil
 }
 
 // NightRules divide time into days that end in a night. Predators hunt by
@@ -97,6 +150,9 @@ func (n NightRules) validate(senseRadius int32) error {
 // MaxSenseRadius bounds the square each creature scans per tick.
 const MaxSenseRadius = 64
 
+// MaxEscapeSteps bounds the search of each cornered herbivore per tick.
+const MaxEscapeSteps = 16
+
 func DefaultBehaviorRules() BehaviorRules {
 	return BehaviorRules{
 		SenseRadius:          3,
@@ -140,6 +196,13 @@ func (rules BehaviorRules) Validate() error {
 			rules.HerbivoreReproduceAt, rules.PredatorReproduceAt)
 	}
 
+	if rules.HerbivoreEscapeSteps < 0 || rules.HerbivoreEscapeSteps > MaxEscapeSteps {
+		return fmt.Errorf("herbivore escape steps must be between 0 and %d: %d", MaxEscapeSteps, rules.HerbivoreEscapeSteps)
+	}
+	if err := rules.Stroll.validate(rules.FleeRadius); err != nil {
+		return err
+	}
+
 	return rules.Night.validate(rules.SenseRadius)
 }
 
@@ -150,7 +213,10 @@ func (rules BehaviorRules) Validate() error {
 //  1. If a predator is within FleeRadius, or a person within
 //     PersonFleeRadius, flee: move to the free neighbor farthest from the
 //     nearest sensed predator or such person, if that improves on staying.
-//     Nothing else.
+//     With HerbivoreEscapeSteps on, if none improves, take the first step of
+//     the shortest way to a farther cell that never leads nearer, and if
+//     there is none eat the nearest plant in reach. Nothing else.
+//     Herbivores run from every predator alike: they cannot tell a hungry one.
 //     With HerbivoreAlarmRadius on, one that sees another herbivore in that
 //     danger flees from the same predators, if it can get farther from them.
 //     Then, with HerbivoreSpacing on, one with that many neighbors moves to
@@ -167,8 +233,9 @@ func (rules BehaviorRules) Validate() error {
 //
 // Predators follow the same steps 2-5 with herbivores and people as food, and
 // do not flee.
-// A predator at or above PredatorSatedAt only reproduces or rests, except that
-// at night it hunts people it senses. See NightRules for what predators sense
+// A predator at or above PredatorSatedAt only reproduces or rests, or strolls
+// with Stroll on (see StrollRules), except that at night it hunts people it
+// senses. See NightRules for what predators sense
 // in the day and at night.
 //
 // Structures block all of this: a creature never steps into one or through a
@@ -176,7 +243,9 @@ func (rules BehaviorRules) Validate() error {
 // still senses over structures and does not plan a way around them.
 //
 // Randomness: each living creature draws exactly one value from its movement
-// stream and one from its reproduction stream every tick, used or not.
+// stream and one from its reproduction stream every tick, used or not. A
+// strolling predator also draws one value from its stroll stream, which is
+// keyed by the bout instead of the tick, so it draws the same one all bout.
 // Feeding decisions are deterministic and draw nothing.
 func NewBehaviorGenerator(rules BehaviorRules) (IntentGenerator, error) {
 	if err := rules.Validate(); err != nil {
@@ -216,6 +285,9 @@ type behavior struct {
 	// filled marks the cells that hold a structure. It is nil when the window
 	// has none.
 	filled []bool
+	// treeAt holds the tree in each cell, or 0. It is nil when filled is, or
+	// when nothing looks for trees.
+	treeAt []EntityID
 
 	// The living plants in cell i are plantIDs[plantStart[i]:plantStart[i+1]],
 	// in ascending ID order.
@@ -257,8 +329,14 @@ func newWindowBehavior(config WorldConfig, snapshot WorldState, rules BehaviorRu
 		}
 		if b.filled == nil {
 			b.filled = make([]bool, cells)
+			if rules.Stroll.On() {
+				b.treeAt = make([]EntityID, cells)
+			}
 		}
 		b.filled[b.cell(st.Position)] = true
+		if b.treeAt != nil && st.Kind == StructureTree {
+			b.treeAt[b.cell(st.Position)] = id
+		}
 	}
 
 	// Counting sort by cell. Visiting plants in ascending ID order keeps each
@@ -389,6 +467,11 @@ func (b *behavior) generateFor(ids []EntityID, out *Intents) {
 }
 
 func (b *behavior) herbivore(c Creature, moveDraw, birthDraw uint32, out *Intents) {
+	full := b.rules.HerbivoreSatedAt > 0 && c.Energy >= b.rules.HerbivoreSatedAt
+	feed := func(target EntityID) FeedIntent {
+		amount := min(b.rules.HerbivoreBite, b.snapshot.Plants[target].Energy)
+		return FeedIntent{ActorID: c.ID, TargetID: target, Amount: amount}
+	}
 	predators := b.kindAt(KindPredator)
 	var people []Position
 	if b.rules.PersonFleeRadius > 0 {
@@ -396,8 +479,16 @@ func (b *behavior) herbivore(c Creature, moveDraw, birthDraw uint32, out *Intent
 	}
 	if len(people) > 0 || b.anyWithin(c.Position, b.rules.FleeRadius, predators) {
 		threats := append(b.within(c.Position, b.rules.SenseRadius, predators), people...)
-		if to, ok := b.flee(c.Position, threats, moveDraw); ok {
+		to, ok := b.flee(c.Position, threats, moveDraw)
+		if !ok {
+			to, ok = b.escape(c.Position, threats, moveDraw)
+		}
+		if ok {
 			out.Move = append(out.Move, MoveIntent{ActorID: c.ID, To: to})
+		} else if b.rules.HerbivoreEscapeSteps > 0 && !full {
+			if target, _, found := b.nearest(c.Position, 1, b.sensedFrom(c.Position, b.plantsAtCell)); found {
+				out.Feed = append(out.Feed, feed(target))
+			}
 		}
 		return
 	}
@@ -406,11 +497,6 @@ func (b *behavior) herbivore(c Creature, moveDraw, birthDraw uint32, out *Intent
 		return
 	}
 
-	full := b.rules.HerbivoreSatedAt > 0 && c.Energy >= b.rules.HerbivoreSatedAt
-	feed := func(target EntityID) FeedIntent {
-		amount := min(b.rules.HerbivoreBite, b.snapshot.Plants[target].Energy)
-		return FeedIntent{ActorID: c.ID, TargetID: target, Amount: amount}
-	}
 	if to, ok := b.spread(c.Position, moveDraw); ok {
 		out.Move = append(out.Move, MoveIntent{ActorID: c.ID, To: to})
 		if target, _, found := b.nearest(to, 1, b.sensedFrom(to, b.plantsAtCell)); found && !full {
@@ -433,13 +519,10 @@ func (b *behavior) predator(c Creature, moveDraw, birthDraw uint32, out *Intents
 	feed := func(target EntityID) FeedIntent {
 		return FeedIntent{ActorID: c.ID, TargetID: target}
 	}
-	sense, prey := b.rules.SenseRadius, b.kindAt(KindHerbivore, KindPerson)
+	sense, prey := b.rules.SenseRadius, b.seenBy(c.Position, KindHerbivore, KindPerson)
 	dark := b.rules.Night.Dark(b.snapshot.Tick)
-	switch {
-	case dark:
-		sense = b.rules.Night.PredatorSense
-	case b.rules.Night.On():
-		prey = b.inSightOf(c.Position, prey)
+	if dark {
+		sense, prey = b.rules.Night.PredatorSense, b.kindAt(KindHerbivore, KindPerson)
 	}
 
 	if b.rules.PredatorSatedAt > 0 && c.Energy >= b.rules.PredatorSatedAt {
@@ -452,7 +535,11 @@ func (b *behavior) predator(c Creature, moveDraw, birthDraw uint32, out *Intents
 		if c.Energy >= b.rules.PredatorReproduceAt {
 			if to, ok := pick(b.freeNeighbors(c.Position), birthDraw); ok {
 				out.Reproduce = append(out.Reproduce, ReproductionIntent{ParentID: c.ID, To: to})
+				return
 			}
+		}
+		if to, ok := b.stroll(c); ok {
+			out.Move = append(out.Move, MoveIntent{ActorID: c.ID, To: to})
 		}
 		return
 	}
@@ -506,20 +593,168 @@ func (b *behavior) forage(
 // flee picks the free neighbor that maximizes the distance to the nearest
 // threat. It reports false when no neighbor improves on staying.
 func (b *behavior) flee(from Position, threats []Position, draw uint32) (Position, bool) {
-	safety := func(p Position) int64 {
-		nearest := int64(-1)
-		for _, t := range threats {
-			if d := chebyshevDistance(p, t); nearest < 0 || d < nearest {
-				nearest = d
-			}
-		}
-		return nearest
-	}
-	best, bestScore := bestBy(b.freeNeighbors(from), safety)
-	if len(best) == 0 || bestScore <= safety(from) {
+	best, bestScore := bestBy(b.freeNeighbors(from), func(p Position) int64 { return nearestDistance(p, threats) })
+	if len(best) == 0 || bestScore <= nearestDistance(from, threats) {
 		return Position{}, false
 	}
 	return pick(best, draw)
+}
+
+// nearestDistance returns the distance from p to the nearest of cells, or -1
+// if there are none.
+func nearestDistance(p Position, cells []Position) int64 {
+	nearest := int64(-1)
+	for _, c := range cells {
+		if d := chebyshevDistance(p, c); nearest < 0 || d < nearest {
+			nearest = d
+		}
+	}
+	return nearest
+}
+
+// escape finds a way out for a herbivore that flee cannot help: along the
+// edge of the world, out of a corner or around trees. It searches free cells
+// breadth first, up to HerbivoreEscapeSteps steps away and never nearer to a
+// threat than from is. At the first depth that has a cell farther from the
+// threats it keeps the farthest ones, and picks among the first steps of all
+// shortest ways there. It reports false if the rule is off or there is no way.
+//
+// While nothing else moves, each step shortens the way by one, so a herbivore
+// does not turn back halfway. It reads cells up to HerbivoreEscapeSteps away;
+// see HaloWidth.
+func (b *behavior) escape(from Position, threats []Position, draw uint32) (Position, bool) {
+	n := b.rules.HerbivoreEscapeSteps
+	if n <= 0 {
+		return Position{}, false
+	}
+	firsts := b.freeNeighbors(from)
+	if len(firsts) == 0 {
+		return Position{}, false
+	}
+	here := nearestDistance(from, threats)
+
+	// via holds, for each cell within n of from, which of firsts start a
+	// shortest way to it, one bit each, and depth the length of that way.
+	side := int(2*n + 1)
+	index := func(p Position) int { return int(p.Y-from.Y+n)*side + int(p.X-from.X+n) }
+	via, depth := make([]uint8, side*side), make([]int32, side*side)
+	depth[index(from)] = -1 // never go back
+
+	var level, next []Position
+	visit := func(p Position, d int32, bits uint8) {
+		i := index(p)
+		switch {
+		case depth[i] == 0:
+			if nearestDistance(p, threats) < here {
+				depth[i] = -1
+				return
+			}
+			depth[i], via[i] = d, bits
+			next = append(next, p)
+		case depth[i] == d:
+			via[i] |= bits
+		}
+	}
+	for i, p := range firsts {
+		visit(p, 1, 1<<i)
+	}
+	for d := int32(1); len(next) > 0; d++ {
+		level, next = next, level[:0]
+		best, score := bestBy(level, func(p Position) int64 { return nearestDistance(p, threats) })
+		if score > here {
+			var bits uint8
+			for _, p := range best {
+				bits |= via[index(p)]
+			}
+			var steps []Position
+			for i, p := range firsts {
+				if bits>>i&1 == 1 {
+					steps = append(steps, p)
+				}
+			}
+			return pick(steps, draw)
+		}
+		if d == n {
+			break
+		}
+		for _, p := range level {
+			for _, q := range b.freeNeighbors(p) {
+				visit(q, d+1, via[index(p)])
+			}
+		}
+	}
+	return Position{}, false
+}
+
+// compass lists the eight headings clockwise from north.
+var compass = [8][2]int32{{0, -1}, {1, -1}, {1, 0}, {1, 1}, {0, 1}, {-1, 1}, {-1, 0}, {-1, -1}}
+
+// stroll picks the step of a predator that is not hungry, and reports false
+// when it stays where it is this tick. See StrollRules.
+//
+// Bouts start at a different tick for each predator. Tick t is in bout
+// (t + ID mod Bout) / Bout, computed without overflow. The bout's draw is used
+// as follows: bits 0-15 modulo 100 are below Walk in a walking bout, bits
+// 29-31 are the heading, and bit 28 is the side it turns to first when
+// something is in the way.
+//
+// It reads herbivores within Follow, creatures within FleeRadius + 1 and trees
+// within SenseRadius; see HaloWidth.
+func (b *behavior) stroll(c Creature) (Position, bool) {
+	rules := b.rules.Stroll
+	if !rules.On() || b.rules.Night.Dark(b.snapshot.Tick) {
+		return Position{}, false
+	}
+	length := uint64(rules.Bout)
+	bout := uint64(b.snapshot.Tick) / length
+	within := uint64(b.snapshot.Tick)%length + uint64(c.ID)%length
+	if within >= length {
+		bout, within = bout+1, within-length
+	}
+	rng := NewDecisionRandom(b.config.Seed, Tick(bout), c.ID, DecisionKindStroll, 0)
+	draw := rng.Uint32()
+	if within%uint64(rules.StepEvery) != 0 {
+		return Position{}, false
+	}
+
+	if int32(draw&0xffff%100) >= rules.Walk {
+		if b.treeAt == nil {
+			return Position{}, false
+		}
+		_, tree, found := b.nearest(c.Position, b.rules.SenseRadius, b.treesAtCell)
+		if !found || withinReach(c.Position, tree) {
+			return Position{}, false
+		}
+		return b.approach(c.Position, tree, draw)
+	}
+
+	if rules.Follow > 0 {
+		_, herd, found := b.nearest(c.Position, rules.Follow, b.seenBy(c.Position, KindHerbivore))
+		if found && chebyshevDistance(c.Position, herd) > int64(b.rules.FleeRadius)+1 {
+			return b.approach(c.Position, herd, draw)
+		}
+	}
+	// It goes where it likes, but does not walk up to anyone. Only those near
+	// enough to be within FleeRadius after one step matter.
+	others := b.within(c.Position, b.rules.FleeRadius+1, b.seenBy(c.Position, KindHerbivore, KindPerson))
+	here := nearestDistance(c.Position, others)
+	intrudes := func(to Position) bool {
+		d := nearestDistance(to, others)
+		return len(others) > 0 && d <= int64(b.rules.FleeRadius) && d < here
+	}
+
+	free := b.freeNeighbors(c.Position)
+	heading, side := int(draw>>29), 1
+	if draw>>28&1 == 1 {
+		side = -1
+	}
+	for _, turn := range [...]int{0, side, -side, 2 * side, -2 * side} {
+		o := compass[(heading+turn+8)%8]
+		if to := (Position{X: c.Position.X + o[0], Y: c.Position.Y + o[1]}); slices.Contains(free, to) && !intrudes(to) {
+			return to, true
+		}
+	}
+	return Position{}, false
 }
 
 // alarmed picks where a herbivore with no predator within its own FleeRadius
@@ -719,6 +954,25 @@ func (b *behavior) kindAt(kinds ...EntityKind) func(Position) []EntityID {
 func (b *behavior) plantsAtCell(p Position) []EntityID {
 	i := b.cell(p)
 	return b.plantIDs[b.plantStart[i]:b.plantStart[i+1]:b.plantStart[i+1]]
+}
+
+// treesAtCell returns the tree in a cell. Only call it if treeAt is not nil.
+func (b *behavior) treesAtCell(p Position) []EntityID {
+	i := b.cell(p)
+	if b.treeAt[i] == 0 {
+		return nil
+	}
+	return b.treeAt[i : i+1 : i+1]
+}
+
+// seenBy returns the living creatures of kinds in a cell that a predator at
+// from sees by day: with Night on, structures hide them.
+func (b *behavior) seenBy(from Position, kinds ...EntityKind) func(Position) []EntityID {
+	at := b.kindAt(kinds...)
+	if b.rules.Night.On() {
+		return b.inSightOf(from, at)
+	}
+	return at
 }
 
 // bestBy returns the candidates with the highest score, in input order.

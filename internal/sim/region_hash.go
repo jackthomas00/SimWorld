@@ -18,7 +18,7 @@ func (d Digest) String() string {
 
 // Domain tags. Bump a version whenever its layout changes.
 const (
-	regionTaskDomain = "simworld/region-task/v7"
+	regionTaskDomain = "simworld/region-task/v8"
 	intentsDomain    = "simworld/intents/v1"
 )
 
@@ -33,7 +33,8 @@ const (
 //	  HerbivoreReproduceAt i64, PredatorReproduceAt i64, PredatorSatedAt i64,
 //	  HerbivoreSpacing i32, HerbivoreSatedAt i64, HerbivoreAlarmRadius i32,
 //	  PersonFleeRadius i32, Night.Cycle i32, Night.Length i32,
-//	  Night.PredatorSense i32
+//	  Night.PredatorSense i32, HerbivoreEscapeSteps i32, Stroll.Bout i32,
+//	  Stroll.Walk i32, Stroll.StepEvery i32, Stroll.Follow i32
 //	input: Tick u64, Region.ID u32, Region.Bounds 4 x i32, Window 4 x i32,
 //	  len(Creatures) u64, each creature in the state hash layout,
 //	  len(Plants) u64, each plant in the state hash layout,
@@ -55,7 +56,8 @@ func HashRegionTask(config WorldConfig, rules BehaviorRules, in RegionInput) Dig
 	buf = appendI32(buf, rules.HerbivoreSpacing)
 	buf = binary.BigEndian.AppendUint64(buf, uint64(rules.HerbivoreSatedAt))
 	buf = appendI32(buf, rules.HerbivoreAlarmRadius, rules.PersonFleeRadius,
-		rules.Night.Cycle, rules.Night.Length, rules.Night.PredatorSense)
+		rules.Night.Cycle, rules.Night.Length, rules.Night.PredatorSense,
+		rules.HerbivoreEscapeSteps, rules.Stroll.Bout, rules.Stroll.Walk, rules.Stroll.StepEvery, rules.Stroll.Follow)
 
 	buf = binary.BigEndian.AppendUint64(buf, uint64(in.Tick))
 	buf = binary.BigEndian.AppendUint32(buf, uint32(in.Region.ID))

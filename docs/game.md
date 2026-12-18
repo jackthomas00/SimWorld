@@ -459,6 +459,28 @@ A door is a wall that lets people through ([g3-plan.md](g3-plan.md), step 1). An
 - **Doors come down like walls**, with full arms too, and from inside the doorway.
 - **Bots** walk through doors, and one build in three is a door when they have the wood.
 
+### Livelier animals
+
+Predators looked dead by day, and prey near one stood frozen until it got hungry. Both came from the rules. A fed predator rested in place, and predators are fed seven eighths of the time. A herbivore moved only if one step took it farther away, and did nothing else with a predator in sight. Two engine rules change that, both off by default ([spec](tick-semantics.md#5-working-state-and-commit-boundary)):
+
+- **Prey finds a way out** (`BehaviorRules.HerbivoreEscapeSteps`, 7 in the game). Along the map's edge, in a corner or among trees, a herbivore looks up to 7 steps ahead for a way around that never leads nearer to the danger. With no way out it grazes. It also does this around people, so animals in a pen eat while you stand next to it.
+- **Fed predators stroll by day** (`BehaviorRules.Stroll`). For 6 seconds at a time they walk at half pace or rest by a tree. They shadow herds from 4 cells, just out of the herd's sight, and never walk up to prey or people. At night they lie still and listen for people, as before: when they strolled at night too, players were eaten 1.9 to 2.5 times a night instead of 1.4.
+- **Prey cannot tell a fed predator from a hungry one.** It runs from both. You can, but only when a hungry one sees you: it then has a "!".
+
+Six 64x64 worlds for 2500 ticks each, then scripted players who hunt and run from predators at 4 cells (48 of them for 3000 ticks):
+
+| | Before | Escape only | Both |
+| --- | --- | --- | --- |
+| Predators standing still by day | 88% | 81% | 60% |
+| Herbivores near a predator that neither move nor eat | 32% | 7% | 5% |
+| Such freezes of 5 seconds or longer | 377 | 90 | 20 |
+| Herbivores | 415 | 407 | 385 |
+| Player killed per day | 0.13 | 0.37 | 0.39 |
+| Player killed per night | 1.39 | 1.51 | 1.50 |
+| Average life | 3.3 min | 2.7 min | 2.6 min |
+
+**Days are more dangerous.** Prey that gets away leaves predators hungry for longer, and hungry predators hunt people. Strolling adds nothing to that. If playtests find it too much, the first thing to try is a lower `PredatorUpkeep`.
+
 ## Later, roughly in order
 
 - **Interest management.** Done; see [Interest management](#interest-management). Next, if needed: a minimap on a slower update, and a bigger window for faster creatures.

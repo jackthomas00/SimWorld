@@ -16,6 +16,9 @@ const (
 	DecisionKindTreeGrowth  DecisionKind = 10
 	DecisionKindPersonSpawn DecisionKind = 11
 	DecisionKindWorkOrder   DecisionKind = 12
+	// DecisionKindStroll streams are keyed by a bout number in place of the
+	// tick (see StrollRules).
+	DecisionKindStroll DecisionKind = 13
 )
 
 const pcgMultiplier uint64 = 6364136223846793005

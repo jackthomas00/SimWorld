@@ -70,7 +70,7 @@ Terrain is derived from the seed and the rules, so a worker can compute it for i
 | Area | Change |
 | --- | --- |
 | State | `StructureDoor` and `StructureBed` kinds. A `Seeds` count on creatures. |
-| State formats | State hash version bump for `Seeds`; checkpoint format bump (9 for `WorkRules.DoorWood`). `validateState`: the doorway rule (done), and beds only where a structure may stand. Doors needed no hash change: the kind was already hashed. |
+| State formats | State hash version bump for `Seeds`; checkpoint format bump (9 for `WorkRules.DoorWood`; 10 went to [livelier animals](game.md#livelier-animals)). `validateState`: the doorway rule (done), and beds only where a structure may stand. Doors needed no hash change: the kind was already hashed. |
 | Corner rule | `cornerBlocked` takes the mover's kind; doors are open to people only. Water counts as filled for everyone. |
 | Work phase | A build names its kind (wall, door, bed). A plant action spends a seed and places a seedling, and is resolved in the same drawn order as other work. |
 | Feeding | A person's plant bite also gives a seed, up to `WorkRules.SeedCarry` |

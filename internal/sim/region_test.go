@@ -111,6 +111,13 @@ func TestRegionIntentsDivergeWithNarrowHalo(t *testing.T) {
 	night := nightRules()
 	night.SenseRadius, night.FleeRadius, night.PersonFleeRadius, night.Night.PredatorSense = 1, 1, 1, 2
 	t.Run("night", func(t *testing.T) { testNarrowHaloDiverges(t, night) })
+	escape := DefaultBehaviorRules()
+	escape.SenseRadius, escape.FleeRadius, escape.PersonFleeRadius, escape.HerbivoreEscapeSteps = 2, 2, 2, 3
+	t.Run("escape", func(t *testing.T) { testNarrowHaloDiverges(t, escape) })
+	follow := DefaultBehaviorRules()
+	follow.SenseRadius, follow.FleeRadius, follow.PersonFleeRadius, follow.PredatorSatedAt = 1, 1, 1, 1
+	follow.Stroll = StrollRules{Bout: 4, Walk: 100, StepEvery: 1, Follow: 3}
+	t.Run("stroll", func(t *testing.T) { testNarrowHaloDiverges(t, follow) })
 }
 
 func testNarrowHaloDiverges(t *testing.T, rules BehaviorRules) {
