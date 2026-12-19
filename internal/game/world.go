@@ -53,6 +53,10 @@ type WorldSettings struct {
 	HerbivoreLifespan, PredatorLifespan uint32
 	// PlantGrowth is the energy each plant gains per tick, in game units.
 	PlantGrowth int64
+	// SproutEnergy is what a plant that comes up by itself on a meadow holds,
+	// in game units. It is most of what herbivores live on, so it sets how
+	// many there are.
+	SproutEnergy int64
 	// HerbivoreSpacing is the number of neighbors at which an AI herbivore
 	// moves apart instead of grazing in place. Zero disables it.
 	HerbivoreSpacing int32
@@ -99,14 +103,15 @@ func DefaultWorldSettings() WorldSettings {
 	return WorldSettings{
 		// About half the cells are fertile, and initial plants fill about a
 		// fifth of them.
-		Plants: 100, Herbivores: 50, Predators: 7,
+		Plants: 100, Herbivores: 45, Predators: 5,
 		Fertility: sim.FertilityRules{Scale: 10, Threshold: 500},
 		// Herbivores step apart as soon as they touch and give birth only
 		// with no neighbor. Meadows keep them together without a rule for it.
 		HerbivoreSpacing: 1, HerbivoreCrowdLimit: 1, PredatorCrowdLimit: 3,
 		// Floors keep both kinds in the world for good, whatever happens to
-		// them; the populations swing freely above.
-		HerbivoreFloor: 10, PredatorFloor: 5,
+		// them; the populations swing freely above. With this little
+		// prey, 5 predators per 1000 cells killed people 60% more often by day.
+		HerbivoreFloor: 10, PredatorFloor: 3,
 		// After a predator boom, herbivores arriving one at a time were eaten
 		// as fast as they came.
 		HerbivoreArrivals: 4, PredatorArrivals: 1,
@@ -121,6 +126,9 @@ func DefaultWorldSettings() WorldSettings {
 		// At the engine's 10 one plant fed about five herbivores forever, so
 		// only predators held their numbers down.
 		PlantGrowth: 2,
+		// Two bites. At the engine's five there were about 400 herbivores on
+		// 64x64, over twice as many as now, and they left half the plants.
+		SproutEnergy: 2 * EnergyScale,
 		// 10 and 20 minutes.
 		HerbivoreLifespan: 3000, PredatorLifespan: 6000,
 		HerbivoreFull: 40 * EnergyScale, AlarmRadius: 2,
@@ -198,6 +206,7 @@ func NewWorld(seed uint64, size int32, s WorldSettings) (*sim.World, error) {
 	}
 	rules.Environment.Fertility = s.Fertility
 	rules.Environment.PlantGrowth = s.PlantGrowth
+	rules.Environment.SproutEnergy = s.SproutEnergy
 	rules.Reproduction.Herbivore.CrowdLimit = s.HerbivoreCrowdLimit
 	rules.Reproduction.Predator.CrowdLimit = s.PredatorCrowdLimit
 	if n := s.HerbivoreFloor * cells / 1000; n > 0 {

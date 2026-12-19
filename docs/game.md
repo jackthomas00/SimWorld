@@ -404,7 +404,7 @@ Measured on the old settings, a herbivore lived 34 seconds and a predator 11, an
 | Herbivores in the world (lowest to highest) | 34-924 | 275-523 |
 | Predators in the world (lowest to highest) | 3-334 | 19-24 |
 
-- **Predators no longer give birth** (`PredatorBirthAt` 0). Their number used to be held down by starving. Slow predators rarely starve, so at the new pace they bred to over 300 and ate every herbivore. Making births expensive only worked on a knife's edge: at 600 energy units (before scaling) the herds collapsed, at 675 it was fine. Now `PredatorFloor` (5 per 1000 cells, 20 on 64x64) is how many there are, and a new one wanders in for each that dies.
+- **Predators no longer give birth** (`PredatorBirthAt` 0). Their number used to be held down by starving. Slow predators rarely starve, so at the new pace they bred to over 300 and ate every herbivore. Making births expensive only worked on a knife's edge: at 600 energy units (before scaling) the herds collapsed, at 675 it was fine. Now `PredatorFloor` (5 per 1000 cells, 20 on 64x64, and later [12](#fewer-herbivores)) is how many there are, and a new one wanders in for each that dies.
 - **The price is smaller swings.** Predator booms are gone, and the [world quests](#quests) were meant to come from those. They will need another source, such as an event that raises the floor for a while.
 - **Players live longer too.** Scripted players who eat and run from predators 4 cells away last 13 minutes. Those who stand still last 4 and nearly all get eaten, so predators are still what kills you.
 
@@ -517,6 +517,27 @@ Six 64x64 worlds for 2500 ticks each, then scripted players who hunt and run fro
 | Average life | 3.3 min | 2.7 min | 2.6 min |
 
 **Days are more dangerous.** Prey that gets away leaves predators hungry for longer, and hungry predators hunt people. Strolling adds nothing to that. If playtests find it too much, the first thing to try is a lower `PredatorUpkeep`.
+
+### Fewer herbivores
+
+There were about 400 herbivores on a 64x64 world, some 40 in a player's window, and they kept the meadows bare. Two settings changed:
+
+- **A plant that sprouts by itself holds two bites, not five** (`WorldSettings.SproutEnergy`, 150 from 375). Sprouts are most of what herbivores eat, so this sets how many there are. At one bite there were no fewer on average, and booms reached 454.
+- **There are 12 predators, not 20** (`PredatorFloor` 3 per 1000 cells, from 5). With less prey, 20 predators turned on people.
+
+The first four rows are averages from 64x64 worlds without players, over 9000 ticks or 30 minutes. Seeds are 1-8 before and 1-12 after, unless noted. The rest are scripted players who hunt and run from predators at 4 cells, 48 of them for 6000 ticks:
+
+| | Before | Smaller sprouts | And fewer predators |
+| --- | --- | --- | --- |
+| Herbivores (lowest to highest) | 399 (289-484) | 162 (90-312), seeds 13-24 | 176 (109-271) |
+| Predators | 20 | 20 | 12 |
+| Cells next to a herbivore that are taken | 9% (creatures only) | 6% | 6% |
+| Plants | 45 | 102, seeds 1-8 | not measured |
+| Player killed per day | 0.36 | 0.58 | 0.39 |
+| Player killed per night | 1.46 | 1.72 | 1.25 |
+| Strikes at prey per 1000 ticks | 6.9 | 10.6 | 8.9 |
+
+Neither kind came near dying out, and farms and pens did as before ([Planting](#planting)). Other ways to lower the number did worse: slower plant growth hardly changed it, births that cost more than a herbivore has when it breeds stopped them altogether, and higher upkeep works but also makes animals starve sooner.
 
 ## Later, roughly in order
 
