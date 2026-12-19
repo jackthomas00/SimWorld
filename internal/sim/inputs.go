@@ -139,7 +139,7 @@ type IntentOutcome[T any, R interface {
 	// Phase is the resolver's verdict. It means something only when Result is
 	// InputAccepted: an intent that fails the checks never reaches its phase.
 	Phase R
-	// Gained is the energy a feeding brought or the wood a gather did, and
+	// Gained is the energy a feeding brought or the wood or stone a gather did, and
 	// zero for anything else.
 	Gained int64
 }

@@ -121,6 +121,9 @@ func validateCreatures(
 		if creature.Wood < 0 {
 			return fmt.Errorf("creature %d carries negative wood %d", id, creature.Wood)
 		}
+		if creature.Stone < 0 {
+			return fmt.Errorf("creature %d carries negative stone %d", id, creature.Stone)
+		}
 		if creature.Seeds < 0 {
 			return fmt.Errorf("creature %d carries negative seeds %d", id, creature.Seeds)
 		}
@@ -225,14 +228,18 @@ func validateStructures(
 		}
 		seen[id] = "existing entity ID"
 
-		if structure.Kind != StructureTree && structure.Kind != StructureWall && structure.Kind != StructureDoor {
+		if structure.Kind < StructureTree || structure.Kind > StructureOutcrop {
 			return fmt.Errorf("structure %d has unknown kind %d", id, structure.Kind)
 		}
 		if !structure.Position.InBounds(config.Width, config.Height) {
 			return fmt.Errorf("structure %d position (%d,%d) is outside world bounds %dx%d", id, structure.Position.X, structure.Position.Y, config.Width, config.Height)
 		}
-		if structure.Wood <= 0 {
-			return fmt.Errorf("structure %d must hold wood: %d", id, structure.Wood)
+		if !structure.stocked() {
+			holds := "wood and no stone"
+			if structure.Kind == StructureOutcrop {
+				holds = "stone and no wood"
+			}
+			return fmt.Errorf("structure %d must hold %s: it holds %d wood and %d stone", id, holds, structure.Wood, structure.Stone)
 		}
 		if other, taken := positions[structure.Position]; taken {
 			return fmt.Errorf("structures %d and %d share position (%d,%d)", min(other, id), max(other, id), structure.Position.X, structure.Position.Y)

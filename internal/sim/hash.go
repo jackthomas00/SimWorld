@@ -15,7 +15,7 @@ func (h StateHash) String() string {
 
 // stateHashDomain prefixes every encoding. Bump the version whenever the
 // layout below changes, so hashes from different layouts can never match.
-const stateHashDomain = "simworld/state/v4"
+const stateHashDomain = "simworld/state/v5"
 
 // Hash returns the hash of the state's canonical encoding: a fixed big-endian
 // layout with no padding, independent of map iteration order.
@@ -23,11 +23,11 @@ const stateHashDomain = "simworld/state/v4"
 //	domain string
 //	Tick u64, NextEntity u64
 //	len(CreatureIDs) u64, then for each ID in slice order:
-//	  ID u64, Kind u8, X i32, Y i32, Controller u64, Energy i64, Age u32, Health i32, Wood i64, Seeds i64, Version u64
+//	  ID u64, Kind u8, X i32, Y i32, Controller u64, Energy i64, Age u32, Health i32, Wood i64, Stone i64, Seeds i64, Version u64
 //	len(PlantIDs) u64, then for each ID in slice order:
 //	  ID u64, X i32, Y i32, Energy i64, Age u32, Health i32, Version u64
 //	len(StructureIDs) u64, then for each ID in slice order:
-//	  ID u64, Kind u8, X i32, Y i32, Wood i64, Version u64
+//	  ID u64, Kind u8, X i32, Y i32, Wood i64, Stone i64, Version u64
 //
 // The ID slices are encoded in their stored order, not sorted, because that
 // order decides phase iteration order and so is part of the state. Entities
@@ -35,9 +35,9 @@ const stateHashDomain = "simworld/state/v4"
 // and maps hold exactly the same IDs, so every entity is covered.
 func (s WorldState) Hash() StateHash {
 	const (
-		creatureSize  = 8 + 1 + 4 + 4 + 8 + 8 + 4 + 4 + 8 + 8 + 8
+		creatureSize  = 8 + 1 + 4 + 4 + 8 + 8 + 4 + 4 + 8 + 8 + 8 + 8
 		plantSize     = 8 + 4 + 4 + 8 + 4 + 4 + 8
-		structureSize = 8 + 1 + 4 + 4 + 8 + 8
+		structureSize = 8 + 1 + 4 + 4 + 8 + 8 + 8
 	)
 	buf := make([]byte, 0, len(stateHashDomain)+8*5+
 		creatureSize*len(s.CreatureIDs)+plantSize*len(s.PlantIDs)+structureSize*len(s.StructureIDs))
@@ -76,6 +76,7 @@ func appendCreatureEncoding(buf []byte, id EntityID, c Creature) []byte {
 	buf = binary.BigEndian.AppendUint32(buf, c.Age)
 	buf = binary.BigEndian.AppendUint32(buf, uint32(c.Health))
 	buf = binary.BigEndian.AppendUint64(buf, uint64(c.Wood))
+	buf = binary.BigEndian.AppendUint64(buf, uint64(c.Stone))
 	buf = binary.BigEndian.AppendUint64(buf, uint64(c.Seeds))
 	return binary.BigEndian.AppendUint64(buf, c.Version)
 }
@@ -96,6 +97,7 @@ func appendStructureEncoding(buf []byte, id EntityID, st Structure) []byte {
 	buf = binary.BigEndian.AppendUint32(buf, uint32(st.Position.X))
 	buf = binary.BigEndian.AppendUint32(buf, uint32(st.Position.Y))
 	buf = binary.BigEndian.AppendUint64(buf, uint64(st.Wood))
+	buf = binary.BigEndian.AppendUint64(buf, uint64(st.Stone))
 	return binary.BigEndian.AppendUint64(buf, st.Version)
 }
 

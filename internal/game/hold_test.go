@@ -19,7 +19,11 @@ func groundWith(creatures map[sim.Position]sim.EntityKind, structures map[sim.Po
 		w.AddCreature(sim.Creature{Kind: kind, Position: p, Energy: 10, Health: 1})
 	}
 	for p, kind := range structures {
-		w.AddStructure(sim.Structure{Kind: kind, Position: p, Wood: 2})
+		st := sim.Structure{Kind: kind, Position: p, Wood: 2}
+		if kind == sim.StructureOutcrop {
+			st.Wood, st.Stone = 0, 2
+		}
+		w.AddStructure(st)
 	}
 	for p, energy := range plants {
 		w.AddPlant(sim.Plant{Position: p, Energy: energy, Health: 1})
@@ -44,6 +48,7 @@ func TestStepGoesAroundThings(t *testing.T) {
 		"open diagonal":             {nil, nil, -1, 1, at(4, 6)},
 		"past a creature":           {creatures{at(6, 5): sheep}, nil, 1, 0, at(6, 4)},
 		"past a tree":               {nil, structures{at(5, 4): tree}, 0, -1, at(4, 4)},
+		"past an outcrop":           {nil, structures{at(5, 4): sim.StructureOutcrop}, 0, -1, at(4, 4)},
 		"past a tree and creature":  {creatures{at(6, 4): sheep}, structures{at(6, 5): tree}, 1, 0, at(6, 6)},
 		"not past a wall":           {nil, structures{at(6, 5): wall}, 1, 0, me},
 		"along a wall":              {nil, structures{at(6, 4): wall, at(6, 5): wall}, 1, -1, at(5, 4)},
@@ -225,7 +230,7 @@ func TestWorkKeepsToWhatWasPressed(t *testing.T) {
 		"door with full arms":       {structures{next: sim.StructureDoor}, 10, pressGather, next, true, false},
 		"past a door and a wall":    {structures{next: sim.StructureDoor, at(5, 6): sim.StructureWall}, 10, pressBuild, at(6, 6), false, true},
 	} {
-		gather, build := groundWith(nil, tt.s, nil).work(me, tt.wood, pressRequest{Kind: tt.kind, X: tt.at.X, Y: tt.at.Y})
+		gather, build := groundWith(nil, tt.s, nil).work(me, sim.Creature{Wood: tt.wood}, pressRequest{Kind: tt.kind, X: tt.at.X, Y: tt.at.Y})
 		if (gather != nil) != tt.gather || (build != nil) != tt.build || build != nil && (build.X != tt.at.X || build.Y != tt.at.Y) {
 			t.Errorf("%s: gather %v, build %v", name, gather, build)
 		}
@@ -415,5 +420,32 @@ func TestPressingPlants(t *testing.T) {
 	}
 	if ses := actAt(g, holdRequest{DX: 1, Press: &w}, 0); ses.plant == nil || ses.gather != nil || ses.build != nil {
 		t.Error("did not plant after stepping into reach")
+	}
+}
+
+// Wood and stone have their own room: the use key takes whichever there is
+// room for, and an outcrop needs room for stone whatever the wood.
+func TestStoneAndWoodHaveTheirOwnRoom(t *testing.T) {
+	me, left, right := at(5, 5), at(4, 5), at(6, 5)
+	g := groundWith(nil, map[sim.Position]sim.StructureKind{left: sim.StructureTree, right: sim.StructureOutcrop}, nil)
+	for name, tt := range map[string]struct {
+		wood, stone int64
+		use         sim.StructureKind // zero means nothing
+		press       bool              // whether pressing on the outcrop works
+	}{
+		"empty hands":        {0, 0, sim.StructureTree, true},
+		"full of wood":       {10, 0, sim.StructureOutcrop, true},
+		"full of stone":      {0, 10, sim.StructureTree, false},
+		"full of everything": {10, 10, 0, false},
+	} {
+		c := sim.Creature{Wood: tt.wood, Stone: tt.stone}
+		var used sim.StructureKind
+		if f := g.material(me, c); f != nil {
+			used = g.state.Structures[f.Target].Kind
+		}
+		gather, build := g.work(me, c, pressRequest{Kind: pressGather, X: right.X, Y: right.Y})
+		if used != tt.use || (gather != nil) != tt.press || build != nil {
+			t.Errorf("%s: the use key takes from %v, pressing on the outcrop gives %v, %v", name, used, gather, build)
+		}
 	}
 }

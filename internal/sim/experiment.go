@@ -68,21 +68,21 @@ func NewPopulatedWorld(id string, config WorldConfig, energy InitialEnergy, opts
 		return draw % lifespan
 	}
 
-	trees, err := placeInitialTrees(w, config)
+	standing, err := placeInitialStructures(w, config)
 	if err != nil {
 		return nil, err
 	}
 	water := waterFor(config)
 	clear := func(cells []Position) []Position {
-		if len(trees) == 0 && water == nil {
+		if len(standing) == 0 && water == nil {
 			return cells
 		}
-		return slices.DeleteFunc(cells, func(p Position) bool { return trees[p] || water.at(p) })
+		return slices.DeleteFunc(cells, func(p Position) bool { return standing[p] || water.at(p) })
 	}
 
 	creatureCells := clear(shuffledCells(config, 0))
 	if creatures > int64(len(creatureCells)) {
-		return nil, fmt.Errorf("%d creatures do not fit in %d cells without trees or water", creatures, len(creatureCells))
+		return nil, fmt.Errorf("%d creatures do not fit in %d cells without trees, rock or water", creatures, len(creatureCells))
 	}
 	for i := range config.InitialHerbivores {
 		w.AddCreature(Creature{
@@ -97,7 +97,7 @@ func NewPopulatedWorld(id string, config WorldConfig, energy InitialEnergy, opts
 		})
 	}
 	plantCells := clear(shuffledCells(config, 1))
-	if fert := w.rules.Environment.Fertility; fert.Enabled() {
+	if fert := w.rules.Environment.Fertility; fert.Enabled() || fert.Rock.Enabled() {
 		fertility, err := newFertilityMap(config, fert)
 		if err != nil {
 			return nil, err
@@ -108,7 +108,7 @@ func NewPopulatedWorld(id string, config WorldConfig, energy InitialEnergy, opts
 		}
 	}
 	if config.InitialPlants > len(plantCells) {
-		return nil, fmt.Errorf("%d plants do not fit in %d cells without trees or water", config.InitialPlants, len(plantCells))
+		return nil, fmt.Errorf("%d plants do not fit in %d cells without trees, rock or water", config.InitialPlants, len(plantCells))
 	}
 	for i := range config.InitialPlants {
 		w.AddPlant(Plant{
@@ -119,31 +119,39 @@ func NewPopulatedWorld(id string, config WorldConfig, energy InitialEnergy, opts
 	return w, nil
 }
 
-// placeInitialTrees starts the world with TreeRules.Floor trees, on cells in
-// an order drawn from the initial placement stream with ordinal 3, and
-// returns the cells they fill.
-func placeInitialTrees(w *World, config WorldConfig) (map[Position]bool, error) {
-	rules := w.rules.Trees
-	if err := rules.validate(); err != nil {
-		return nil, err
+// placeInitialStructures starts the world with TreeRules.Floor trees and then
+// OutcropRules.Floor outcrops, each on cells in an order drawn from the initial
+// placement stream, with ordinal 3 for trees and 4 for outcrops, and returns
+// the cells they fill. No ground suits both, so neither takes a cell from the
+// other.
+func placeInitialStructures(w *World, config WorldConfig) (map[Position]bool, error) {
+	standing := map[Position]bool{}
+	for _, g := range []struct {
+		growth  structureGrowth
+		ordinal uint64
+	}{{w.rules.Trees.growth(), 3}, {w.rules.Outcrops.growth(), 4}} {
+		if err := g.growth.validate(); err != nil {
+			return nil, err
+		}
+		if g.growth.floor == 0 {
+			continue
+		}
+		fertility, err := newFertilityMap(config, w.rules.Environment.Fertility)
+		if err != nil {
+			return nil, err
+		}
+		cells := slices.DeleteFunc(shuffledCells(config, g.ordinal), func(p Position) bool { return !g.growth.ground(fertility, p) })
+		if int(g.growth.floor) > len(cells) {
+			return nil, fmt.Errorf("%d %ss do not fit in %d suitable cells", g.growth.floor, g.growth.grown.Kind, len(cells))
+		}
+		for _, p := range cells[:g.growth.floor] {
+			st := g.growth.grown
+			st.Position = p
+			w.AddStructure(st)
+			standing[p] = true
+		}
 	}
-	if rules.Floor == 0 {
-		return nil, nil
-	}
-	fertility, err := newFertilityMap(config, w.rules.Environment.Fertility)
-	if err != nil {
-		return nil, err
-	}
-	cells := slices.DeleteFunc(shuffledCells(config, 3), func(p Position) bool { return !treeGround(fertility, p) })
-	if int(rules.Floor) > len(cells) {
-		return nil, fmt.Errorf("%d trees do not fit in %d suitable cells", rules.Floor, len(cells))
-	}
-	trees := make(map[Position]bool, rules.Floor)
-	for _, p := range cells[:rules.Floor] {
-		w.AddStructure(Structure{Kind: StructureTree, Position: p, Wood: rules.Wood})
-		trees[p] = true
-	}
-	return trees, nil
+	return standing, nil
 }
 
 func shuffledCells(config WorldConfig, ordinal uint64) []Position {

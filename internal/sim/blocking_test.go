@@ -255,7 +255,11 @@ func wetWoodedWorld(t testing.TB, size int32, seed uint64, density int, water Wa
 			continue
 		}
 		held[p] = true
-		w.AddStructure(Structure{Kind: StructureKind(1 + n%3), Position: p, Wood: 3})
+		st := Structure{Kind: StructureKind(1 + n%4), Position: p, Wood: 3}
+		if st.Kind == StructureOutcrop {
+			st.Wood, st.Stone = 0, 3
+		}
+		w.AddStructure(st)
 		n--
 	}
 	return w
@@ -364,7 +368,7 @@ func TestGenerateRegionRejectsBadStructures(t *testing.T) {
 	}{
 		"duplicate ID":     {func(in *RegionInput) { in.Structures[1].ID = in.Structures[0].ID }, "fresh non-zero ID"},
 		"creature's ID":    {func(in *RegionInput) { in.Structures[0].ID = in.Creatures[0].ID }, "fresh non-zero ID"},
-		"no wood":          {func(in *RegionInput) { in.Structures[0].Wood = 0 }, "hold wood"},
+		"no wood":          {func(in *RegionInput) { in.Structures[0].Wood = 0 }, "hold its material"},
 		"outside":          {func(in *RegionInput) { in.Structures[0].Position.X = 16 }, "inside the window"},
 		"creature's place": {func(in *RegionInput) { in.Structures[0].Position = in.Creatures[0].Position }, "is inside structure"},
 	} {

@@ -47,7 +47,9 @@ type structureJSON struct {
 	Kind sim.StructureKind `json:"kind"`
 	X    int32             `json:"x"`
 	Y    int32             `json:"y"`
-	Wood int64             `json:"wood"`
+	// Wood and Stone are what it holds. One of them is zero and left out.
+	Wood  int64 `json:"wood,omitempty"`
+	Stone int64 `json:"stone,omitempty"`
 }
 
 type youJSON struct {
@@ -75,8 +77,8 @@ type outcomeJSON struct {
 	Input    string `json:"input"`
 	Result   string `json:"result"`
 	Accepted bool   `json:"accepted"`
-	// What a feeding or gather was aimed at, and the energy or wood it
-	// brought.
+	// What a feeding or gather was aimed at, and the energy, wood
+	// or stone it brought.
 	Target sim.EntityID `json:"target,omitempty"`
 	Gained int64        `json:"gained,omitempty"`
 }
@@ -141,7 +143,7 @@ const maxInputBytes = 4 << 10
 //	GET  /game/session   this session's player and creature (bearer token),
 //	                     or 401 once it has ended
 //	GET  /game/rules     what clients need of the world's rules (see playRules)
-//	GET  /game/terrain   where the world's water is (see terrainJSON)
+//	GET  /game/terrain   where the world's water and rock are (see terrainJSON)
 //	GET  /game/state     the latest tick, as JSON
 //	GET  /game/stats     the server's running totals (see Stats)
 //	GET  /               the browser client

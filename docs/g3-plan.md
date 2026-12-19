@@ -1,6 +1,6 @@
 # G3 plan: a home worth keeping
 
-Status: steps 1 and 2, doors and planting, are done. Step 4, water, is done too, ahead of step 3, a playtest of doors and farming, which is next. This follows [G2](g2-plan.md), whose first playtest found that eating and building walls is all there is, and whose plan named doors and farming as next ([First playtest](game.md#first-playtest)). Every number here is a starting value to be tuned in playtests.
+Status: steps 1 and 2, doors and planting, are done. Steps 4 and 5, water and stone, are done too, ahead of step 3, a playtest of doors and farming, which is next. This follows [G2](g2-plan.md), whose first playtest found that eating and building walls is all there is, and whose plan named doors and farming as next ([First playtest](game.md#first-playtest)). Every number here is a starting value to be tuned in playtests.
 
 **The goal.** A shelter becomes a home: you walk in and out through a door, grow food beside it, keep animals in a pen that feeds itself if you look after it, and respawn in your own bed. New players start in a small village instead of alone in the open. Terrain gives places a reason to be settled.
 
@@ -88,16 +88,16 @@ Terrain is derived from the seed and the rules, so a worker can compute it for i
 | Area | Change |
 | --- | --- |
 | State | `StructureDoor`, `StructureOutcrop` and `StructureBed` kinds. `Seeds` and `Stone` counts on creatures. |
-| State formats | State hash version bump for `Seeds` (v4, done) and another for `Stone`; checkpoint format bump (9 for `WorkRules.DoorWood`; 10 went to [livelier animals](game.md#livelier-animals); 11 for seeds; another for stone). `validateState`: the doorway rule (done), and beds only where a structure may stand. Doors needed no hash change: the kind was already hashed. |
+| State formats | State hash version bump for `Seeds` (v4, done) and another for `Stone` (v5, done); checkpoint format bump (9 for `WorkRules.DoorWood`; 10 went to [livelier animals](game.md#livelier-animals); 11 for seeds; 12 for water; 14 for stone). `validateState`: the doorway rule (done), and beds only where a structure may stand. Doors needed no hash change: the kind was already hashed. |
 | Corner rule | `cornerBlocked` takes the mover's kind; doors are open to people only. Water counts as filled for everyone. |
 | Work phase | A build names its kind (wall, door, bed). A plant action spends a seed and places a seedling, and is resolved in the same drawn order as other work. |
 | Feeding | A person's plant bite also gives a seed, up to `WorkRules.SeedCarry` |
-| Terrain | Water is done: `WorldConfig.Water`, not a rule beside `FertilityRules` as first planned, so that validation, restoring and workers have it. Rocky ground can sit beside it. Both are from the seed, recomputed where needed, never hashed or saved. Placement, movement and the generator all treat water as filled. |
+| Terrain | Water is done: `WorldConfig.Water`, not a rule beside `FertilityRules` as first planned, so that validation, restoring and workers have it. Rocky ground is done too, in `FertilityRules.Rock`: only placement reads it, so workers do not need it. Both are from the seed, recomputed where needed, never hashed or saved. Placement, movement and the generator all treat water as filled. |
 | Joins | A join may name a cell. The engine uses it if the cell is free and not water, and otherwise places the person by the seeded draw as today. Whether the cell is in a room is the game layer's concern, not the engine's. |
 | Distributed workers | Region inputs carry door and bed kinds and the terrain rules: worker protocol bump (8 for doors). The region task hash already covers a structure's kind, so it moves only for the terrain rules. |
 | Inputs | Build kind and plant inputs; input log format bump (4 for the build kind, 5 for planting). Old recordings no longer replay. |
 
-`DefaultRules` worlds have no people, structures or terrain, so their simulation results must not change. The golden hash moves only when the layout does: for seeds (done) and for stone.
+`DefaultRules` worlds have no people, structures or terrain, so their simulation results must not change. The golden hash moves only when the layout does: for seeds and for stone (both done).
 
 ## Steps
 
@@ -110,8 +110,8 @@ One commit each. The game stays playable after every step.
 3. **Playtest doors and farming**, written up in game.md. If nobody plants or builds a door unprompted, fix that before step 4.
 4. **Water.** Done. Water from the seed, its rendering, and spawning, trees and plants kept off it. See [Water](game.md#water).
    - *Exit:* sequential, parallel and distributed runs match on a map with water. The sparse-world and pace tests still pass. Water covers a stated share of the map and does not cut it into pieces a person cannot cross. Met: `water_test.go`, the generator agreement tests and `TestDistributedAmongStructuresMatchesSequential` run with water. It covers 4% to 15% of the world on average over seeds (about 9%), and all land is one piece.
-5. **Stone.** Rocky ground from the seed, outcrops on it, gathering and carrying stone, and its sprites.
-   - *Exit:* sequential, parallel and distributed runs match, and a session that gathers stone replays hash for hash. Stone is conserved, as wood is. Measured over 12 seeds: how far the nearest outcrop is from a meadow, and how often scripted players die on the way there and back.
+5. **Stone.** Done. Rocky ground from the seed, outcrops on it, gathering and carrying stone, and its sprites.
+   - *Exit:* sequential, parallel and distributed runs match, and a session that gathers stone replays hash for hash. Stone is conserved, as wood is. Measured over 12 seeds: how far the nearest outcrop is from a meadow, and how often scripted players die on the way there and back. Met: `rock_test.go` covers rock, outcrops, gathering, conservation and replay, and the generator agreement tests and `TestDistributedAmongStructuresMatchesSequential` scatter outcrops too. An outcrop is 15 steps from a meadow in the middle case, and 7% of trips started in the morning end in death, against 24% of trips started at any time. See [Stone](game.md#stone).
 6. **Rooms and beds.** Room detection in the game layer, the bed kind, which costs stone and wood, and joins at your bed.
    - *Exit:* you die, and the next person starts at your bed while it stands inside a room. Breaking the room open, or the bed, sends you back to a random spawn. Room detection costs a measured amount per tick at 1000 bots.
 7. **Keeping the world.** `cmd/simworld-game` resumes from the newest checkpoint and log, and sessions reconnect to the people they had if they come back in time.

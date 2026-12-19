@@ -20,7 +20,7 @@ These rules define the initial single-process implementation. Distributed execut
 
 ### Structures and wood
 
-A structure fills a whole cell. It is a tree, a wall or a door, has an entity ID, and holds a positive amount of wood. A creature carries a non-negative amount of wood.
+A structure fills a whole cell. It is a tree, a wall, a door or an outcrop, and has an entity ID. An outcrop holds a positive amount of stone and no wood, and every other kind a positive amount of wood and no stone. A creature carries a non-negative amount of each.
 
 - Structures are stored in their own ID slice and map, like creatures and plants, and share the world's entity IDs.
 - At commit, no two structures share a cell, and no living creature or living plant is in a structure's cell, with one exception: a door's cell may hold one living person.
@@ -38,9 +38,11 @@ A structure fills a whole cell. It is a tree, a wall or a door, has an entity ID
 
 Each phase uses the structures in the working state, and the generator those in S_t. Structures change when trees grow, before movement, and in the [work](#work) phase, after every phase that they block. A wall built or taken down in tick T therefore first matters to movement and eating in T+1.
 
-**Trees** (`Rules.Trees`, off by default). `NewPopulatedWorld` starts with `Floor` trees. While fewer stand, `min(PerTick, Floor - standing)` cells are tried each tick, after immigration. Each attempt draws exactly two values, X then Y, from one stream (actor `0`, decision kind `10`, ordinal `0`). A tree with `Wood` wood grows there unless a structure, a living creature, a living plant or an earlier attempt holds the cell. With a fertility map, trees grow only on barren cells, so they stay out of the meadows.
+**Trees** (`Rules.Trees`, off by default). `NewPopulatedWorld` starts with `Floor` trees. While fewer stand, `min(PerTick, Floor - standing)` cells are tried each tick, after immigration. Each attempt draws exactly two values, X then Y, from one stream (actor `0`, decision kind `10`, ordinal `0`). A tree with `Wood` wood grows there unless a structure, a living creature, a living plant or an earlier attempt holds the cell. With a fertility map, trees grow only on barren cells, so they stay out of the meadows. They never grow on rock.
 
-Implementation details: `Structure` and `Creature.Wood` in `internal/sim/entity.go`, `cornerBlocked`, `structureCells` and `applyTrees` in `internal/sim/structures.go`, `validateStructures` in `internal/sim/validate.go`. `structureCells.filled` (any structure) decides placement and building, and `structureCells.blocks` and `structureCells.cornerBlocked`, which take the mover's kind, decide moving and reaching; `passes` holds the one exception, people through doors. `GenerateRegion` accepts a person in a door's cell and rejects any other creature in a structure's cell. Initial trees use the initial placement stream with ordinal `3`, so a world without trees is placed as before.
+**Outcrops** (`Rules.Outcrops`, off by default) are kept standing in the same way, right after trees, with their own stream (decision kind `17`) and `Stone` stone in each. They stand only on [rocky ground](#rock), so a world without rock has none. Nobody can build one.
+
+Implementation details: `Structure` and `Creature.Wood` in `internal/sim/entity.go`, `cornerBlocked`, `structureCells` and `structureGrowth` (trees and outcrops) in `internal/sim/structures.go`, `validateStructures` in `internal/sim/validate.go`. `structureCells.filled` (any structure) decides placement and building, and `structureCells.blocks` and `structureCells.cornerBlocked`, which take the mover's kind, decide moving and reaching; `passes` holds the one exception, people through doors. `GenerateRegion` accepts a person in a door's cell and rejects any other creature in a structure's cell. Initial trees use the initial placement stream with ordinal `3` and initial outcrops with ordinal `4`, so a world without them is placed as before.
 
 
 ### Water
@@ -60,6 +62,16 @@ Implementation details (`internal/sim/water.go`): two noise maps are drawn as th
 3. Crossings are taken by length, then in row-major order, skipping pieces that are already joined. The water cells on a taken crossing's way become land: a ford.
 
 A map is kept in memory for the last 64 worlds used. Worlds with water have at most 2^26 cells.
+
+### Rock
+
+`EnvironmentRules.Fertility.Rock` (off by default) makes patches of the dry land rocky. Like fertility and water, rock depends only on the seed, the world's size and the rules, so it is not state.
+
+- **Nothing grows there by itself**, whatever the fertility, also in a world without a fertility map: no seedlings, sprouts, initial plants or trees. People can plant there, as they can on any ground.
+- **Outcrops stand there and nowhere else.**
+- It is ground like any other to walk and build on.
+
+Implementation details (`internal/sim/rock.go`): a noise map is drawn as the fertility map is, with lattice points every `Scale` cells (decision kind `16`). `Share` is how much of the dry land is rocky, out of 1000. The level is the highest at which at least `ceil(dry cells * Share / 1000)` dry cells are at or above it, and those cells are the rock. So every world has rock, and slightly more than `Share` of it, since cells at the same level go together. The intent generator does not read rock, so it is not part of a region's task.
 
 ## 3. Transition Rules
 
@@ -220,9 +232,14 @@ Implementation details:
 
 Implemented.
 
-This is the history of the state layout. The current hash domain tag is `simworld/state/v4` and the current checkpoint `Format` is `13`. Formats 4 to 10 changed the rules stored beside the state (in 4 people came and `AgingRules.SpareControlled` went; 5 added `Rules.Work`; 6 added people's health and healing and `FeedingRules.PersonBiteEvery`; 7 added `FeedingRules.PersonStrike`; 8 added `BehaviorRules.Night`; 9 added `WorkRules.DoorWood`; 10 added `BehaviorRules.HerbivoreEscapeSteps` and `BehaviorRules.Stroll`), not the state's layout, so the hash tag and the golden hash stayed. Doors are a new value of a structure's kind, which the hash already covers. Input logs moved to format 2 with checkpoint format 4, because a join now means something else and player births are gone, to format 3 with 5, for gather and build inputs, to format 4 with 9, for the kind a build asks for, to format 5 with 11, for plant inputs, and to format 6 with 13.
+This is the history of the state layout. The current hash domain tag is `simworld/state/v5` and the current checkpoint `Format` is `14`. Formats 4 to 10 changed the rules stored beside the state (in 4 people came and `AgingRules.SpareControlled` went; 5 added `Rules.Work`; 6 added people's health and healing and `FeedingRules.PersonBiteEvery`; 7 added `FeedingRules.PersonStrike`; 8 added `BehaviorRules.Night`; 9 added `WorkRules.DoorWood`; 10 added `BehaviorRules.HerbivoreEscapeSteps` and `BehaviorRules.Stroll`), not the state's layout, so the hash tag and the golden hash stayed. Doors are a new value of a structure's kind, which the hash already covers. Input logs moved to format 2 with checkpoint format 4, because a join now means something else and player births are gone, to format 3 with 5, for gather and build inputs, to format 4 with 9, for the kind a build asks for, to format 5 with 11, for plant inputs, to format 6 with 13, and to format 7 with 14, because logs hold state hashes.
 
 Checkpoint format 13 and input log format 6 changed no layout. They mark the change to how random streams are derived (see [Deterministic Randomness](#deterministic-randomness)): an older file would load, but its world would not go on as it did, and its log would not replay. The worker protocol (12) and the region task hash (v11) moved for the same reason. The golden hash changed because every simulation result did.
+
+**Version 5: stone.**
+
+- Each creature and each structure encodes `Stone` as an i64 after its wood. Checkpoint format 14 goes with it, and also added `WorkRules.StoneCarry`, `Rules.Outcrops` and `FertilityRules.Rock`. The region task hash (v12) and the worker protocol (13) moved because they carry creatures and structures.
+- The golden hash changed because the layout did, not the rules. With the new rules and the version 4 layout, the golden run still produced the old golden hash.
 
 **Version 4: seeds.**
 
@@ -345,7 +362,9 @@ Implementation details (`resolveReproduction` in `internal/sim/reproduction.go`)
 
 ### Work
 
-People take wood from structures and build walls and doors with it, and plant seeds. `WorkRules` (`Rules.Work`) sets the most wood taken in one action (`Gather`), the most a person can carry (`Carry`), what a wall costs (`WallWood`) and what a door costs (`DoorWood`; `0` means doors cannot be built, and it may not exceed `Carry`). A `Gather` of `0` turns the phase off, and every gather, build and planting is rejected. `DefaultRules` has `1`, `10`, `2` and `3`, which change nothing in a world without people.
+People take wood and stone from structures, build walls and doors with wood, and plant seeds. `WorkRules` (`Rules.Work`) sets the most wood or stone taken in one action (`Gather`), the most a person can carry (`Carry`), what a wall costs (`WallWood`) and what a door costs (`DoorWood`; `0` means doors cannot be built, and it may not exceed `Carry`). A `Gather` of `0` turns the phase off, and every gather, build and planting is rejected. `DefaultRules` has `1`, `10`, `2` and `3`, which change nothing in a world without people.
+
+`StoneCarry` is the most stone a person can carry, apart from their wood; with `0` nobody can take any. `DefaultRules` has `10`. Nothing costs stone yet.
 
 Three more fields are about seeds: the most a person can carry (`SeedCarry`; `0` means a world without seeds or planting, and the other two are then not checked), the smallest bite of a plant that gives one (`SeedBite`), and what a planted seedling starts with (`SeedlingEnergy`). `SeedlingEnergy` must be positive and less than `SeedBite`: otherwise eating a fresh seedling would give back its seed, and planting and eating in turn would be food from nothing. `DefaultRules` has `5`, `3` and `1`.
 
@@ -353,12 +372,12 @@ Three more fields are about seeds: the most a person can carry (`SeedCarry`; `0`
 
 **Who may work.** The actor must exist, be alive and be a person. Each gets one action per tick: with more, gathers, builds and plantings counted together, all are rejected as duplicates. Actors work from where movement left them. Work costs no energy.
 
-**Gathering** takes wood from the target structure:
+**Gathering** takes wood from the target structure, or stone from an outcrop:
 
 - The structure must stand in a neighboring cell and not past a [closed corner](#structures-and-wood).
-- The person gets `min(Gather, the structure's wood, the room they have)`. With no room, a tree cannot be gathered from.
+- The person gets `min(Gather, what the structure holds, the room they have for it)`. With no room for wood, a tree cannot be gathered from, and with none for stone, an outcrop cannot.
 - A wall or door gives up `min(Gather, its wood)` however much room the person has, and what they cannot carry is lost. Otherwise someone with full arms could be walled in for good.
-- A structure whose wood reaches zero is removed at once, so a later action in the same phase may build there. Anyone may take down any wall or door, also the door they stand in, which leaves them standing on open ground.
+- A structure with nothing left is removed at once, so a later action in the same phase may build there. Anyone may take down any wall or door, also the door they stand in, which leaves them standing on open ground.
 
 **Building** puts a wall or a door on a cell. `BuildIntent.Kind` says which: `StructureWall`, or `0`, means a wall, and `StructureDoor` a door. Any other kind is rejected, and so is a door where `DoorWood` is `0`. The structure holds what it costs, `WallWood` or `DoorWood`, and the person pays that much:
 
@@ -401,13 +420,15 @@ Decision-kind IDs are stable:
 | Fertility map lattice | `8` |
 | Lake map lattice | `14` |
 | River map lattice | `15` |
+| Rock map lattice | `16` |
+| Outcrop growth | `17` |
 | Immigration | `9` |
 | Tree growth | `10` |
 | Person spawn (see [External Inputs](#external-inputs)) | `11` |
 | Work order (see [Work](#work)) | `12` |
 | Stroll bout (keyed by a bout number in place of the tick) | `13` |
 
-Sprouting, initial placement, person spawns, the fertility map, immigration and tree growth are not per-entity decisions. They use actor ID `0`, which is never a valid entity ID, as the world's own actor.
+Sprouting, initial placement, person spawns, the terrain maps, immigration and the growth of trees and outcrops are not per-entity decisions. They use actor ID `0`, which is never a valid entity ID, as the world's own actor.
 
 
 The decision ordinal is a zero-based unsigned 64-bit integer. If an entity can make only one decision of a given kind during a tick, the ordinal is `0`. If an entity can make multiple same-kind decisions in one tick, the ordinal must be assigned by an explicit deterministic rule for that decision kind.

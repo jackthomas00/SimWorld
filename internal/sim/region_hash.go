@@ -18,9 +18,10 @@ func (d Digest) String() string {
 
 // Domain tags. Bump a version whenever its layout changes. The region task's
 // also covers how intents follow from the task: v11 has the layout of v10, but
-// random streams are derived differently.
+// random streams are derived differently, and v12 has stone in the creature and
+// structure encodings.
 const (
-	regionTaskDomain = "simworld/region-task/v11"
+	regionTaskDomain = "simworld/region-task/v12"
 	intentsDomain    = "simworld/intents/v1"
 )
 
@@ -43,7 +44,7 @@ const (
 //	  len(Plants) u64, each plant in the state hash layout,
 //	  len(Structures) u64, each structure in the state hash layout
 func HashRegionTask(config WorldConfig, rules BehaviorRules, in RegionInput) Digest {
-	buf := make([]byte, 0, 256+73*len(in.Creatures)+40*len(in.Plants)+33*len(in.Structures))
+	buf := make([]byte, 0, 256+81*len(in.Creatures)+40*len(in.Plants)+41*len(in.Structures))
 	buf = append(buf, regionTaskDomain...)
 
 	buf = appendI32(buf, config.Width, config.Height, config.RegionWidth, config.RegionHeight)

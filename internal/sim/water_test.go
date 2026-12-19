@@ -22,8 +22,8 @@ func drawnWater(t *testing.T, config WorldConfig, rows ...string) WorldConfig {
 		}
 	}
 	waterFor(config)
-	waterMaps.Lock()
-	defer waterMaps.Unlock()
+	waterMaps.mu.Lock()
+	defer waterMaps.mu.Unlock()
 	key := waterKey{config.Width, config.Height, config.Seed, config.Water}
 	drawn := waterMaps.byKey[key]
 	old := *drawn
@@ -226,6 +226,8 @@ func TestWetWorldRunsAndResumes(t *testing.T) {
 		rules := e.Rules
 		rules.Environment.Fertility = FertilityRules{Scale: 10, Threshold: 400}
 		rules.Trees = TreeRules{Floor: 40, PerTick: 2, Wood: 5}
+		rules.Environment.Fertility.Rock = testRock
+		rules.Outcrops = OutcropRules{Floor: 20, PerTick: 2, Stone: 5}
 		rules.Immigration.Herbivore = Immigration{Floor: 60, PerTick: 4, Energy: 20}
 		rules.Immigration.Predator = Immigration{Floor: 15, PerTick: 4, Energy: 20}
 		w, err := NewPopulatedWorld("wet", config, e.Initial, WithRules(rules), WithBehavior(e.Behavior))
@@ -317,7 +319,7 @@ func TestNoiseMapsDiffer(t *testing.T) {
 	}
 	maps := map[string][]int64{}
 	for seed := range uint64(4) {
-		for _, kind := range []DecisionKind{DecisionKindFertility, DecisionKindLakes, DecisionKindRivers} {
+		for _, kind := range []DecisionKind{DecisionKindFertility, DecisionKindLakes, DecisionKindRivers, DecisionKindRock} {
 			maps[fmt.Sprintf("seed %d, kind %d", seed, kind)] = draw(seed, kind)
 		}
 	}

@@ -144,14 +144,15 @@ func TestEncodePreservesStructures(t *testing.T) {
 	// structures yet.
 	w := sim.NewWorld("built", config, sim.WithRules(sim.Rules{
 		Reproduction: sim.DefaultRules().Reproduction,
-		Work:         sim.WorkRules{Gather: 1, Carry: 10, WallWood: 2, DoorWood: 3, SeedCarry: 5, SeedBite: 3, SeedlingEnergy: 1},
+		Work:         sim.WorkRules{Gather: 1, Carry: 10, WallWood: 2, DoorWood: 3, StoneCarry: 6, SeedCarry: 5, SeedBite: 3, SeedlingEnergy: 1},
 	}))
-	w.AddCreature(sim.Creature{Kind: sim.KindHerbivore, Position: sim.Position{X: 1, Y: 1}, Energy: 5, Health: 1, Wood: 3})
+	w.AddCreature(sim.Creature{Kind: sim.KindHerbivore, Position: sim.Position{X: 1, Y: 1}, Energy: 5, Health: 1, Wood: 3, Stone: 2})
 	// A person in a doorway, the one structure a creature may share.
 	w.AddCreature(sim.Creature{Kind: sim.KindPerson, Controller: 1, Position: sim.Position{X: 3, Y: 3}, Energy: 5, Health: 1, Seeds: 4})
 	w.AddStructure(sim.Structure{ID: 7, Kind: sim.StructureDoor, Position: sim.Position{X: 3, Y: 3}, Wood: 3})
 	w.AddPlant(sim.Plant{Position: sim.Position{X: 6, Y: 6}, Energy: 5, Health: 1})
 	w.AddStructure(sim.Structure{ID: 9, Kind: sim.StructureWall, Position: sim.Position{X: 2, Y: 1}, Wood: 2, Version: 4})
+	w.AddStructure(sim.Structure{ID: 12, Kind: sim.StructureOutcrop, Position: sim.Position{X: 4, Y: 2}, Stone: 9})
 	w.AddStructure(sim.Structure{ID: 5, Kind: sim.StructureTree, Position: sim.Position{X: 4, Y: 4}, Wood: 10})
 	step(t, w, 1)
 	want := checkpointOf(t, w)
@@ -231,6 +232,7 @@ func TestDecodeRejectsCorruptFiles(t *testing.T) {
 		{"tampered tick", encoded(t, func(f *file) { f.Tick++ }), ErrHashMismatch.Error()},
 		{"reordered plants", encoded(t, func(f *file) { f.Plants[0], f.Plants[1] = f.Plants[1], f.Plants[0] }), ErrHashMismatch.Error()},
 		{"tampered controller", encoded(t, func(f *file) { f.Creatures[0].Controller++ }), ErrHashMismatch.Error()},
+		{"tampered stone", encoded(t, func(f *file) { f.Creatures[0].Stone++ }), ErrHashMismatch.Error()},
 		{"tampered wood", encoded(t, func(f *file) { f.Creatures[0].Wood++ }), ErrHashMismatch.Error()},
 		{"added structure", encoded(t, func(f *file) {
 			f.Structures = append(f.Structures, sim.Structure{ID: f.NextEntity, Kind: sim.StructureTree, Wood: 1})
@@ -242,6 +244,7 @@ func TestDecodeRejectsCorruptFiles(t *testing.T) {
 		{"format 11", encoded(t, func(f *file) { f.Format = 11 }), ErrFormat.Error()},
 		// Format 12 has this layout, but its worlds drew other random streams.
 		{"format 12", encoded(t, func(f *file) { f.Format = 12 }), ErrFormat.Error()},
+		{"format 13", encoded(t, func(f *file) { f.Format = 13 }), ErrFormat.Error()},
 		{"unknown field", append(bytes.TrimSuffix(encoded(t, func(*file) {}), []byte("}")), []byte(`,"extra":1}`)...), "unknown field"},
 		{"trailing data", append(encoded(t, func(*file) {}), []byte(` {}`)...), "unexpected data"},
 		{"truncated", encoded(t, func(*file) {})[:100], "decode checkpoint"},

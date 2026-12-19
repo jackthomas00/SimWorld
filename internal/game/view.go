@@ -21,7 +21,7 @@ import (
 // with a full window.
 
 // Level of detail: exact values only where a player needs them. A player
-// gets their own creature's energy and wood, and the energy of plants within
+// gets their own creature's energy and what it carries, and the energy of plants within
 // NearRadius of it (what they could eat this tick or after one move). Every
 // other plant is sent as a growth stage and every other creature with a
 // weak flag instead of its energy. Plants grow every tick and predators
@@ -39,7 +39,7 @@ import (
 // predator hungry enough to hunt.
 //
 // Structures are always sent whole: they change only when someone takes wood
-// from them.
+// or stone from them.
 const NearRadius = 2
 
 // DefaultViewRadius is the window's reach in cells from the player's
@@ -62,6 +62,10 @@ type playRules struct {
 	WallWood int64 `json:"wallWood"` // what a wall costs and holds; 0 when there is no building
 	DoorWood int64 `json:"doorWood"` // what a door costs and holds; 0 when there are no doors
 	TreeWood int64 `json:"treeWood"` // what a new tree holds
+	// StoneCarry is the most stone a person holds, 0 when there is none to
+	// take, and OutcropStone what a new outcrop holds.
+	StoneCarry   int64 `json:"stoneCarry"`
+	OutcropStone int64 `json:"outcropStone"`
 	// SeedCarry is the most seeds a person holds, 0 when there is no planting.
 	SeedCarry int64 `json:"seedCarry"`
 	// Night is when predators sense you from farther away, and hunt you even
@@ -97,23 +101,25 @@ func newPlayRules(rules sim.Rules, behavior sim.BehaviorRules) playRules {
 		work = sim.WorkRules{}
 	}
 	return playRules{
-		Strike:    max(1, rules.Feeding.PersonStrike),
-		Carry:     work.Carry,
-		WallWood:  work.WallWood,
-		DoorWood:  work.DoorWood,
-		SeedCarry: work.SeedCarry,
-		TreeWood:  rules.Trees.Wood,
-		Health:    rules.People.Health,
-		HealAt:    healAt,
-		Sense:     behavior.SenseRadius,
-		Night:     behavior.Night,
-		sated:     behavior.PredatorSatedAt,
-		Bite:      rules.People.Bite,
-		Upkeep:    rules.Metabolism.Person,
-		StepCost:  rules.Movement.EnergyCost,
-		Full:      full,
-		Weak:      rules.Reproduction.Herbivore.OffspringEnergy,
-		Stages:    [2]int64{grown / 2, grown * 17 / 20},
+		Strike:       max(1, rules.Feeding.PersonStrike),
+		Carry:        work.Carry,
+		WallWood:     work.WallWood,
+		DoorWood:     work.DoorWood,
+		SeedCarry:    work.SeedCarry,
+		TreeWood:     rules.Trees.Wood,
+		StoneCarry:   work.StoneCarry,
+		OutcropStone: rules.Outcrops.Stone,
+		Health:       rules.People.Health,
+		HealAt:       healAt,
+		Sense:        behavior.SenseRadius,
+		Night:        behavior.Night,
+		sated:        behavior.PredatorSatedAt,
+		Bite:         rules.People.Bite,
+		Upkeep:       rules.Metabolism.Person,
+		StepCost:     rules.Movement.EnergyCost,
+		Full:         full,
+		Weak:         rules.Reproduction.Herbivore.OffspringEnergy,
+		Stages:       [2]int64{grown / 2, grown * 17 / 20},
 	}
 }
 
@@ -126,21 +132,35 @@ type terrainJSON struct {
 	// each byte first, set where the cell is under water. It is base64 in
 	// JSON, and left out of a world without water.
 	Water []byte `json:"water,omitempty"`
+	// Rock is the same for rocky ground, where nothing grows by itself and
+	// outcrops stand.
+	Rock []byte `json:"rock,omitempty"`
 }
 
-func newTerrain(config sim.WorldConfig) (terrainJSON, error) {
-	t := terrainJSON{Width: config.Width, Height: config.Height}
+func newTerrain(config sim.WorldConfig, ground sim.FertilityRules) (terrainJSON, error) {
 	wet, err := sim.Water(config)
-	if err != nil || wet == nil {
-		return t, err
+	if err != nil {
+		return terrainJSON{}, err
 	}
-	t.Water = make([]byte, (len(wet)+7)/8)
-	for i, under := range wet {
-		if under {
-			t.Water[i/8] |= 1 << (i % 8)
+	rocky, err := sim.Rock(config, ground.Rock)
+	if err != nil {
+		return terrainJSON{}, err
+	}
+	return terrainJSON{Width: config.Width, Height: config.Height, Water: bitset(wet), Rock: bitset(rocky)}, nil
+}
+
+// bitset packs cells as terrainJSON describes, and is nil for none.
+func bitset(cells []bool) []byte {
+	if cells == nil {
+		return nil
+	}
+	b := make([]byte, (len(cells)+7)/8)
+	for i, set := range cells {
+		if set {
+			b[i/8] |= 1 << (i % 8)
 		}
 	}
-	return t, nil
+	return b
 }
 
 func (r playRules) plantStage(energy int64) int64 {
@@ -260,6 +280,10 @@ func (r playRules) appendCreature(b []byte, c sim.Creature, exact bool) []byte {
 			b = append(b, `,"wood":`...)
 			b = strconv.AppendInt(b, c.Wood, 10)
 		}
+		if c.Stone > 0 {
+			b = append(b, `,"stone":`...)
+			b = strconv.AppendInt(b, c.Stone, 10)
+		}
 		if c.Seeds > 0 {
 			b = append(b, `,"seeds":`...)
 			b = strconv.AppendInt(b, c.Seeds, 10)
@@ -311,8 +335,14 @@ func appendStructure(b []byte, st sim.Structure) []byte {
 	b = strconv.AppendInt(b, int64(st.Position.X), 10)
 	b = append(b, `,"y":`...)
 	b = strconv.AppendInt(b, int64(st.Position.Y), 10)
-	b = append(b, `,"wood":`...)
-	b = strconv.AppendInt(b, st.Wood, 10)
+	if st.Wood > 0 {
+		b = append(b, `,"wood":`...)
+		b = strconv.AppendInt(b, st.Wood, 10)
+	}
+	if st.Stone > 0 {
+		b = append(b, `,"stone":`...)
+		b = strconv.AppendInt(b, st.Stone, 10)
+	}
 	return append(b, '}')
 }
 

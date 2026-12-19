@@ -19,9 +19,12 @@ type FertilityRules struct {
 	// sprouts are placed only on cells whose fertility is at least
 	// Threshold. It must be in [0, FertilityMax].
 	Threshold int32
+	// Rock is ground where nothing grows by itself, whatever its fertility.
+	Rock RockRules
 }
 
-// Enabled reports whether the map restricts plants at all.
+// Enabled reports whether there is a fertility map. Rock restricts plants
+// with or without one.
 func (r FertilityRules) Enabled() bool {
 	return r.Scale > 0
 }
@@ -33,7 +36,7 @@ func (r FertilityRules) validate() error {
 	if r.Threshold < 0 || r.Threshold > FertilityMax {
 		return fmt.Errorf("fertility threshold must be between 0 and %d: %d", FertilityMax, r.Threshold)
 	}
-	return nil
+	return r.Rock.validate()
 }
 
 // valueNoise is a smooth map of values in [0, FertilityMax): one draw per
@@ -72,11 +75,12 @@ func (n valueNoise) at(p Position) int32 {
 }
 
 // fertilityMap is one world's fertility, from its own noise
-// (DecisionKindFertility), and its water, where nothing grows.
+// (DecisionKindFertility), and its water and rock, where nothing grows.
 type fertilityMap struct {
 	rules FertilityRules
 	noise valueNoise
 	water *waterMap
+	rock  *rockMap
 }
 
 // newFertilityMap draws the map for config. A disabled one has no noise.
@@ -84,7 +88,7 @@ func newFertilityMap(config WorldConfig, rules FertilityRules) (fertilityMap, er
 	if err := rules.validate(); err != nil {
 		return fertilityMap{}, err
 	}
-	m := fertilityMap{rules: rules, water: waterFor(config)}
+	m := fertilityMap{rules: rules, water: waterFor(config), rock: rockFor(config, rules.Rock)}
 	if rules.Enabled() {
 		m.noise = newValueNoise(config, rules.Scale, DecisionKindFertility)
 	}
@@ -92,7 +96,7 @@ func newFertilityMap(config WorldConfig, rules FertilityRules) (fertilityMap, er
 }
 
 // at returns the fertility of an in-bounds cell, whether or not it is under
-// water. A disabled map returns FertilityMax-1 everywhere.
+// water or rocky. A disabled map returns FertilityMax-1 everywhere.
 func (m fertilityMap) at(p Position) int32 {
 	if !m.rules.Enabled() {
 		return FertilityMax - 1
@@ -102,7 +106,7 @@ func (m fertilityMap) at(p Position) int32 {
 
 // fertile reports whether plants may be placed on an in-bounds cell.
 func (m fertilityMap) fertile(p Position) bool {
-	return !m.water.at(p) && (!m.rules.Enabled() || m.at(p) >= m.rules.Threshold)
+	return !m.water.at(p) && !m.rock.at(p) && (!m.rules.Enabled() || m.at(p) >= m.rules.Threshold)
 }
 
 // Fertility returns every cell's fertility in row-major order (index

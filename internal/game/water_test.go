@@ -41,10 +41,10 @@ func TestStepGoesAlongABank(t *testing.T) {
 func TestNothingIsMadeOnWater(t *testing.T) {
 	g := wetGround(nil, at(6, 5))
 	for _, kind := range []string{pressBuild, pressDoor} {
-		if _, b := g.work(at(5, 5), 10, pressRequest{Kind: kind, X: 6, Y: 5}); b != nil {
+		if _, b := g.work(at(5, 5), sim.Creature{Wood: 10}, pressRequest{Kind: kind, X: 6, Y: 5}); b != nil {
 			t.Errorf("%s on water: %+v", kind, b)
 		}
-		if _, b := g.work(at(5, 5), 10, pressRequest{Kind: kind, X: 4, Y: 5}); b == nil {
+		if _, b := g.work(at(5, 5), sim.Creature{Wood: 10}, pressRequest{Kind: kind, X: 4, Y: 5}); b == nil {
 			t.Errorf("%s on land: nothing", kind)
 		}
 	}
@@ -53,7 +53,7 @@ func TestNothingIsMadeOnWater(t *testing.T) {
 	}
 }
 
-// What clients are told about water is what the engine uses.
+// What clients are told about water and rock is what the engine uses.
 func TestTerrainMatchesTheEngine(t *testing.T) {
 	w, err := DefaultWorld(2, 64)
 	if err != nil {
@@ -71,12 +71,16 @@ func TestTerrainMatchesTheEngine(t *testing.T) {
 		t.Fatal(err)
 	}
 	under, lakes := sim.WaterAt(w.Config()), 0
+	rocky, err := sim.Rock(w.Config(), DefaultWorldSettings().Fertility.Rock)
+	if err != nil {
+		t.Fatal(err)
+	}
 	for i := range 64 * 64 {
 		want := under(at(int32(i%64), int32(i/64)))
 		if want {
 			lakes++
 		}
-		if got.Water[i/8]>>(i%8)&1 == 1 != want {
+		if got.Water[i/8]>>(i%8)&1 == 1 != want || got.Rock[i/8]>>(i%8)&1 == 1 != rocky[i] {
 			t.Fatalf("cell %d: wrong", i)
 		}
 	}

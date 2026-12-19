@@ -2,7 +2,7 @@
 
 SimWorld is a deterministic ecosystem simulator in Go (plants, herbivores, predators on a grid). The ecosystem is only the workload. The real goals are atomic ticks, reproducible runs, checkpoints and replay, and eventually a world partitioned across workers that gives the same results as a single process.
 
-There are two tracks: the **engine** (everything above, tracked in the roadmap) and a **game**, an MMO built on the engine to learn real-time multiplayer system design. The game track is planned in [docs/game.md](docs/game.md). G1, the first slice, is built: the engine side (creature controllers, player inputs, an input log with replay), the game server and its browser client. G2, people who gather and build, is in progress; see [docs/g2-plan.md](docs/g2-plan.md). G3, doors, farming, terrain, homes and a beginner village, is in progress: doors, planting and water are in; see [docs/g3-plan.md](docs/g3-plan.md).
+There are two tracks: the **engine** (everything above, tracked in the roadmap) and a **game**, an MMO built on the engine to learn real-time multiplayer system design. The game track is planned in [docs/game.md](docs/game.md). G1, the first slice, is built: the engine side (creature controllers, player inputs, an input log with replay), the game server and its browser client. G2, people who gather and build, is in progress; see [docs/g2-plan.md](docs/g2-plan.md). G3, doors, farming, terrain, homes and a beginner village, is in progress: doors, planting, water and stone are in; see [docs/g3-plan.md](docs/g3-plan.md).
 
 ## Commands
 
@@ -50,9 +50,11 @@ Code:
 | `environment.go` | aging, plant growth, seeding and sprouting, metabolism |
 | `fertility.go` | optional fertility map derived from the seed: limits where plants are placed; not state, so neither hashed nor saved |
 | `water.go` | optional lakes and rivers derived from the seed (`WorldConfig.Water`): they keep everything out and never cut land apart; not state, so neither hashed nor saved |
+| `rock.go` | optional rocky ground derived from the seed (`FertilityRules.Rock`): nothing grows there by itself and outcrops stand only there; not state |
+| `mapcache.go` | remembers the water and rock maps of the last worlds used |
 | `immigration.go` | optional population floors: creatures arrive while their kind is below its floor |
-| `work.go` | gathering wood, building walls and doors, and seeds and planting: `WorkRules` and the work phase, resolved in a drawn order |
-| `structures.go` | trees and walls: the corner rule every phase shares, and optional tree growth |
+| `work.go` | gathering wood and stone, building walls and doors, and seeds and planting: `WorkRules` and the work phase, resolved in a drawn order |
+| `structures.go` | trees, walls, doors and outcrops: the corner rule every phase shares, and optional growth of trees and outcrops |
 | `movement.go`, `feeding.go`, `reproduction.go` | per-phase resolvers; each returns outcomes and rejections |
 | `behavior.go` | `BehaviorRules` and the rule-based intent generator |
 | `random.go` | counter-based PCG stream per (seed, tick, actor, decision kind, ordinal) |
@@ -78,7 +80,7 @@ Code:
 
 ## Tick pipeline
 
-`Step` takes the write lock, deep-copies the committed state into a **snapshot** (for intent generation) and a **working** copy (for mutation), then runs: external inputs (`StepWith` only: checked against the snapshot, control changes applied to working), aging, then environment (growth, seeding, sprouting, immigration, tree growth), then metabolism and people's healing, then intent generation (reads the snapshot S_t, not the post-environment state; generated intents for controlled creatures are dropped and accepted player intents merged in), then movement, feeding, reproduction, work (people's gathering, building and planting), `removeDead`, `Tick+1`, `validateState`, and finally publishes with a single assignment. Any error leaves the committed state untouched.
+`Step` takes the write lock, deep-copies the committed state into a **snapshot** (for intent generation) and a **working** copy (for mutation), then runs: external inputs (`StepWith` only: checked against the snapshot, control changes applied to working), aging, then environment (growth, seeding, sprouting, immigration, tree and outcrop growth), then metabolism and people's healing, then intent generation (reads the snapshot S_t, not the post-environment state; generated intents for controlled creatures are dropped and accepted player intents merged in), then movement, feeding, reproduction, work (people's gathering, building and planting), `removeDead`, `Tick+1`, `validateState`, and finally publishes with a single assignment. Any error leaves the committed state untouched.
 
 ## Determinism rules (do not break)
 

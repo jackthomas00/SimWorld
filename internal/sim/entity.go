@@ -46,6 +46,9 @@ type Creature struct {
 	// Wood is how much wood the creature carries. It is never negative.
 	Wood int64 `json:"wood"`
 
+	// Stone is how much stone the creature carries. It is never negative.
+	Stone int64 `json:"stone"`
+
 	// Seeds is how many seeds the creature carries. It is never negative.
 	Seeds int64 `json:"seeds"`
 
@@ -76,6 +79,9 @@ const (
 	// in its cell and step or reach across it. It blocks every animal, and
 	// nothing else may be placed in it.
 	StructureDoor
+	// StructureOutcrop is rock that people take stone from. It grows only on
+	// rocky ground and cannot be built.
+	StructureOutcrop
 )
 
 func (k StructureKind) String() string {
@@ -86,6 +92,8 @@ func (k StructureKind) String() string {
 		return "wall"
 	case StructureDoor:
 		return "door"
+	case StructureOutcrop:
+		return "outcrop"
 	default:
 		return fmt.Sprintf("StructureKind(%d)", uint8(k))
 	}
@@ -93,17 +101,29 @@ func (k StructureKind) String() string {
 
 // Structure is something that fills a whole cell: no living creature, living
 // plant or other structure shares it, except a person in a door. It holds
-// wood, and one with none left does not exist.
+// a material, and one with none left does not exist.
 type Structure struct {
 	ID       EntityID      `json:"id"`
 	Kind     StructureKind `json:"kind"`
 	Position Position      `json:"position"`
 
-	// Wood is how much wood the structure holds. It is positive.
-	Wood int64 `json:"wood"`
+	// Wood and Stone are how much of each the structure holds. An outcrop
+	// holds only stone and every other kind only wood, and what it holds is
+	// positive.
+	Wood  int64 `json:"wood"`
+	Stone int64 `json:"stone"`
 
 	// Incremented whenever this structure's committed state changes.
 	Version uint64 `json:"version"`
+}
+
+// stocked reports whether the structure holds what its kind has to: some stone
+// and no wood for an outcrop, and some wood and no stone for any other.
+func (s Structure) stocked() bool {
+	if s.Kind == StructureOutcrop {
+		return s.Stone > 0 && s.Wood == 0
+	}
+	return s.Wood > 0 && s.Stone == 0
 }
 
 func (c Creature) IsAlive() bool {

@@ -163,7 +163,7 @@ func New(w *sim.World, opts Options) (*Server, error) {
 	if err != nil {
 		return nil, fmt.Errorf("game: %w", err)
 	}
-	terrain, err := newTerrain(cp.Config)
+	terrain, err := newTerrain(cp.Config, cp.Rules.Environment.Fertility)
 	if err != nil {
 		return nil, fmt.Errorf("game: %w", err)
 	}
@@ -470,7 +470,7 @@ func worldJSON(config sim.WorldConfig, state sim.WorldState, hash sim.StateHash)
 	}
 	for _, id := range state.StructureIDs {
 		st := state.Structures[id]
-		t.Structures = append(t.Structures, structureJSON{ID: id, Kind: st.Kind, X: st.Position.X, Y: st.Position.Y, Wood: st.Wood})
+		t.Structures = append(t.Structures, structureJSON{ID: id, Kind: st.Kind, X: st.Position.X, Y: st.Position.Y, Wood: st.Wood, Stone: st.Stone})
 	}
 	data, err := json.Marshal(t)
 	if err != nil {

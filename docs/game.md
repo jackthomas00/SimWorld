@@ -597,6 +597,37 @@ What stays:
 - **Farms** (`FARM=1`): the [Planting](#planting) conclusions hold. No row moved by more than 2 of 12 pens after 6 days. At half growth every barren pen is still dead by the fourth day, and everyone sealed in did exactly as before.
 - **Floors:** neither kind came near dying out, and the sparse-world and floor tests pass unchanged.
 
+### Stone
+
+About 8% of the dry land is grey, rocky ground, in patches some 10 cells across, from the world's seed ([spec](tick-semantics.md#rock)). No food grows there by itself and no trees stand there. What it has is outcrops, one for about every ten rocky cells.
+
+- **You take stone as you take wood**: hold Space next to an outcrop, or press on it. One outcrop holds 10, which is all you can carry, and it takes 2 seconds. Stone does not take up room for wood.
+- **A used-up outcrop is gone**, and another appears on rock somewhere else, as with trees.
+- **Nothing is built with it yet.** Beds, the next step, will cost stone.
+
+**How long is the trip?** Measured with `STONE=1 go test ./internal/game -run TestStoneTrips -v`, on seeds 1-12. From a fertile cell, the nearest outcrop is 15 steps away in the middle case and 38 or more for one cell in ten. Seeds differ: the median is 8 steps on one and 47 on another, where a lake and one far patch make stone a real journey.
+
+48 scripted players walk from a meadow to the nearest outcrop, fill up and walk back to any meadow. They run from predators at 4 cells and react 2 ticks late:
+
+| They set out | Trips | Average length | Died on the way |
+| --- | --- | --- | --- |
+| In the first quarter of a day | 787 | 164 ticks (33 s) | 7% |
+| At any time | 1931 | 149 ticks (30 s) | 24%, four in five of them at night |
+
+So the trip is short and fairly safe for someone who watches the clock, and dangerous for someone who does not. If playtests find stone too easy, `Outcrops`, `Rock.Share` and `OutcropStone` are the settings to lower.
+
+**What rock does to the world**, as in [Independent seeds](#independent-seeds):
+
+| | Without stone | With stone |
+| --- | --- | --- |
+| Herbivores (lowest to highest) | 226 (104-341) | 209 (82-311) |
+| Predators | 12 | 12 |
+| Hunter in the open: killed per day, per night | 0.34, 0.80 | 0.35, 0.97 |
+| The same: average life | 1314 ticks | 1137 ticks |
+| The same, sheltering at night: average life | 2690 ticks | 2795 ticks |
+
+Rock takes land from the meadows, so there are fewer herbivores. Nights in the open came out somewhat deadlier; people who shelter were not affected.
+
 ## Later, roughly in order
 
 - **Interest management.** Done; see [Interest management](#interest-management). Next, if needed: a minimap on a slower update, and a bigger window for faster creatures.

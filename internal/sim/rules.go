@@ -14,10 +14,13 @@ type Rules struct {
 	// Trees keeps trees standing on barren ground. The zero value disables
 	// it.
 	Trees TreeRules
+	// Outcrops keeps rock to take stone from on rocky ground. The zero value
+	// disables it.
+	Outcrops OutcropRules
 	// People configures players' creatures. The zero value takes none.
 	People PersonRules
-	// Work configures gathering wood, building walls and doors, and planting. The zero value
-	// disables both.
+	// Work configures gathering wood and stone, building walls and doors, and
+	// planting. The zero value disables all of it.
 	Work WorkRules
 }
 
@@ -97,6 +100,6 @@ func DefaultRules() Rules {
 			Predator:  BirthRules{EnergyCost: 50, OffspringEnergy: 25, OffspringHealth: 1},
 		},
 		People: PersonRules{Energy: 30, Health: 1, Bite: 3, Full: 40, SpawnClearance: 5},
-		Work:   WorkRules{Gather: 1, Carry: 10, WallWood: 2, DoorWood: 3, SeedCarry: 5, SeedBite: 3, SeedlingEnergy: 1},
+		Work:   WorkRules{Gather: 1, Carry: 10, WallWood: 2, DoorWood: 3, StoneCarry: 10, SeedCarry: 5, SeedBite: 3, SeedlingEnergy: 1},
 	}
 }

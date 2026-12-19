@@ -69,9 +69,10 @@ func measure(w *sim.World, s WorldSettings) sweepStats {
 		r.taken = 1 - float64(free)/float64(inBounds)
 	}
 	fert, _ := sim.Fertility(cfg, s.Fertility)
+	rocky, _ := sim.Rock(cfg, s.Fertility.Rock)
 	nf := 0
-	for _, v := range fert {
-		if v >= s.Fertility.Threshold {
+	for i, v := range fert {
+		if v >= s.Fertility.Threshold && (rocky == nil || !rocky[i]) {
 			nf++
 		}
 	}

@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"fmt"
 	"slices"
-	"sync"
 )
 
 // WaterRules configure lakes and rivers. They depend only on the world's
@@ -75,16 +74,9 @@ type waterKey struct {
 	rules         WaterRules
 }
 
-// waterMaps remembers the maps of the last maxWaterMaps worlds used. Every
-// phase of every tick needs one, and building it visits the whole world. A
-// map is a pure function of its key, so remembering it cannot change a result.
-var waterMaps struct {
-	sync.Mutex
-	byKey map[waterKey]*waterMap
-	order []waterKey // oldest first
-}
-
-const maxWaterMaps = 64
+// waterMaps remembers the maps of the last worlds used: every phase of every
+// tick needs one, and building it visits the whole world.
+var waterMaps mapCache[waterKey, *waterMap]
 
 // waterFor returns config's water map, or nil if it has none or its rules are
 // invalid, which validateState and World.step report.
@@ -93,22 +85,7 @@ func waterFor(config WorldConfig) *waterMap {
 		return nil
 	}
 	key := waterKey{config.Width, config.Height, config.Seed, config.Water}
-	waterMaps.Lock()
-	defer waterMaps.Unlock()
-	if m, ok := waterMaps.byKey[key]; ok {
-		return m
-	}
-	m := newWaterMap(config)
-	if waterMaps.byKey == nil {
-		waterMaps.byKey = map[waterKey]*waterMap{}
-	}
-	if len(waterMaps.order) == maxWaterMaps {
-		delete(waterMaps.byKey, waterMaps.order[0])
-		waterMaps.order = slices.Delete(waterMaps.order, 0, 1)
-	}
-	waterMaps.byKey[key] = m
-	waterMaps.order = append(waterMaps.order, key)
-	return m
+	return waterMaps.get(key, func() *waterMap { return newWaterMap(config) })
 }
 
 // newWaterMap draws the lakes and rivers and then makes sure that all land

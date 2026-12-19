@@ -4,7 +4,7 @@
 //
 // Each bot joins, reads the event stream and keeps one input in flight:
 // after a tick it decides (run from a predator it can see close by, else eat
-// if hungry and a herbivore or a plant is in reach, else take wood from a tree
+// if hungry and a herbivore or a plant is in reach, else take wood from a tree or stone from an outcrop
 // in reach while there is room for it, else now and then plant a seed or
 // build a wall or a door, else step to a random free neighbor, doors included; one that is boxed in
 // takes a wall down), sends the input, and waits for its
@@ -211,8 +211,9 @@ const (
 
 // The structure kinds a bot cares about (sim.StructureKind).
 const (
-	structureTree = 1
-	structureDoor = 3
+	structureTree    = 1
+	structureDoor    = 3
+	structureOutcrop = 4
 )
 
 // doorOdds is how many of the things a bot builds are doors, one in so many,
@@ -238,6 +239,7 @@ type creature struct {
 	Y      int32  `json:"y"`
 	Energy *int64 `json:"energy"`
 	Wood   int64  `json:"wood"`
+	Stone  int64  `json:"stone"`
 	Seeds  int64  `json:"seeds"`
 }
 
@@ -289,6 +291,7 @@ type bot struct {
 	bite, hungry    int64
 	carry, wallWood int64 // zero when the world has no building
 	doorWood        int64 // zero when the world has no doors
+	stoneCarry      int64 // zero when the world has no stone
 	// From /game/terrain: a bit per cell, set where there is water.
 	water      []byte
 	waterWidth int32
@@ -393,12 +396,15 @@ func (b *bot) readRules(ctx context.Context) error {
 		Carry    int64 `json:"carry"`
 		WallWood int64 `json:"wallWood"`
 		DoorWood int64 `json:"doorWood"`
+
+		StoneCarry int64 `json:"stoneCarry"`
 	}
 	if err := json.NewDecoder(res.Body).Decode(&r); err != nil {
 		return fmt.Errorf("rules: %w", err)
 	}
 	b.bite, b.hungry = r.Bite, b.cfg.Hungry
 	b.carry, b.wallWood, b.doorWood = r.Carry, r.WallWood, r.DoorWood
+	b.stoneCarry = r.StoneCarry
 	if b.hungry == 0 {
 		b.hungry = r.Full * 3 / 4
 	}
@@ -673,18 +679,27 @@ func (b *bot) decide(ctx context.Context, tick uint64) {
 				}
 			}
 		}
-		// The tree, or wall if boxed in, with the lowest ID in reach.
-		var wood uint64
+		// What it can gather from with the lowest ID in reach: a tree or
+		// outcrop it has room for, or a wall or door if boxed in.
+		gathers := func(s structure) bool {
+			switch s.Kind {
+			case structureTree:
+				return me.Wood < b.carry
+			case structureOutcrop:
+				return me.Stone < b.stoneCarry
+			}
+			return len(free) == 0
+		}
+		var source uint64
 		for _, s := range b.structures {
-			if distance(position{s.X, s.Y}, position{me.X, me.Y}) <= 1 && open(s.X, s.Y) && (wood == 0 || s.ID < wood) &&
-				(s.Kind == structureTree && me.Wood < b.carry || s.Kind != structureTree && len(free) == 0) {
-				wood = s.ID
+			if distance(position{s.X, s.Y}, position{me.X, me.Y}) <= 1 && open(s.X, s.Y) && (source == 0 || s.ID < source) && gathers(s) {
+				source = s.ID
 			}
 		}
 		switch {
-		case b.wallWood > 0 && wood != 0 && len(predators) == 0:
+		case b.wallWood > 0 && source != 0 && len(predators) == 0:
 			kind = "gather"
-			input = map[string]any{"gather": map[string]any{"target": wood}}
+			input = map[string]any{"gather": map[string]any{"target": source}}
 		case len(free) == 0:
 			return // boxed in by creatures: try again next tick
 		case me.Seeds > 0 && len(predators) == 0 && b.rng.IntN(plantOdds) == 0:

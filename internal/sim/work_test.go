@@ -255,6 +255,7 @@ func TestWorkFollowsTheOtherPhases(t *testing.T) {
 func TestWorkRulesAreValidated(t *testing.T) {
 	for _, bad := range []WorkRules{
 		{Gather: -1}, {Gather: 1, Carry: 1}, {Gather: 1, Carry: 1, WallWood: -1}, {Gather: 1, Carry: 1, WallWood: 2},
+		{Gather: 1, Carry: 2, WallWood: 2, StoneCarry: -1},
 	} {
 		assertStepFails(t, workWorld(nil, nil, bad), "work: ")
 	}

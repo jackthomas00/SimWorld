@@ -26,8 +26,9 @@ import (
 
 // Format is the file format version. Bump it whenever a line changes shape or
 // a type it embeds changes its JSON encoding, or when old logs would no longer
-// replay, as when format 6 changed the random streams.
-const Format = 6
+// replay, as when format 6 changed the random streams and format 7 the state
+// hash.
+const Format = 7
 
 var (
 	ErrFormat = errors.New("unsupported input log format")

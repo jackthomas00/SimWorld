@@ -83,6 +83,9 @@ func (w *World) step(inputs TickInputs) (TickReport, error) {
 	if err := applyTrees(w.config, &working, w.rules.Trees, w.rules.Environment.Fertility); err != nil {
 		return TickReport{}, fmt.Errorf("environment: %w", err)
 	}
+	if err := applyOutcrops(w.config, &working, w.rules.Outcrops, w.rules.Environment.Fertility); err != nil {
+		return TickReport{}, fmt.Errorf("environment: %w", err)
+	}
 	if err := applyMetabolism(&working, w.rules.Metabolism); err != nil {
 		return TickReport{}, fmt.Errorf("environment: %w", err)
 	}

@@ -17,7 +17,12 @@ func TestValidateStateRejectsInvalidStructures(t *testing.T) {
 		want   string
 	}{
 		{"valid", func(*WorldState, *Structure) {}, ""},
-		{"unknown kind", func(_ *WorldState, st *Structure) { st.Kind = 4 }, "unknown kind"},
+		{"unknown kind", func(_ *WorldState, st *Structure) { st.Kind = 5 }, "unknown kind"},
+		{"outcrop", func(_ *WorldState, st *Structure) { st.Kind, st.Wood, st.Stone = StructureOutcrop, 0, 5 }, ""},
+		{"outcrop without stone", func(_ *WorldState, st *Structure) { st.Kind, st.Wood = StructureOutcrop, 0 }, "must hold stone"},
+		{"outcrop with wood", func(_ *WorldState, st *Structure) { st.Kind, st.Stone = StructureOutcrop, 5 }, "must hold stone"},
+		{"tree with stone", func(_ *WorldState, st *Structure) { st.Stone = 5 }, "must hold wood"},
+		{"negative stone carried", func(s *WorldState, _ *Structure) { c := s.Creatures[1]; c.Stone = -1; s.Creatures[1] = c }, "negative stone"},
 		{"no wood", func(_ *WorldState, st *Structure) { st.Wood = 0 }, "must hold wood"},
 		{"out of bounds", func(_ *WorldState, st *Structure) { st.Position.X = 4 }, "outside world bounds"},
 		{"wrong key", func(_ *WorldState, st *Structure) { st.ID = 11 }, "does not match structure ID"},

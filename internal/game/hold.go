@@ -139,9 +139,11 @@ func (g ground) has(p sim.Position, kind viewKind) bool {
 	return false
 }
 
-func (g ground) tree(p sim.Position) bool {
+// natural reports whether p holds a tree or an outcrop: what people gather from
+// and walk around, as opposed to what they build.
+func (g ground) natural(p sim.Position) bool {
 	st, ok := g.structure(p)
-	return ok && st.Kind == sim.StructureTree
+	return ok && (st.Kind == sim.StructureTree || st.Kind == sim.StructureOutcrop)
 }
 
 // blocked reports whether p keeps a person out: water does, and any structure
@@ -161,7 +163,7 @@ func (g ground) cornerClosed(a, b sim.Position) bool {
 // returns false to stay. It goes around what is in the way where it can, so
 // that walking does not stop at every animal and tree:
 //   - a blocked diagonal becomes whichever straight step is open;
-//   - a straight step into a creature, tree or water becomes a diagonal past
+//   - a straight step into a creature, tree, outcrop or water becomes a diagonal past
 //     it, so you walk along a bank instead of stopping at it. A
 //     wall is there to stop people, so it does. A door lets them through.
 //
@@ -180,7 +182,7 @@ func (g ground) step(a sim.Position, dx, dy int32) (sim.Position, bool) {
 	switch {
 	case dx != 0 && dy != 0:
 		ways = append(ways, at(dx, 0), at(0, dy))
-	case g.has(ahead, viewCreature) || g.tree(ahead) || g.view.water(ahead):
+	case g.has(ahead, viewCreature) || g.natural(ahead) || g.view.water(ahead):
 		if dx != 0 {
 			ways = append(ways, at(dx, -1), at(dx, 1))
 		} else {
@@ -276,15 +278,15 @@ func (g ground) food(p sim.Position, last sim.EntityID) *feedRequest {
 	return plant
 }
 
-// wood picks the tree that the use key takes wood from, for a person who will
-// stand at p with the given wood. It never picks a wall: holding a key must
-// not take your shelter down.
-func (g ground) wood(p sim.Position, wood int64) *gatherRequest {
+// material picks the tree or outcrop that the use key takes from, for person c
+// who will stand at p. It never picks a wall: holding a key must not take your
+// shelter down.
+func (g ground) material(p sim.Position, c sim.Creature) *gatherRequest {
 	for dy := int32(-1); dy <= 1; dy++ {
 		for dx := int32(-1); dx <= 1; dx++ {
 			q := sim.Position{X: p.X + dx, Y: p.Y + dy}
-			if g.tree(q) {
-				if f, _ := g.work(p, wood, pressRequest{Kind: pressGather, X: q.X, Y: q.Y}); f != nil {
+			if g.natural(q) {
+				if f, _ := g.work(p, c, pressRequest{Kind: pressGather, X: q.X, Y: q.Y}); f != nil {
 					return f
 				}
 			}
@@ -303,12 +305,12 @@ func (g ground) structure(p sim.Position) (sim.Structure, bool) {
 	return sim.Structure{}, false
 }
 
-// work turns a press on a cell into a gather or a build for a person who
-// will stand at p with the given wood. Walls and doors come down with full
-// arms; trees need room for their wood. It returns neither when there is
+// work turns a press on a cell into a gather or a build for person c, who will
+// stand at p. Walls and doors come down with full arms; trees and outcrops need
+// room for what they give. It returns neither when there is
 // nothing to do there, or not any more: a press goes on after the tree is
 // gone and the wall stands. The client says why when the button goes down.
-func (g ground) work(p sim.Position, wood int64, w pressRequest) (*gatherRequest, *buildRequest) {
+func (g ground) work(p sim.Position, c sim.Creature, w pressRequest) (*gatherRequest, *buildRequest) {
 	to := sim.Position{X: w.X, Y: w.Y}
 	if to == p || !near(p, to, 1) || !to.InBounds(g.view.width, g.view.height) || g.cornerClosed(p, to) {
 		return nil, nil
@@ -318,11 +320,14 @@ func (g ground) work(p sim.Position, wood int64, w pressRequest) (*gatherRequest
 		return nil, nil
 	}
 	switch {
-	case w.Kind == pressGather && filled && (st.Kind != sim.StructureTree || wood < g.rules.Carry):
+	case w.Kind == pressGather && filled && st.Kind == sim.StructureTree && c.Wood >= g.rules.Carry,
+		w.Kind == pressGather && filled && st.Kind == sim.StructureOutcrop && c.Stone >= g.rules.StoneCarry:
+		return nil, nil
+	case w.Kind == pressGather && filled:
 		return &gatherRequest{Target: st.ID}, nil
-	case w.Kind == pressBuild && !filled && wood >= g.rules.WallWood:
+	case w.Kind == pressBuild && !filled && c.Wood >= g.rules.WallWood:
 		return nil, &buildRequest{X: to.X, Y: to.Y}
-	case w.Kind == pressDoor && !filled && g.rules.DoorWood > 0 && wood >= g.rules.DoorWood:
+	case w.Kind == pressDoor && !filled && g.rules.DoorWood > 0 && c.Wood >= g.rules.DoorWood:
 		return nil, &buildRequest{X: to.X, Y: to.Y, Door: true}
 	}
 	return nil, nil
@@ -344,7 +349,7 @@ func (g ground) planting(p sim.Position, seeds int64, w pressRequest) *sim.Posit
 // held. One the client named itself stands.
 //
 // The use key strikes prey in reach, or else eats a plant, or else takes wood
-// from a tree. So a person in a chase or on a walk past trees just keeps
+// from a tree or stone from an outcrop. So a person in a chase or on a walk past trees just keeps
 // it down.
 func (g ground) act(ses *session) {
 	h := ses.hold.take()
@@ -382,7 +387,7 @@ func (g ground) act(ses *session) {
 			ses.plant = g.planting(from, c.Seeds, p)
 			return ses.plant != nil
 		}
-		ses.gather, ses.build = g.work(from, c.Wood, p)
+		ses.gather, ses.build = g.work(from, c, p)
 		return ses.gather != nil || ses.build != nil
 	}
 	busy := ses.feed != nil || ses.gather != nil || ses.build != nil || ses.plant != nil
@@ -394,6 +399,6 @@ func (g ground) act(ses *session) {
 		busy = press(*h.Press)
 	}
 	if h.Use && !eat(g.food(from, ses.grazing)) && !busy {
-		ses.gather = g.wood(from, c.Wood)
+		ses.gather = g.material(from, c)
 	}
 }

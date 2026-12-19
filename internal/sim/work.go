@@ -6,12 +6,14 @@ import (
 	"slices"
 )
 
-// Work is what people do with wood: take it from trees, walls and doors, and
-// build walls and doors with it. Planting seeds is work too. It has its own phase, after reproduction. Only players ask
-// for it, so it is not part of Intents, which generators and distributed
-// workers produce.
+// Work is what people do with materials: take wood from trees, walls and doors
+// and stone from outcrops, and build walls and doors with wood. Planting seeds
+// is work too. It has its own phase, after reproduction. Only players ask for
+// it, so it is not part of Intents, which generators and distributed workers
+// produce.
 
-// GatherIntent asks the actor to take wood from a structure next to them.
+// GatherIntent asks the actor to take wood or stone from a structure next to
+// them, whichever it holds.
 // Taking the last of it removes the structure, so this is also how walls and
 // doors come down.
 type GatherIntent struct {
@@ -47,7 +49,7 @@ type PlantIntent struct {
 
 // WorkRules configure the work phase. The zero value disables it.
 type WorkRules struct {
-	// Gather is the most wood taken in one action. Zero refuses all work. It
+	// Gather is the most wood or stone taken in one action. Zero refuses all work. It
 	// must be non-negative, and the other fields are checked only when it is
 	// positive.
 	Gather int64
@@ -61,6 +63,9 @@ type WorkRules struct {
 	// doors cannot be built. It must be non-negative and, when positive, at
 	// most Carry.
 	DoorWood int64
+	// StoneCarry is the most stone a person can hold, apart from their wood.
+	// Zero means nobody can take any. It must be non-negative.
+	StoneCarry int64
 	// SeedCarry is the most seeds a person can hold. Zero means a world
 	// without seeds or planting. It must be non-negative, and the two fields
 	// below are checked only when it is positive.
@@ -93,6 +98,9 @@ func (r WorkRules) validate() error {
 	}
 	if r.Carry < r.DoorWood {
 		return fmt.Errorf("wood carried (%d) must be at least what a door costs (%d)", r.Carry, r.DoorWood)
+	}
+	if r.StoneCarry < 0 {
+		return fmt.Errorf("stone carried must be non-negative: %d", r.StoneCarry)
 	}
 	if r.SeedCarry < 0 {
 		return fmt.Errorf("seeds carried must be non-negative: %d", r.SeedCarry)
@@ -133,6 +141,7 @@ const (
 	WorkRejectedNoSeeds
 	WorkRejectedPlant
 	WorkRejectedWater
+	WorkRejectedStoneMax
 )
 
 // cost is what a structure of the given kind costs to build, or zero when it
@@ -169,6 +178,8 @@ func (r WorkRejection) String() string {
 		return "structures block the corner"
 	case WorkRejectedCarryingMax:
 		return "cannot carry more wood"
+	case WorkRejectedStoneMax:
+		return "cannot carry more stone"
 	case WorkRejectedOutOfBounds:
 		return "cell is out of bounds"
 	case WorkRejectedOccupied:
@@ -206,7 +217,8 @@ type workIntents struct {
 type WorkOutcome struct {
 	ActorID EntityID
 	Result  WorkRejection
-	// Gained is the wood a gather brought the actor.
+	// Gained is what a gather brought the actor: stone from an outcrop, and
+	// wood from anything else.
 	Gained int64
 	// Lost is wood that left a wall and was not carried off, because the
 	// actor had no room for it.
@@ -327,21 +339,25 @@ func resolveWork(config WorldConfig, state *WorldState, work workIntents, rules 
 			if o.Result = validateGather(state, structures, actor, *a.gather, rules); o.Result != WorkAccepted {
 				break
 			}
-			taken := min(rules.Gather, target.Wood)
-			kept := min(taken, max(rules.Carry-actor.Wood, 0))
-			if target.Kind == StructureTree {
+			holds, carried, carry := &target.Wood, &actor.Wood, rules.Carry
+			if target.Kind == StructureOutcrop {
+				holds, carried, carry = &target.Stone, &actor.Stone, rules.StoneCarry
+			}
+			taken := min(rules.Gather, *holds)
+			kept := min(taken, max(carry-*carried, 0))
+			if target.Kind == StructureTree || target.Kind == StructureOutcrop {
 				taken = kept
 			}
 			o.Gained, o.Lost = kept, taken-kept
 			if kept > 0 {
-				actor.Wood += kept
+				*carried += kept
 				actor.Version++
 				state.Creatures[actor.ID] = actor
 			}
-			target.Wood -= taken
+			*holds -= taken
 			target.Version++
 			state.Structures[target.ID] = target
-			if target.Wood == 0 {
+			if *holds == 0 {
 				delete(state.Structures, target.ID)
 				state.StructureIDs = slices.DeleteFunc(state.StructureIDs, func(id EntityID) bool { return id == target.ID })
 				delete(structures.kinds, target.Position)
@@ -413,6 +429,8 @@ func validateGather(state *WorldState, structures structureCells, actor Creature
 		// Walls still come down with full hands, or a person carrying all
 		// they can could be walled in for good.
 		return WorkRejectedCarryingMax
+	case target.Kind == StructureOutcrop && actor.Stone >= rules.StoneCarry:
+		return WorkRejectedStoneMax
 	}
 	return WorkAccepted
 }

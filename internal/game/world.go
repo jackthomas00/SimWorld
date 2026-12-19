@@ -69,8 +69,12 @@ type WorldSettings struct {
 	// replaced somewhere else. TreeWood is the wood each holds.
 	Trees    int
 	TreeWood int64
-	// Work is how fast people gather wood, how much they carry and what a
-	// wall and a door cost, and what seeds bring.
+	// Outcrops per 1000 cells, all on the rocky ground of Fertility.Rock, and
+	// the stone each holds. They are replaced as trees are.
+	Outcrops     int
+	OutcropStone int64
+	// Work is how fast people gather wood and stone, how much they carry and
+	// what a wall and a door cost, and what seeds bring.
 	Work sim.WorkRules
 	// AlarmRadius is how near another herbivore must be for its fright of a
 	// predator to spread. Zero disables it.
@@ -106,7 +110,9 @@ func DefaultWorldSettings() WorldSettings {
 		// About half the cells are fertile, and initial plants fill about a
 		// fifth of them.
 		Plants: 100, Herbivores: 45, Predators: 5,
-		Fertility: sim.FertilityRules{Scale: 10, Threshold: 500},
+		Fertility: sim.FertilityRules{Scale: 10, Threshold: 500,
+			// A few patches without food or wood, about 10 cells across.
+			Rock: sim.RockRules{Scale: 20, Share: 80}},
 		// Lakes, and rivers that run out of them and dry up: about a tenth of
 		// the world. Nothing is ever walled off by them.
 		Water: sim.WaterRules{Scale: 16, Lakes: 180, Rivers: 40, Reach: 450},
@@ -147,10 +153,12 @@ func DefaultWorldSettings() WorldSettings {
 		// Roughly one barren cell in sixteen: a tree is always a short walk
 		// from a meadow, and there is room to walk between them.
 		Trees: 30, TreeWood: 10,
+		// One rocky cell in ten. One outcrop fills you up, as one tree does.
+		Outcrops: 8, OutcropStone: 10,
 		// One tree fills your arms, in 10 ticks, and that is five walls: four
 		// close a shelter. A door costs a wall and a half, so three walls and
 		// a door take 9: still one tree.
-		Work: sim.WorkRules{Gather: 1, Carry: 10, WallWood: 2, DoorWood: 3,
+		Work: sim.WorkRules{Gather: 1, Carry: 10, WallWood: 2, DoorWood: 3, StoneCarry: 10,
 			// A whole bite gives a seed, so a meal from half full to full fills
 			// your pockets twice. A seedling is a third of a bite: it has to
 			// grow before it feeds anyone.
@@ -222,6 +230,9 @@ func NewWorld(seed uint64, size int32, s WorldSettings) (*sim.World, error) {
 	}
 	if n := s.Trees * cells / 1000; n > 0 {
 		rules.Trees = sim.TreeRules{Floor: int32(n), PerTick: 1, Wood: s.TreeWood}
+	}
+	if n := s.Outcrops * cells / 1000; n > 0 {
+		rules.Outcrops = sim.OutcropRules{Floor: int32(n), PerTick: 1, Stone: s.OutcropStone}
 	}
 	behavior.HerbivoreSpacing = s.HerbivoreSpacing
 	behavior.HerbivoreSatedAt = s.HerbivoreFull

@@ -107,6 +107,8 @@
     <div class="muted" id="lasts">&nbsp;</div>
     <div id="wood" style="margin-top:8px"></div>
     <div class="bar" id="woodBar"><div style="background:#b98a56"></div></div>
+    <div id="stone" style="margin-top:8px"></div>
+    <div class="bar" id="stoneBar"><div style="background:#8d95a1"></div></div>
     <div id="seeds" style="margin-top:8px"></div>
     <div class="muted" id="builds">&nbsp;</div>
     <div class="muted" id="where" style="margin-top:6px">&nbsp;</div>
@@ -121,16 +123,17 @@
     <h2>Controls</h2>
     <div class="keys">
       <span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></span><span>walk for as long as you hold it; two for a diagonal (arrows work too)</span>
-      <span><kbd>Space</kbd></span><span>hold to use whatever is marked: strike prey, or else eat a plant, or else chop a tree</span>
-      <span><kbd>Mouse</kbd></span><span>press on prey, a plant or a tree to do the same to that one; press on empty ground to build a wall, and drag to build more. On a wall or door, it takes the wood back</span>
+      <span><kbd>Space</kbd></span><span>hold to use whatever is marked: strike prey, or else eat a plant, or else take from a tree or outcrop</span>
+      <span><kbd>Mouse</kbd></span><span>press on prey, a plant, a tree or an outcrop to do the same to that one; press on empty ground to build a wall, and drag to build more. On a wall or door, it takes the wood back</span>
       <span><kbd>Right</kbd></span><span>builds even where a plant grows</span>
       <span><kbd>E</kbd></span><span>switch between building walls, building doors and planting seeds</span>
     </div>
-    <p class="muted" style="margin:8px 0 0"><span id="costs"></span> Plants are eaten standing still; everything else works on the run. You walk around animals and trees by yourself.</p>
+    <p class="muted" style="margin:8px 0 0"><span id="costs"></span> Plants are eaten standing still; everything else works on the run. You walk around animals, trees and outcrops by yourself.</p>
     <p class="muted" style="margin:8px 0 0">Herbivores run when you get close. You lunge at one from two cells away, so keep Space down as you chase. A red predator marked <b style="color:var(--bad)">!</b> is after you. Its bites cost hearts, and you can't fight back, so run. <span id="nights"></span> <span id="healing"></span></p>
     <p class="muted" style="margin:8px 0 0" id="building"></p>
     <p class="muted" style="margin:8px 0 0" id="planting"></p>
     <p class="muted" style="margin:8px 0 0" id="water"></p>
+    <p class="muted" style="margin:8px 0 0" id="rock"></p>
   </section>
 
   <section>
@@ -156,12 +159,14 @@ const PALETTE = {
   H: "#5a3a22", s: "#e3b184", C: "#3f74b8", c: "#2f5a92", J: "#474b57",
   P: "#c0483b", p: "#8e2f27", Y: "#ffd23f", T: "#ffffff",
   R: "#d8413a", r: "#ff9d94", E: "#8a857a",
+  v: "#d9dde2", V: "#aab0b9", u: "#7b828d", U: "#565c66",
 };
 const SPRITES = {
   plantSmall: ["........", "........", "........", "..g..g..", "..gGGg..", "...GS...", "....S...", "........"],
   plantMid:   ["........", "...gg...", ".g.gG.g.", ".gGgGGg.", "..gGGg..", "...SS...", "....S...", "........"],
   plantBig:   ["...FF...", "..FffF..", "..gFFg..", ".gGgGGg.", "gGGgGgGg", ".gGGGGg.", "...SS...", "...SS..."],
   tree:       ["..lLLl..", ".lLLLLl.", "lLLLlLLl", "lLlLLLLl", ".lLLlLl.", "..lDDl..", "...Dd...", "..dDDd.."],
+  outcrop:    ["........", "...vVV..", "..vVVVu.", ".vVVuVVu", ".VVVVuVu", "uVVuVVVu", "uVVVVuuU", ".UUUUUU."],
   wall:       ["DNNDDNND", "DNNDDNND", "dddddddd", "NDDNNDDN", "NDDNNDDN", "dddddddd", "DNNDDNND", "DNNDDNND"],
   herbivore:  [".b....b.", ".Bb..bB.", ".BBBBBB.", "BBKBBBKB", "BBBBBBBB", "BWWWKWWB", ".BWWWWB.", ".b....b."],
   person:     ["..HHHH..", "..HHHHH.", "..ssKsK.", "..sssss.", ".cCCCC..", ".sCCCCs.", "..JJJJ..", "..J..J.."],
@@ -192,13 +197,15 @@ for (const [name, rows] of Object.entries(SPRITES)) {
 // stage (0 to 2), which is all drawing needs. See internal/game/view.go.
 const stageOf = (p) => p.energy !== undefined ? (p.energy >= rules.stages[1] ? 2 : p.energy >= rules.stages[0] ? 1 : 0) : p.stage;
 const structureSprite = (s) => s.kind === STRUCTURE_TREE ? SPR.tree
+  : s.kind === STRUCTURE_OUTCROP ? SPR.outcrop
   : s.kind === STRUCTURE_DOOR ? (s.wood < rules.doorWood ? SPR.doorHalf : SPR.door)
   : s.wood < rules.wallWood ? SPR.wallHalf : SPR.wall;
 const plantSprite = (p) => [SPR.plantSmall, SPR.plantMid, SPR.plantBig][stageOf(p)];
 
 // ---------- Game API ----------
 const KIND_HERBIVORE = 2, KIND_PREDATOR = 3, KIND_PERSON = 4; // sim.EntityKind
-const STRUCTURE_TREE = 1, STRUCTURE_WALL = 2, STRUCTURE_DOOR = 3; // sim.StructureKind
+const STRUCTURE_TREE = 1, STRUCTURE_WALL = 2, STRUCTURE_DOOR = 3, STRUCTURE_OUTCROP = 4; // sim.StructureKind
+const natural = (s) => s.kind === STRUCTURE_TREE || s.kind === STRUCTURE_OUTCROP; // what you gather from and walk around
 const TOKEN_KEY = "simworld-game-token"; // sessionStorage: one session per tab, kept across reloads
 
 let token = sessionStorage.getItem(TOKEN_KEY);
@@ -207,10 +214,11 @@ let me = { player: 0, creature: 0 };
 // first event, then just what changed. These hold the window as rebuilt.
 let rules = null;              // what the server's world allows and costs: GET /game/rules
 let water = () => false;       // whether a cell is under water: GET /game/terrain
+let rock = () => false;        // whether a cell is rocky ground, from there too
 let world = null;              // the latest tick: tick, width, height, view
 let creatures = new Map();     // id -> creature
 let plants = new Map();        // id -> plant
-let structures = new Map();    // id -> tree or wall
+let structures = new Map();    // id -> tree, outcrop, wall or door
 let facing = new Map();        // id -> {x, flip}
 let es = null;
 
@@ -267,17 +275,22 @@ async function loadRules() {
   $("healing").textContent = rules.healAt ? `Hearts come back while your stomach is at least ${percent(rules.healAt)} full.` : "";
 }
 
-// Water never changes, so it comes once: a bit per cell, row by row.
+// Water and rock never change, so they come once: a bit per cell, row by row.
 async function loadTerrain() {
   const { status, data } = await call("GET", "/game/terrain");
   if (status !== 200) throw new Error("terrain failed: " + status);
-  const bits = atob(data.water || "");
-  water = (x, y) => {
-    if (!bits || x < 0 || y < 0 || x >= data.width || y >= data.height) return false;
-    const i = y * data.width + x;
-    return ((bits.charCodeAt(i >> 3) >> (i & 7)) & 1) === 1;
+  const cells = (base64) => {
+    const bits = atob(base64 || "");
+    return (x, y) => {
+      if (!bits || x < 0 || y < 0 || x >= data.width || y >= data.height) return false;
+      const i = y * data.width + x;
+      return ((bits.charCodeAt(i >> 3) >> (i & 7)) & 1) === 1;
+    };
   };
-  $("water").textContent = bits ? "Nobody can swim: not you, and not what is after you. Animals don't look for a way around water, so a river between you and a predator is as good as a wall until it strays across." : "";
+  water = cells(data.water);
+  rock = cells(data.rock);
+  $("rock").textContent = rules.stoneCarry && data.rock ? `Stone comes from the outcrops on grey, rocky ground, where no food or trees grow. You carry up to ${rules.stoneCarry} on top of your wood. Nothing is built with it yet.` : "";
+  $("water").textContent = data.water ? "Nobody can swim: not you, and not what is after you. Animals don't look for a way around water, so a river between you and a predator is as good as a wall until it strays across." : "";
 }
 
 async function connect() {
@@ -321,14 +334,14 @@ function onTick(t) {
       const at = drawnAt(c, now), f = facing.get(id);
       ghosts.push({ creature: c, x: at.x, y: at.y, flip: f && f.flip, start: now });
     } else if (p) ghosts.push({ sprite: plantSprite(p), x: p.x, y: p.y, start: now });
-    else if (s) ghosts.push({ sprite: structureSprite(s), x: s.x, y: s.y, start: now });
+    else if (s) ghosts.push({ structure: s, sprite: structureSprite(s), x: s.x, y: s.y, start: now });
     creatures.delete(id); plants.delete(id); structures.delete(id); facing.delete(id); anim.delete(id);
   }
   for (const p of t.plants) plants.set(p.id, p);
   for (const s of t.structures || []) {
     const was = structures.get(s.id);
-    if (was && s.wood < was.wood) chops.set(s.id, now);
-    else if (!was && !t.full && s.kind !== STRUCTURE_TREE) raised.set(s.id, now);
+    if (was && (s.wood || 0) + (s.stone || 0) < (was.wood || 0) + (was.stone || 0)) chops.set(s.id, now);
+    else if (!was && !t.full && !natural(s)) raised.set(s.id, now);
     structures.set(s.id, s);
   }
   for (const c of t.creatures) {
@@ -377,6 +390,7 @@ const PLAIN = {
   "no such structure": "someone took the last of it",
   "not a neighboring cell": "you only reach the cells next to you",
   "cannot carry more wood": "your arms are full",
+  "cannot carry more stone": "you can't carry more stone",
   "a creature is in the cell": "something is standing there",
   "the cell already holds a structure": "something was built there first",
   "not enough wood": "you don't have enough wood",
@@ -531,7 +545,7 @@ function died(y) {
 
 // One number counts a whole meal or tree up, rather than one for every tick.
 function countUp(kind, gained, at, color, now) {
-  const text = (n) => "+" + (kind === "wood" ? n + " wood" : percent(n));
+  const text = (n) => "+" + (kind === "food" ? percent(n) : n + " " + kind);
   const f = floats.find((f) => f.sum && f.kind === kind && now - f.start < FLOAT_MS && f.x === at.x && f.y === at.y);
   if (f) { f.sum += gained; f.text = text(f.sum); f.start = now; }
   else floats.push({ text: text(gained), sum: gained, kind, x: at.x, y: at.y, color, start: now });
@@ -539,7 +553,11 @@ function countUp(kind, gained, at, color, now) {
 
 function gathered(o, now) {
   const c = myCreature();
-  if (c && o.gained) countUp("wood", o.gained, c, "#f0c890", now);
+  if (!c || !o.gained) return;
+  // The last of it removes what it came from, so look there too.
+  const from = structures.get(o.target) || (ghosts.find((g) => g.structure && g.structure.id === o.target) || {}).structure;
+  if (from && from.kind === STRUCTURE_OUTCROP) countUp("stone", o.gained, c, "#d9dde2", now);
+  else countUp("wood", o.gained, c, "#f0c890", now);
 }
 
 function ate(o, now) {
@@ -598,13 +616,17 @@ function reaches(c, o, filled) {
   return false;
 }
 
-// What Space would do: eat, or else chop a tree (ground.act and ground.wood).
+// Whether you have room for what a tree or outcrop gives.
+const roomFor = (c, s) => s.kind === STRUCTURE_OUTCROP ? (c.stone || 0) < rules.stoneCarry : (c.wood || 0) < rules.carry;
+
+// What Space would do: eat, or else take from a tree or outcrop (ground.act
+// and ground.material).
 function nextUse(c) {
   const food = nextFood(c);
   if (food && !(plants.has(food.id) && heldDirection().some(Boolean))) return food;
-  if (!rules.wallWood || (c.wood || 0) >= rules.carry) return null;
+  if (!rules.wallWood) return null;
   const filled = filledCells();
-  return [...structures.values()].filter((s) => s.kind === STRUCTURE_TREE && Math.abs(s.x - c.x) <= 1 && Math.abs(s.y - c.y) <= 1 && !cornerClosed(c, s.x, s.y, filled))
+  return [...structures.values()].filter((s) => natural(s) && roomFor(c, s) && Math.abs(s.x - c.x) <= 1 && Math.abs(s.y - c.y) <= 1 && !cornerClosed(c, s.x, s.y, filled))
     .sort((a, b) => a.y - b.y || a.x - b.x)[0] || null;
 }
 
@@ -622,7 +644,7 @@ function drawHearts(health) {
 
 // ---------- Actions ----------
 const myCreature = () => (me.creature ? creatures.get(me.creature) : null);
-// Trees, walls and water fill their cell, and two of them beside a diagonal
+// Trees, outcrops, walls and water fill their cell, and two of them beside a diagonal
 // close it: the engine's corner rule (internal/sim/structures.go). Doors let
 // people through, so for you they are open. For a predator's eyes every
 // structure is filled, and water is not.
@@ -677,11 +699,11 @@ let firstStep = null;           // a step we set off on before its tick: {x, y, 
 function nextStep(c, dx, dy) {
   const filled = filledCells();
   const taken = new Set([...creatures.values()].map((o) => o.x + "," + o.y));
-  const tree = (x, y) => [...structures.values()].some((s) => s.x === x && s.y === y && s.kind === STRUCTURE_TREE);
+  const inTheWay = (x, y) => [...structures.values()].some((s) => s.x === x && s.y === y && natural(s));
   const at = (dx, dy) => ({ x: c.x + dx, y: c.y + dy });
   const ahead = at(dx, dy), ways = [ahead];
   if (dx && dy) ways.push(at(dx, 0), at(0, dy));
-  else if (taken.has(ahead.x + "," + ahead.y) || tree(ahead.x, ahead.y) || water(ahead.x, ahead.y)) ways.push(...(dx ? [at(dx, -1), at(dx, 1)] : [at(-1, dy), at(1, dy)]));
+  else if (taken.has(ahead.x + "," + ahead.y) || inTheWay(ahead.x, ahead.y) || water(ahead.x, ahead.y)) ways.push(...(dx ? [at(dx, -1), at(dx, 1)] : [at(-1, dy), at(1, dy)]));
   return ways.find((p) => inWorld(p.x, p.y) && !filled(p.x, p.y) && !cornerClosed(c, p.x, p.y, filled) && !taken.has(p.x + "," + p.y));
 }
 
@@ -709,9 +731,10 @@ function startStep(dx, dy) {
 function explainUse() {
   const c = myCreature();
   if (!c || heldDirection().some(Boolean) || nextUse(c)) return;
-  const tree = [...structures.values()].some((s) => s.kind === STRUCTURE_TREE && Math.abs(s.x - c.x) <= 1 && Math.abs(s.y - c.y) <= 1);
-  if (tree) note("Your arms are full: build something.", true);
-  else note(c.energy >= rules.full ? "You are full." : "Nothing to eat or chop within reach.", true);
+  const beside = [...structures.values()].filter((s) => natural(s) && Math.abs(s.x - c.x) <= 1 && Math.abs(s.y - c.y) <= 1);
+  if (beside.some((s) => s.kind === STRUCTURE_TREE)) note("Your arms are full: build something.", true);
+  else if (beside.length) note("You can't carry more stone.", true);
+  else note(c.energy >= rules.full ? "You are full." : "Nothing to eat or gather within reach.", true);
 }
 
 const keyOf = (ev) => (ev.key.length === 1 ? ev.key.toLowerCase() : ev.key);
@@ -747,7 +770,7 @@ function switchBuilding() {
 }
 
 // ---------- The mouse ----------
-// Pressing on prey or a plant eats it, on a tree or wall takes wood, and on an
+// Pressing on prey or a plant eats it, on a tree, outcrop or wall takes from it, and on an
 // empty cell builds, for as long as you hold. Which of these it is gets settled
 // when the button goes down (see pressRequest in internal/game/hold.go).
 // Dragging takes work to other cells; a press on prey follows the prey.
@@ -807,7 +830,10 @@ function workTrouble(c, kind, x, y) {
   if (water(x, y)) return "That is water: nothing stands on it.";
   if (cornerClosed(c, x, y, filledCells())) return "You can't reach through that corner.";
   const wood = c.wood || 0, s = structureAt(x, y);
-  if (kind === "gather") return s && s.kind === STRUCTURE_TREE && wood >= rules.carry ? "Your arms are full: build something." : "";
+  if (kind === "gather") {
+    if (!s || !natural(s) || roomFor(c, s)) return "";
+    return s.kind === STRUCTURE_TREE ? "Your arms are full: build something." : "You can't carry more stone.";
+  }
   if (kind === "plant") {
     if (!c.seeds) return "You have no seeds. Each whole bite of a plant brings one.";
     if ([...plants.values()].some((p) => p.x === x && p.y === y)) return "Something already grows there.";
@@ -896,9 +922,9 @@ function drawnAt(c, now) {
 }
 
 // ---------- Ground ----------
-// The ground is a pure function of the cell, so it is the same for every
+// The ground is a pure function of the cell and of where rock is, so it is the same for every
 // player and drawable outside the window the server sends. Broad patches of
-// sand, dry soil and moss, plus scattered stones and tufts, give the eye
+// sand, dry soil and moss, plus scattered pebbles and tufts, give the eye
 // something fixed to track while the camera moves.
 function hash2(x, y, salt) {
   let h = (x * 374761393 + y * 668265263 + salt * 2246822519) >>> 0;
@@ -915,11 +941,12 @@ const BIOMES = [
   ["#c9b98f", "#c2b287", "#d1c299"], // sand
   ["#a98f68", "#9f855f", "#b29a72"], // dry soil
   ["#9da47a", "#939a70", "#a8ae84"], // moss
+  ["#8f9299", "#858890", "#9a9da4"], // rock
 ];
 const DECOR = {
-  stone:  { rows: ["........", "........", "........", "...hh...", "..hHHh..", "..dhhd..", "........", "........"], colors: { h: "#9a958a", H: "#bdb8ab", d: "#77726a" } },
   pebble: { rows: ["........", "........", ".h......", "........", "......h.", "........", "...h....", "........"], colors: { h: "#8a8579" } },
   tuft:   { rows: ["........", "........", "........", "........", "..t..t..", "..tTtT..", "...TT...", "........"], colors: { t: "#7f9a4a", T: "#5f7a34" } },
+  split:  { rows: ["........", ".c......", "..cc....", "....c...", "....cc..", "......c.", "........", "........"], colors: { c: "#6f727a" } },
   crack:  { rows: ["........", "........", "..c.....", "...c....", "...cc...", ".....c..", "........", "........"], colors: { c: "#857052" } },
 };
 // Water is drawn in the same 8x8 pixels: a few glints that drift every second
@@ -954,9 +981,9 @@ function waterTile(x, y, now) {
 const tiles = new Map();
 function groundTile(x, y) {
   const n = valueNoise(x, y, 7, 1) + (hash2(x, y, 2) - 0.5) * 0.08;
-  const biome = n < 0.38 ? 1 : n > 0.62 ? 2 : 0;
+  const biome = rock(x, y) ? 3 : n < 0.38 ? 1 : n > 0.62 ? 2 : 0;
   const r = hash2(x, y, 3);
-  const decor = r < 0.05 ? "stone" : r < 0.13 ? "pebble" : r < 0.21 ? (biome === 1 ? "crack" : "tuft") : "";
+  const decor = biome === 3 ? (r < 0.3 ? "split" : "") : r < 0.13 ? "pebble" : r < 0.21 ? (biome === 1 ? "crack" : "tuft") : "";
   const variant = Math.floor(hash2(x, y, 4) * 4);
   const key = biome + decor + variant;
   let tile = tiles.get(key);
@@ -1157,9 +1184,11 @@ function draw(now, dt) {
   for (const { c, s, p } of drawn) {
     if (s) {
       // They fill the cell, so they are drawn edge to edge.
-      // A tree shrinks as its wood goes, and both shake when some is taken.
+      // Trees and outcrops shrink as they are used up, and all of them shake
+      // when something is taken.
       const chop = (now - (chops.get(s.id) ?? -1e9)) / CHOP_MS, up = (now - (raised.get(s.id) ?? -1e9)) / RAISE_MS;
-      const left = s.kind === STRUCTURE_TREE && rules.treeWood ? 0.6 + 0.4 * Math.min(1, s.wood / rules.treeWood) : 1;
+      const whole = s.kind === STRUCTURE_TREE ? rules.treeWood : s.kind === STRUCTURE_OUTCROP ? rules.outcropStone : 0;
+      const left = whole ? 0.6 + 0.4 * Math.min(1, (s.wood || s.stone) / whole) : 1;
       const w = cell * left, h = w * (up < 1 ? 0.3 + 0.7 * up : 1);
       const dx = chop < 1 && !calm.matches ? Math.sin(chop * Math.PI * 4) * (1 - chop) * cell * 0.09 : 0;
       gctx.drawImage(structureSprite(s), s.x * cell + (cell - w) / 2 + dx, (s.y + 1) * cell - h, w, h);
@@ -1260,6 +1289,10 @@ function updatePanel() {
     const wood = c.wood || 0, walls = rules.wallWood ? Math.floor(wood / rules.wallWood) : 0;
     $("wood").textContent = `${wood} of ${rules.carry} wood` + (walls ? `, enough for ${walls} wall${walls > 1 ? "s" : ""}` : "");
     $("woodBar").firstElementChild.style.width = (100 * wood) / (rules.carry || 1) + "%";
+    const stone = c.stone || 0;
+    $("stone").textContent = rules.stoneCarry ? `${stone} of ${rules.stoneCarry} stone` : "";
+    $("stoneBar").style.display = rules.stoneCarry ? "" : "none";
+    $("stoneBar").firstElementChild.style.width = (100 * stone) / (rules.stoneCarry || 1) + "%";
     const seeds = c.seeds || 0;
     $("seeds").textContent = rules.seedCarry ? `${seeds} of ${rules.seedCarry} seeds` : "";
     if (seeds && !toldOfSeeds) { toldOfSeeds = true; note("You found a seed. Press E until it says planting, then press on the ground next to you."); }
@@ -1269,7 +1302,8 @@ function updatePanel() {
     banner("");
   } else {
     drawHearts(0);
-    $("wood").textContent = "";
+    $("wood").textContent = $("stone").textContent = "";
+    $("stoneBar").firstElementChild.style.width = "0";
     $("seeds").textContent = "";
     $("woodBar").firstElementChild.style.width = "0";
     $("energy").textContent = "–";

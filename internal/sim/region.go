@@ -307,8 +307,8 @@ func generateRegion(config WorldConfig, rules BehaviorRules, in RegionInput) (In
 		snapshot.Plants[p.ID] = p
 	}
 	for _, st := range in.Structures {
-		if used(st.ID) || st.Wood <= 0 || !in.Window.Contains(st.Position) {
-			return Intents{}, fmt.Errorf("region %d: structure %d must have a fresh non-zero ID, hold wood and be inside the window",
+		if used(st.ID) || !st.stocked() || !in.Window.Contains(st.Position) {
+			return Intents{}, fmt.Errorf("region %d: structure %d must have a fresh non-zero ID, hold its material and be inside the window",
 				r.ID, st.ID)
 		}
 		snapshot.StructureIDs = append(snapshot.StructureIDs, st.ID)

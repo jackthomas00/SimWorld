@@ -36,8 +36,9 @@ import (
 // BehaviorRules.HerbivoreEscapeSteps and BehaviorRules.Stroll, and version 10
 // Creature.Seeds. Version 11 added WorldConfig.Water. Version 12
 // changed how random streams are derived, so an older worker would compute
-// other intents.
-const ProtocolVersion = 12
+// other intents. Version 13 added Creature.Stone, Structure.Stone and
+// outcrops.
+const ProtocolVersion = 13
 
 // WorkID identifies one piece of work. A result answers a task only if
 // their IDs are equal.
