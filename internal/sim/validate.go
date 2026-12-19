@@ -89,6 +89,9 @@ func validateCreatures(
 		if creature.Wood < 0 {
 			return fmt.Errorf("creature %d carries negative wood %d", id, creature.Wood)
 		}
+		if creature.Seeds < 0 {
+			return fmt.Errorf("creature %d carries negative seeds %d", id, creature.Seeds)
+		}
 		if creature.IsAlive() {
 			if occupant, occupied := creaturePositions[creature.Position]; occupied {
 				return fmt.Errorf("living creatures %d and %d occupy position (%d,%d)", occupant, id, creature.Position.X, creature.Position.Y)

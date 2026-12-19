@@ -20,7 +20,8 @@ type Release struct {
 	Player PlayerID `json:"player"`
 }
 
-// PlayerMove, PlayerFeed, PlayerGather and PlayerBuild are intents a player submits for their person.
+// PlayerMove, PlayerFeed, PlayerGather, PlayerBuild and PlayerPlant are intents
+// a player submits for their person.
 type PlayerMove struct {
 	Player PlayerID   `json:"player"`
 	Intent MoveIntent `json:"intent"`
@@ -41,6 +42,11 @@ type PlayerBuild struct {
 	Intent BuildIntent `json:"intent"`
 }
 
+type PlayerPlant struct {
+	Player PlayerID    `json:"player"`
+	Intent PlantIntent `json:"intent"`
+}
+
 // TickInputs holds every external input for one tick. Order within each list
 // does not matter: inputs are sorted into canonical order before checking.
 type TickInputs struct {
@@ -50,12 +56,13 @@ type TickInputs struct {
 	Feed     []PlayerFeed   `json:"feed,omitempty"`
 	Gather   []PlayerGather `json:"gather,omitempty"`
 	Build    []PlayerBuild  `json:"build,omitempty"`
+	Plant    []PlayerPlant  `json:"plant,omitempty"`
 }
 
 func (in TickInputs) empty() bool {
 	return len(in.Joins) == 0 && len(in.Releases) == 0 &&
 		len(in.Move) == 0 && len(in.Feed) == 0 &&
-		len(in.Gather) == 0 && len(in.Build) == 0
+		len(in.Gather) == 0 && len(in.Build) == 0 && len(in.Plant) == 0
 }
 
 // InputResult says whether an input was accepted, and why not.
@@ -166,6 +173,7 @@ type TickReport struct {
 	Feed     []IntentOutcome[PlayerFeed, FeedRejection]
 	Gather   []IntentOutcome[PlayerGather, WorkRejection]
 	Build    []IntentOutcome[PlayerBuild, WorkRejection]
+	Plant    []IntentOutcome[PlayerPlant, WorkRejection]
 	// Bites are what predators did to people, in the order it happened. They
 	// are the one part of the report that answers no input.
 	Bites []Bite
@@ -216,7 +224,7 @@ func (r *TickReport) addFeeding(result FeedingResult) {
 	}
 }
 
-// addWork serves gathers and builds alike: a person gets one of either.
+// addWork serves gathers, builds and plantings alike: a person gets one of them.
 func (r *TickReport) addWork(result WorkResult) {
 	if len(result.Outcomes) == 0 {
 		return
@@ -237,6 +245,11 @@ func (r *TickReport) addWork(result WorkResult) {
 			o.Phase, o.Gained = v.Result, v.Gained
 		}
 	}
+	for i := range r.Plant {
+		if o := &r.Plant[i]; o.Accepted() {
+			o.Phase = verdicts[o.Input.Intent.ActorID].Result
+		}
+	}
 }
 
 // Canonical returns a sorted copy of in, the order inputs are checked in and
@@ -249,6 +262,7 @@ func (in TickInputs) Canonical() TickInputs {
 		Feed:     slices.Clone(in.Feed),
 		Gather:   slices.Clone(in.Gather),
 		Build:    slices.Clone(in.Build),
+		Plant:    slices.Clone(in.Plant),
 	}
 	slices.SortStableFunc(out.Joins, func(a, b Join) int { return cmp.Compare(a.Player, b.Player) })
 	slices.SortStableFunc(out.Releases, func(a, b Release) int { return cmp.Compare(a.Player, b.Player) })
@@ -276,6 +290,14 @@ func (in TickInputs) Canonical() TickInputs {
 		)
 	})
 	slices.SortStableFunc(out.Build, func(a, b PlayerBuild) int {
+		return cmp.Or(
+			cmp.Compare(a.Intent.ActorID, b.Intent.ActorID),
+			cmp.Compare(a.Intent.To.X, b.Intent.To.X),
+			cmp.Compare(a.Intent.To.Y, b.Intent.To.Y),
+			cmp.Compare(a.Player, b.Player),
+		)
+	})
+	slices.SortStableFunc(out.Plant, func(a, b PlayerPlant) int {
 		return cmp.Or(
 			cmp.Compare(a.Intent.ActorID, b.Intent.ActorID),
 			cmp.Compare(a.Intent.To.X, b.Intent.To.X),
@@ -455,6 +477,13 @@ func applyInputs(
 			work.build = append(work.build, b.Intent)
 		}
 		report.Build = append(report.Build, o)
+	}
+	for _, p := range in.Plant {
+		o := IntentOutcome[PlayerPlant, WorkRejection]{Input: p, Result: mayAct(p.Player, p.Intent.ActorID)}
+		if o.Accepted() {
+			work.plant = append(work.plant, p.Intent)
+		}
+		report.Plant = append(report.Plant, o)
 	}
 	return report, accepted, work, nil
 }

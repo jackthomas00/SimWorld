@@ -111,8 +111,8 @@ Implementation details: `Creature.Controller` is a `PlayerID`, and `NoPlayer` is
 | Input | Fields | Effect |
 | --- | --- | --- |
 | Join | player | The engine places a new person for the player, who acts from S_{t+1} on. |
-| Release | player | The player's person is removed from the world, with the wood they carry. |
-| Intent | player, and one move, feeding, gather or build intent | An action for the player's person in this tick. |
+| Release | player | The player's person is removed from the world, with the wood and seeds they carry. |
+| Intent | player, and one move, feeding, gather, build or plant intent | An action for the player's person in this tick. |
 
 **Every input is validated against S_t, and control changes take effect in S_{t+1}.**
 - A person placed by a join in tick t is not in S_t. Its player's intents are accepted from tick t+1 on, and nothing the generator does in tick t takes the person into account, though it does hold its cell.
@@ -192,7 +192,7 @@ Implementation details:
   - `World.StepRecorded(inputs)` runs a tick like `StepWith` and returns its `TickRecord` (S_t's tick, the canonical inputs, the hash of S_{t+1}). The record is built under the same lock as the tick. A failed tick returns no record.
   - `sim.Replay(world, records)` returns the number of ticks that matched. It fails with `ErrLogGap` when the records do not continue from the world's tick, and with `ErrReplayDiverged` on a hash mismatch.
 - **The log file** (`internal/inputlog`):
-  - JSON Lines, format version `3`: a header line with the format and world ID, then one line per record with its tick, hex hash and inputs.
+  - JSON Lines, format version `5`: a header line with the format and world ID, then one line per record with its tick, hex hash and inputs.
   - `Create` refuses an existing path and syncs the header and the directory entry. `Append` writes each record as one write ending in a newline and refuses a tick that does not follow the previous one. Records are durable only after `Sync`.
   - **How often to sync is left to the caller,** because it decides how many ticks a crash may lose. That is a game-layer decision.
   - `Load` rejects an unknown format, malformed lines, bad hashes and non-consecutive records. A final line without a newline is a write the crash interrupted: `Load` drops it and sets `Log.Torn`, because that tick was never durable.
@@ -202,7 +202,12 @@ Implementation details:
 
 Implemented.
 
-This is the history of the state layout. The current hash domain tag is `simworld/state/v3` and the current checkpoint `Format` is `10`. Formats 4 to 10 changed the rules stored beside the state (in 4 people came and `AgingRules.SpareControlled` went; 5 added `Rules.Work`; 6 added people's health and healing and `FeedingRules.PersonBiteEvery`; 7 added `FeedingRules.PersonStrike`; 8 added `BehaviorRules.Night`; 9 added `WorkRules.DoorWood`; 10 added `BehaviorRules.HerbivoreEscapeSteps` and `BehaviorRules.Stroll`), not the state's layout, so the hash tag and the golden hash stayed. Doors are a new value of a structure's kind, which the hash already covers. Input logs moved to format 2 with checkpoint format 4, because a join now means something else and player births are gone, to format 3 with 5, for gather and build inputs, and to format 4 with 9, for the kind a build asks for.
+This is the history of the state layout. The current hash domain tag is `simworld/state/v4` and the current checkpoint `Format` is `11`. Formats 4 to 10 changed the rules stored beside the state (in 4 people came and `AgingRules.SpareControlled` went; 5 added `Rules.Work`; 6 added people's health and healing and `FeedingRules.PersonBiteEvery`; 7 added `FeedingRules.PersonStrike`; 8 added `BehaviorRules.Night`; 9 added `WorkRules.DoorWood`; 10 added `BehaviorRules.HerbivoreEscapeSteps` and `BehaviorRules.Stroll`), not the state's layout, so the hash tag and the golden hash stayed. Doors are a new value of a structure's kind, which the hash already covers. Input logs moved to format 2 with checkpoint format 4, because a join now means something else and player births are gone, to format 3 with 5, for gather and build inputs, to format 4 with 9, for the kind a build asks for, and to format 5 with 11, for plant inputs.
+
+**Version 4: seeds.**
+
+- Each creature encodes `Seeds` as an i64 after its wood. Checkpoint format 11 goes with it, and also added the seed fields of `WorkRules`.
+- The golden hash changed because the layout did, not the rules. With the new rules and the version 3 layout, the golden run still produced the old golden hash.
 
 **Version 3: structures and wood.**
 
@@ -320,11 +325,13 @@ Implementation details (`resolveReproduction` in `internal/sim/reproduction.go`)
 
 ### Work
 
-People take wood from structures and build walls and doors with it. `WorkRules` (`Rules.Work`) sets the most wood taken in one action (`Gather`), the most a person can carry (`Carry`), what a wall costs (`WallWood`) and what a door costs (`DoorWood`; `0` means doors cannot be built, and it may not exceed `Carry`). A `Gather` of `0` turns the phase off, and every gather and build is rejected. `DefaultRules` has `1`, `10`, `2` and `3`, which change nothing in a world without people.
+People take wood from structures and build walls and doors with it, and plant seeds. `WorkRules` (`Rules.Work`) sets the most wood taken in one action (`Gather`), the most a person can carry (`Carry`), what a wall costs (`WallWood`) and what a door costs (`DoorWood`; `0` means doors cannot be built, and it may not exceed `Carry`). A `Gather` of `0` turns the phase off, and every gather, build and planting is rejected. `DefaultRules` has `1`, `10`, `2` and `3`, which change nothing in a world without people.
 
-**Order.** This is the one phase not resolved in actor ID order, because players contest it with each other and the lower ID would win every time. Each actor with a gather or build draws exactly one value (decision kind `12`, ordinal `0`, S_t's tick), whether or not the action is valid. Actions are resolved one at a time, lowest draw first, with the lower actor ID breaking equal draws. Each sees what the ones before it left.
+Three more fields are about seeds: the most a person can carry (`SeedCarry`; `0` means a world without seeds or planting, and the other two are then not checked), the smallest bite of a plant that gives one (`SeedBite`), and what a planted seedling starts with (`SeedlingEnergy`). `SeedlingEnergy` must be positive and less than `SeedBite`: otherwise eating a fresh seedling would give back its seed, and planting and eating in turn would be food from nothing. `DefaultRules` has `5`, `3` and `1`.
 
-**Who may work.** The actor must exist, be alive and be a person. Each gets one action per tick: with more, gathers and builds counted together, all are rejected as duplicates. Actors work from where movement left them. Work costs no energy.
+**Order.** This is the one phase not resolved in actor ID order, because players contest it with each other and the lower ID would win every time. Each actor with a gather, build or planting draws exactly one value (decision kind `12`, ordinal `0`, S_t's tick), whether or not the action is valid. Actions are resolved one at a time, lowest draw first, with the lower actor ID breaking equal draws. Each sees what the ones before it left.
+
+**Who may work.** The actor must exist, be alive and be a person. Each gets one action per tick: with more, gathers, builds and plantings counted together, all are rejected as duplicates. Actors work from where movement left them. Work costs no energy.
 
 **Gathering** takes wood from the target structure:
 
@@ -339,9 +346,19 @@ People take wood from structures and build walls and doors with it. `WorkRules` 
 - Living plants in the cell are destroyed.
 - The structure gets the next entity ID, in the order actions are resolved. Rejected builds consume none. A failed allocation aborts the tick.
 
+**Seeds come from eating.** Right after the feeding phase, each living person whose accepted bite took at least `SeedBite` from a plant gets one seed, if they hold fewer than `SeedCarry`. With no room there is no seed. The plant gives up no more than the bite. Prey gives none, and only people get them. A seed can be planted in the tick that brought it.
+
+**Planting** spends one seed and puts a plant with `SeedlingEnergy` on a cell:
+
+- The cell must be in bounds, next to the actor and not past a closed corner, with no structure (doors included), no living creature, the actor included, and no living plant in it.
+- **Fertility does not matter.** The fertility map limits where plants spread by themselves. A planted plant is like any other from then on: it grows, and its own seedlings need fertile ground.
+- The plant gets the next entity ID, as a built structure does.
+
+**Seeds are conserved.** They enter only with bites, and leave only by being planted or with people who die or leave.
+
 **Wood is conserved.** It enters the world only in new trees. It leaves only with people who die or leave, and from walls and doors taken down by someone without room for it.
 
-Implementation details: `resolveWork` in `internal/sim/work.go`. Outcomes are in `TickReport.Gather` and `TickReport.Build`. `TestContestedWorkIsFair` checks the shares of two and three people contesting a cell or the last wood of a tree, and `TestReplayReproducesBuildingSession` accounts for all wood after every tick of a session and replays it.
+Implementation details: `gainSeeds` and `resolveWork` in `internal/sim/work.go`. Outcomes are in `TickReport.Gather`, `TickReport.Build` and `TickReport.Plant`. `TestContestedWorkIsFair` checks the shares of two and three people contesting a cell or the last wood of a tree, and `TestReplayReproducesBuildingSession` accounts for all wood and seeds after every tick of a session and replays it.
 
 ### Deterministic Randomness
 

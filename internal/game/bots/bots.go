@@ -5,8 +5,8 @@
 // Each bot joins, reads the event stream and keeps one input in flight:
 // after a tick it decides (run from a predator it can see close by, else eat
 // if hungry and a herbivore or a plant is in reach, else take wood from a tree
-// in reach while there is room for it, else now and then build a wall or a door,
-// else step to a random free neighbor, doors included; one that is boxed in
+// in reach while there is room for it, else now and then plant a seed or
+// build a wall or a door, else step to a random free neighbor, doors included; one that is boxed in
 // takes a wall down), sends the input, and waits for its
 // outcome before deciding again. Optional one-way latency, with jitter, is
 // added to both directions.
@@ -224,6 +224,9 @@ const doorOdds = 3
 // leave room to walk.
 const buildOdds = 8
 
+// plantOdds is how rarely a bot with a seed plants it.
+const plantOdds = 8
+
 // wary is how near a predator may come before a bot runs: one step more than
 // predators see.
 const wary = 4
@@ -235,6 +238,7 @@ type creature struct {
 	Y      int32  `json:"y"`
 	Energy *int64 `json:"energy"`
 	Wood   int64  `json:"wood"`
+	Seeds  int64  `json:"seeds"`
 }
 
 type plant struct {
@@ -295,7 +299,7 @@ type bot struct {
 	structures    map[uint64]structure
 
 	// The input in flight, if any.
-	pending     string // "move", "feed", "gather" or "build"
+	pending     string // "move", "feed", "gather", "build" or "plant"
 	decidedAt   time.Time
 	decidedTick uint64
 }
@@ -636,6 +640,17 @@ func (b *bot) decide(ctx context.Context, tick uint64) {
 			input = map[string]any{"gather": map[string]any{"target": wood}}
 		case len(free) == 0:
 			return // boxed in by creatures: try again next tick
+		case me.Seeds > 0 && len(predators) == 0 && b.rng.IntN(plantOdds) == 0:
+			grown := make(map[position]bool, len(b.plants))
+			for _, p := range b.plants {
+				grown[position{p.X, p.Y}] = true
+			}
+			ground := slices.DeleteFunc(slices.Clone(free), func(p position) bool { return built[p] || grown[p] })
+			if len(ground) == 0 {
+				break
+			}
+			kind = "plant"
+			input = map[string]any{"plant": ground[b.rng.IntN(len(ground))]}
 		case b.wallWood > 0 && me.Wood >= b.wallWood && len(predators) == 0 && b.rng.IntN(buildOdds) == 0:
 			ground := slices.DeleteFunc(slices.Clone(free), func(p position) bool { return built[p] })
 			if len(ground) == 0 {

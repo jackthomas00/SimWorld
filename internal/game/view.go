@@ -62,6 +62,8 @@ type playRules struct {
 	WallWood int64 `json:"wallWood"` // what a wall costs and holds; 0 when there is no building
 	DoorWood int64 `json:"doorWood"` // what a door costs and holds; 0 when there are no doors
 	TreeWood int64 `json:"treeWood"` // what a new tree holds
+	// SeedCarry is the most seeds a person holds, 0 when there is no planting.
+	SeedCarry int64 `json:"seedCarry"`
 	// Night is when predators sense you from farther away, and hunt you even
 	// when they are fed. Its zero value is a world without nights.
 	Night sim.NightRules `json:"night"`
@@ -95,22 +97,23 @@ func newPlayRules(rules sim.Rules, behavior sim.BehaviorRules) playRules {
 		work = sim.WorkRules{}
 	}
 	return playRules{
-		Strike:   max(1, rules.Feeding.PersonStrike),
-		Carry:    work.Carry,
-		WallWood: work.WallWood,
-		DoorWood: work.DoorWood,
-		TreeWood: rules.Trees.Wood,
-		Health:   rules.People.Health,
-		HealAt:   healAt,
-		Sense:    behavior.SenseRadius,
-		Night:    behavior.Night,
-		sated:    behavior.PredatorSatedAt,
-		Bite:     rules.People.Bite,
-		Upkeep:   rules.Metabolism.Person,
-		StepCost: rules.Movement.EnergyCost,
-		Full:     full,
-		Weak:     rules.Reproduction.Herbivore.OffspringEnergy,
-		Stages:   [2]int64{grown / 2, grown * 17 / 20},
+		Strike:    max(1, rules.Feeding.PersonStrike),
+		Carry:     work.Carry,
+		WallWood:  work.WallWood,
+		DoorWood:  work.DoorWood,
+		SeedCarry: work.SeedCarry,
+		TreeWood:  rules.Trees.Wood,
+		Health:    rules.People.Health,
+		HealAt:    healAt,
+		Sense:     behavior.SenseRadius,
+		Night:     behavior.Night,
+		sated:     behavior.PredatorSatedAt,
+		Bite:      rules.People.Bite,
+		Upkeep:    rules.Metabolism.Person,
+		StepCost:  rules.Movement.EnergyCost,
+		Full:      full,
+		Weak:      rules.Reproduction.Herbivore.OffspringEnergy,
+		Stages:    [2]int64{grown / 2, grown * 17 / 20},
 	}
 }
 
@@ -228,6 +231,10 @@ func (r playRules) appendCreature(b []byte, c sim.Creature, exact bool) []byte {
 		if c.Wood > 0 {
 			b = append(b, `,"wood":`...)
 			b = strconv.AppendInt(b, c.Wood, 10)
+		}
+		if c.Seeds > 0 {
+			b = append(b, `,"seeds":`...)
+			b = strconv.AppendInt(b, c.Seeds, 10)
 		}
 	} else if c.Energy < r.Weak {
 		b = append(b, `,"weak":true`...)

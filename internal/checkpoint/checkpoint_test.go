@@ -144,11 +144,11 @@ func TestEncodePreservesStructures(t *testing.T) {
 	// structures yet.
 	w := sim.NewWorld("built", config, sim.WithRules(sim.Rules{
 		Reproduction: sim.DefaultRules().Reproduction,
-		Work:         sim.WorkRules{Gather: 1, Carry: 10, WallWood: 2, DoorWood: 3},
+		Work:         sim.WorkRules{Gather: 1, Carry: 10, WallWood: 2, DoorWood: 3, SeedCarry: 5, SeedBite: 3, SeedlingEnergy: 1},
 	}))
 	w.AddCreature(sim.Creature{Kind: sim.KindHerbivore, Position: sim.Position{X: 1, Y: 1}, Energy: 5, Health: 1, Wood: 3})
 	// A person in a doorway, the one structure a creature may share.
-	w.AddCreature(sim.Creature{Kind: sim.KindPerson, Controller: 1, Position: sim.Position{X: 3, Y: 3}, Energy: 5, Health: 1})
+	w.AddCreature(sim.Creature{Kind: sim.KindPerson, Controller: 1, Position: sim.Position{X: 3, Y: 3}, Energy: 5, Health: 1, Seeds: 4})
 	w.AddStructure(sim.Structure{ID: 7, Kind: sim.StructureDoor, Position: sim.Position{X: 3, Y: 3}, Wood: 3})
 	w.AddPlant(sim.Plant{Position: sim.Position{X: 6, Y: 6}, Energy: 5, Health: 1})
 	w.AddStructure(sim.Structure{ID: 9, Kind: sim.StructureWall, Position: sim.Position{X: 2, Y: 1}, Wood: 2, Version: 4})

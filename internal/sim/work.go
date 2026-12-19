@@ -7,7 +7,7 @@ import (
 )
 
 // Work is what people do with wood: take it from trees, walls and doors, and
-// build walls and doors with it. It has its own phase, after reproduction. Only players ask
+// build walls and doors with it. Planting seeds is work too. It has its own phase, after reproduction. Only players ask
 // for it, so it is not part of Intents, which generators and distributed
 // workers produce.
 
@@ -39,6 +39,12 @@ func (i BuildIntent) built() StructureKind {
 	return 0
 }
 
+// PlantIntent asks the actor to plant a seed on a cell next to them.
+type PlantIntent struct {
+	ActorID EntityID `json:"actor"`
+	To      Position `json:"to"`
+}
+
 // WorkRules configure the work phase. The zero value disables it.
 type WorkRules struct {
 	// Gather is the most wood taken in one action. Zero refuses all work. It
@@ -55,6 +61,18 @@ type WorkRules struct {
 	// doors cannot be built. It must be non-negative and, when positive, at
 	// most Carry.
 	DoorWood int64
+	// SeedCarry is the most seeds a person can hold. Zero means a world
+	// without seeds or planting. It must be non-negative, and the two fields
+	// below are checked only when it is positive.
+	SeedCarry int64
+	// SeedBite is the smallest bite of a plant that gives a person a seed. It
+	// must be positive.
+	SeedBite int64
+	// SeedlingEnergy is what a planted seedling starts with. It must be
+	// positive and less than SeedBite. Otherwise eating a fresh seedling would
+	// give back its seed, and planting and eating in turn would be food from
+	// nothing.
+	SeedlingEnergy int64
 }
 
 func (r WorkRules) validate() error {
@@ -75,6 +93,18 @@ func (r WorkRules) validate() error {
 	}
 	if r.Carry < r.DoorWood {
 		return fmt.Errorf("wood carried (%d) must be at least what a door costs (%d)", r.Carry, r.DoorWood)
+	}
+	if r.SeedCarry < 0 {
+		return fmt.Errorf("seeds carried must be non-negative: %d", r.SeedCarry)
+	}
+	if r.SeedCarry == 0 {
+		return nil
+	}
+	if r.SeedBite <= 0 {
+		return fmt.Errorf("the bite that gives a seed must be positive: %d", r.SeedBite)
+	}
+	if r.SeedlingEnergy <= 0 || r.SeedlingEnergy >= r.SeedBite {
+		return fmt.Errorf("a planted seedling's energy must be positive and less than the bite that gives a seed (%d): %d", r.SeedBite, r.SeedlingEnergy)
 	}
 	return nil
 }
@@ -99,6 +129,9 @@ const (
 	WorkRejectedNotEnoughWood
 	WorkRejectedUnknownKind
 	WorkRejectedNoDoors
+	WorkRejectedNoPlanting
+	WorkRejectedNoSeeds
+	WorkRejectedPlant
 )
 
 // cost is what a structure of the given kind costs to build, or zero when it
@@ -120,13 +153,13 @@ func (r WorkRejection) String() string {
 	case WorkRejectedDisabled:
 		return "this world has no building"
 	case WorkRejectedDuplicate:
-		return "more than one gather or build"
+		return "more than one gather, build or planting"
 	case WorkRejectedUnknownActor:
 		return "unknown actor"
 	case WorkRejectedDeadActor:
 		return "dead actor"
 	case WorkRejectedNotPerson:
-		return "only people gather and build"
+		return "only people gather, build and plant"
 	case WorkRejectedUnknownTarget:
 		return "no such structure"
 	case WorkRejectedOutOfReach:
@@ -147,15 +180,23 @@ func (r WorkRejection) String() string {
 		return "only walls and doors can be built"
 	case WorkRejectedNoDoors:
 		return "this world has no doors"
+	case WorkRejectedNoPlanting:
+		return "this world has no planting"
+	case WorkRejectedNoSeeds:
+		return "no seeds to plant"
+	case WorkRejectedPlant:
+		return "the cell already holds a plant"
 	default:
 		return fmt.Sprintf("WorkRejection(%d)", uint8(r))
 	}
 }
 
-// workIntents are the gathers and builds that passed the input checks.
+// workIntents are the gathers, builds and plantings that passed the input
+// checks.
 type workIntents struct {
 	gather []GatherIntent
 	build  []BuildIntent
+	plant  []PlantIntent
 }
 
 // WorkOutcome is the verdict on one actor's work.
@@ -174,7 +215,30 @@ type WorkResult struct {
 	Outcomes []WorkOutcome
 }
 
-// resolveWork resolves gathers and builds one at a time, each against what
+// gainSeeds gives each living person a seed for an accepted bite of at least
+// SeedBite from a plant, while they have room for one. It runs right after
+// feeding, so a seed can be planted in the tick that brought it. Each person
+// has at most one accepted bite, so the order does not matter. resolveWork
+// validates the rules before the tick can commit.
+func gainSeeds(state *WorldState, fed FeedingResult, rules WorkRules) {
+	if rules.Gather == 0 || rules.SeedCarry == 0 {
+		return
+	}
+	for _, o := range fed.Outcomes {
+		if _, plant := state.Plants[o.Intent.TargetID]; !plant || !o.Accepted() || o.Intent.Amount < rules.SeedBite {
+			continue
+		}
+		c := state.Creatures[o.Intent.ActorID]
+		if c.Kind != KindPerson || !c.IsAlive() || c.Seeds >= rules.SeedCarry {
+			continue
+		}
+		c.Seeds++
+		c.Version++
+		state.Creatures[c.ID] = c
+	}
+}
+
+// resolveWork resolves gathers, builds and plantings one at a time, each against what
 // the ones before it left, so a cell that a wall has just left can be built
 // on at once. Each actor gets one action; more are all rejected.
 //
@@ -191,8 +255,9 @@ func resolveWork(config WorldConfig, state *WorldState, work workIntents, rules 
 		count  int
 		gather *GatherIntent
 		build  *BuildIntent
+		plant  *PlantIntent
 	}
-	byActor := make(map[EntityID]*action, len(work.gather)+len(work.build))
+	byActor := make(map[EntityID]*action, len(work.gather)+len(work.build)+len(work.plant))
 	var actions []*action
 	of := func(actor EntityID) *action {
 		a := byActor[actor]
@@ -211,6 +276,9 @@ func resolveWork(config WorldConfig, state *WorldState, work workIntents, rules 
 	for i := range work.build {
 		of(work.build[i].ActorID).build = &work.build[i]
 	}
+	for i := range work.plant {
+		of(work.plant[i].ActorID).plant = &work.plant[i]
+	}
 	if len(actions) == 0 {
 		return WorkResult{}, nil
 	}
@@ -227,7 +295,7 @@ func resolveWork(config WorldConfig, state *WorldState, work workIntents, rules 
 		return WorkResult{}, err
 	}
 	plants := make(map[Position][]EntityID)
-	if len(work.build) > 0 {
+	if len(work.build)+len(work.plant) > 0 {
 		for _, id := range state.PlantIDs {
 			if p := state.Plants[id]; p.IsAlive() {
 				plants[p.Position] = append(plants[p.Position], id)
@@ -276,6 +344,26 @@ func resolveWork(config WorldConfig, state *WorldState, work workIntents, rules 
 				delete(structures, target.Position)
 			}
 
+		case a.plant != nil:
+			to := a.plant.To
+			if o.Result = validatePlanting(config, structures, occupancy, plants, actor, to, rules); o.Result != WorkAccepted {
+				break
+			}
+			if err := checkIDAllocation(state, 1); err != nil {
+				return WorkResult{}, fmt.Errorf("plant: %w", err)
+			}
+			id := state.NextEntity
+			state.NextEntity++
+			if state.Plants == nil {
+				state.Plants = make(map[EntityID]Plant)
+			}
+			state.Plants[id] = Plant{ID: id, Position: to, Energy: rules.SeedlingEnergy, Health: 1}
+			state.PlantIDs = append(state.PlantIDs, id)
+			plants[to] = append(plants[to], id)
+			actor.Seeds--
+			actor.Version++
+			state.Creatures[actor.ID] = actor
+
 		default:
 			to, kind := a.build.To, a.build.built()
 			if o.Result = validateBuild(config, structures, occupancy, actor, *a.build, rules); o.Result != WorkAccepted {
@@ -302,6 +390,7 @@ func resolveWork(config WorldConfig, state *WorldState, work workIntents, rules 
 				p.Kill()
 				state.Plants[plantID] = p
 			}
+			delete(plants, to)
 		}
 		result.Outcomes = append(result.Outcomes, o)
 	}
@@ -321,6 +410,41 @@ func validateGather(state *WorldState, structures structureCells, actor Creature
 		// Walls still come down with full hands, or a person carrying all
 		// they can could be walled in for good.
 		return WorkRejectedCarryingMax
+	}
+	return WorkAccepted
+}
+
+// validatePlanting checks a planting. plants holds the living plants of every
+// cell without a structure; a cell that was just built on is caught by the
+// structure check. Fertility does not matter: the map limits where plants
+// spread by themselves, not where people put them.
+func validatePlanting(
+	config WorldConfig,
+	structures structureCells,
+	occupancy map[Position]EntityID,
+	plants map[Position][]EntityID,
+	actor Creature,
+	to Position,
+	rules WorkRules,
+) WorkRejection {
+	_, occupied := occupancy[to]
+	switch {
+	case rules.SeedCarry == 0:
+		return WorkRejectedNoPlanting
+	case !to.InBounds(config.Width, config.Height):
+		return WorkRejectedOutOfBounds
+	case !withinReach(actor.Position, to):
+		return WorkRejectedOutOfReach
+	case structures.filled(to):
+		return WorkRejectedStructure
+	case occupied: // the actor's own cell included
+		return WorkRejectedOccupied
+	case structures.cornerBlocked(actor.Kind, actor.Position, to):
+		return WorkRejectedCorner
+	case len(plants[to]) > 0:
+		return WorkRejectedPlant
+	case actor.Seeds == 0:
+		return WorkRejectedNoSeeds
 	}
 	return WorkAccepted
 }

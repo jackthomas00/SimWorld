@@ -120,9 +120,10 @@ func (b buildRequest) intent(actor sim.EntityID) sim.BuildIntent {
 type inputRequest struct {
 	Move *sim.Position `json:"move"`
 	Feed *feedRequest  `json:"feed"`
-	// A person does one or the other in a tick. The last one sent wins.
+	// A person does one of these in a tick. The last one sent wins.
 	Gather *gatherRequest `json:"gather"`
 	Build  *buildRequest  `json:"build"`
+	Plant  *sim.Position  `json:"plant"`
 	Hold   *holdRequest   `json:"hold"` // the keys held, until the next hold
 }
 
@@ -131,8 +132,8 @@ const maxInputBytes = 4 << 10
 // Handler serves the game API:
 //
 //	POST /game/join      start a session; returns {"token", "player"}
-//	POST /game/input     queue a move, feed, gather or build for the next tick, or
-//	                     say which keys are held from now on (bearer token)
+//	POST /game/input     queue a move, feed, gather, build or plant for the next
+//	                     tick, or say which keys are held from now on (bearer token)
 //	POST /game/leave     remove the person and end the session (bearer token)
 //	GET  /game/events    server-sent events: "tick" (the world) and "you"
 //	                     (this player) after every tick (?token=, because
@@ -191,13 +192,19 @@ func (s *Server) handleInput(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, fmt.Errorf("decode input: %w", err))
 		return
 	}
-	named := req.Move != nil || req.Feed != nil || req.Gather != nil || req.Build != nil
+	work := 0
+	for _, asked := range []bool{req.Gather != nil, req.Build != nil, req.Plant != nil} {
+		if asked {
+			work++
+		}
+	}
+	named := req.Move != nil || req.Feed != nil || work > 0
 	if !named && req.Hold == nil {
-		writeError(w, http.StatusBadRequest, errors.New("input has no move, feed, gather, build or hold"))
+		writeError(w, http.StatusBadRequest, errors.New("input has no move, feed, gather, build, plant or hold"))
 		return
 	}
-	if req.Gather != nil && req.Build != nil {
-		writeError(w, http.StatusBadRequest, errors.New("input has both a gather and a build"))
+	if work > 1 {
+		writeError(w, http.StatusBadRequest, errors.New("input has more than one gather, build or plant"))
 		return
 	}
 	if req.Hold != nil {
@@ -229,8 +236,8 @@ func (s *Server) handleInput(w http.ResponseWriter, r *http.Request) {
 	if req.Feed != nil {
 		ses.feed = req.Feed
 	}
-	if req.Gather != nil || req.Build != nil {
-		ses.gather, ses.build = req.Gather, req.Build
+	if work > 0 {
+		ses.gather, ses.build, ses.plant = req.Gather, req.Build, req.Plant
 	}
 	ses.lastSeen = s.frameTick
 	w.WriteHeader(http.StatusAccepted)

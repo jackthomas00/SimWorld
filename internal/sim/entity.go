@@ -46,6 +46,9 @@ type Creature struct {
 	// Wood is how much wood the creature carries. It is never negative.
 	Wood int64 `json:"wood"`
 
+	// Seeds is how many seeds the creature carries. It is never negative.
+	Seeds int64 `json:"seeds"`
+
 	// Incremented whenever this creature's committed state changes.
 	Version uint64 `json:"version"`
 }

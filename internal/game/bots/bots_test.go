@@ -121,7 +121,7 @@ func TestBotsGatherAndBuild(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r.Failures > 0 || r.Outcomes["gather: accepted"] == 0 || r.Outcomes["build: accepted"] == 0 {
+	if r.Failures > 0 || r.Outcomes["gather: accepted"] == 0 || r.Outcomes["build: accepted"] == 0 || r.Outcomes["plant: accepted"] == 0 {
 		t.Fatalf("failures %v, outcomes %v", r.Errors, r.Outcomes)
 	}
 	doors := 0

@@ -198,7 +198,7 @@ func TestSurvival(t *testing.T) {
 						if n := len(history[id]) - 1 - p.late; n >= 0 {
 							ses.hold.now = history[id][n]
 						}
-						ses.move, ses.feed, ses.gather, ses.build = nil, nil, nil, nil
+						ses.move, ses.feed, ses.gather, ses.build, ses.plant = nil, nil, nil, nil, nil
 						g.act(ses)
 						if ses.move != nil {
 							in.Move = append(in.Move, sim.PlayerMove{Player: id, Intent: sim.MoveIntent{ActorID: me.ID, To: *ses.move}})

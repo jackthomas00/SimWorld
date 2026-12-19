@@ -109,6 +109,7 @@ func (w *World) step(inputs TickInputs) (TickReport, error) {
 		return TickReport{}, fmt.Errorf("feeding: %w", err)
 	}
 	report.addFeeding(fed)
+	gainSeeds(&working, fed, w.rules.Work)
 	if _, err := resolveReproduction(w.config, &working, intents.Reproduce, w.rules.Reproduction); err != nil {
 		return TickReport{}, fmt.Errorf("reproduction: %w", err)
 	}

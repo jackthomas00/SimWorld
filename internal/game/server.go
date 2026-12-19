@@ -104,11 +104,12 @@ type session struct {
 
 	// What the player asked for since the last tick. A newer input of the
 	// same kind replaces an older one: a player gets one move, one feed and
-	// one gather or build per tick, and the last one sent wins.
+	// one gather, build or plant per tick, and the last one sent wins.
 	move   *sim.Position
 	feed   *feedRequest
 	gather *gatherRequest
 	build  *buildRequest
+	plant  *sim.Position
 	hold   holding
 
 	grazing sim.EntityID // the plant eaten last, which the eat key sticks to
@@ -311,8 +312,11 @@ func (s *Server) collectInputs() sim.TickInputs {
 			if ses.build != nil {
 				in.Build = append(in.Build, sim.PlayerBuild{Player: ses.player, Intent: ses.build.intent(ses.creature)})
 			}
+			if ses.plant != nil {
+				in.Plant = append(in.Plant, sim.PlayerPlant{Player: ses.player, Intent: sim.PlantIntent{ActorID: ses.creature, To: *ses.plant}})
+			}
 		}
-		ses.move, ses.feed, ses.gather, ses.build = nil, nil, nil, nil
+		ses.move, ses.feed, ses.gather, ses.build, ses.plant = nil, nil, nil, nil, nil
 	}
 	return in
 }
@@ -366,6 +370,9 @@ func (s *Server) applyReport(report sim.TickReport, state sim.WorldState) {
 	}
 	for _, o := range report.Build {
 		note(o.Input.Player, "build", o.Reason(), o.Succeeded())
+	}
+	for _, o := range report.Plant {
+		note(o.Input.Player, "plant", o.Reason(), o.Succeeded())
 	}
 	for _, b := range report.Bites {
 		if ses := byPlayer[b.Player]; ses != nil {

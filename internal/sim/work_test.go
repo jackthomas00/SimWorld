@@ -50,6 +50,18 @@ func totalWood(s WorldState) int64 {
 	return n
 }
 
+func plantBy(player PlayerID, actor EntityID, to Position) PlayerPlant {
+	return PlayerPlant{Player: player, Intent: PlantIntent{ActorID: actor, To: to}}
+}
+
+func totalSeeds(s WorldState) int64 {
+	var n int64
+	for _, id := range s.CreatureIDs {
+		n += s.Creatures[id].Seeds
+	}
+	return n
+}
+
 func TestGatherThenBuildThenTakeDown(t *testing.T) {
 	w := workWorld([]Creature{personAt(pos(2, 2), 1)}, []Structure{tree(pos(3, 2), 3)}, WorkRules{Gather: 2, Carry: 10, WallWood: 2})
 	me, oak := w.State().CreatureIDs[0], w.State().StructureIDs[0]
@@ -365,6 +377,17 @@ func buildingSession(t *testing.T, w *World, ticks int, rules Rules) (records []
 			if rng.IntN(3) == 0 {
 				in.Move = append(in.Move, PlayerMove{Player: player, Intent: MoveIntent{ActorID: id, To: near()}})
 			}
+			// Graze, with a bite that gives a seed, and plant what that brings.
+			for _, pid := range before.PlantIDs {
+				if p := before.Plants[pid]; withinReach(c.Position, p.Position) && p.Energy >= rules.Work.SeedBite {
+					in.Feed = append(in.Feed, PlayerFeed{Player: player, Intent: FeedIntent{ActorID: id, TargetID: pid, Amount: rules.Work.SeedBite}})
+					break
+				}
+			}
+			if c.Seeds > 0 && rng.IntN(4) == 0 {
+				in.Plant = append(in.Plant, plantBy(player, id, near()))
+				continue
+			}
 			if rng.IntN(4) == 0 {
 				b := buildBy(player, id, near())
 				if rng.IntN(2) == 0 {
@@ -390,6 +413,34 @@ func buildingSession(t *testing.T, w *World, ticks int, rules Rules) (records []
 		// Wood enters the world in new trees. It leaves with people who die
 		// or go, and from walls taken down by people with full arms.
 		want := totalWood(before)
+		// Seeds enter it with bites by people who have room for one, and leave
+		// it planted or with people who die or go.
+		seeds := totalSeeds(before)
+		for _, o := range report.Feed {
+			id := o.Input.Intent.ActorID
+			if !o.Succeeded() {
+				continue
+			}
+			if _, lives := after.Creatures[id]; !lives {
+				continue // what they gained went with them
+			}
+			if before.Creatures[id].Seeds < rules.Work.SeedCarry {
+				seeds++
+				seen["seed gained"]++
+			} else {
+				seen["no room for a seed"]++
+			}
+		}
+		for _, o := range report.Plant {
+			id := o.Input.Intent.ActorID
+			if !o.Succeeded() {
+				continue
+			}
+			seen["planted"]++
+			if _, lives := after.Creatures[id]; lives {
+				seeds--
+			}
+		}
 		for _, id := range after.StructureIDs {
 			if _, old := before.Structures[id]; !old && after.Structures[id].Kind == StructureTree {
 				want += rules.Trees.Wood
@@ -398,6 +449,9 @@ func buildingSession(t *testing.T, w *World, ticks int, rules Rules) (records []
 		for _, id := range before.CreatureIDs {
 			if _, alive := after.Creatures[id]; !alive {
 				want -= before.Creatures[id].Wood
+				if seeds -= before.Creatures[id].Seeds; before.Creatures[id].Seeds > 0 {
+					seen["seeds lost with a person"]++
+				}
 				if before.Creatures[id].Wood > 0 {
 					seen["wood lost with a person"]++
 				}
@@ -432,25 +486,30 @@ func buildingSession(t *testing.T, w *World, ticks int, rules Rules) (records []
 		if got := totalWood(after); got != want {
 			t.Fatalf("tick %d: the world holds %d wood, want %d", before.Tick, got, want)
 		}
+		if got := totalSeeds(after); got != seeds {
+			t.Fatalf("tick %d: people hold %d seeds, want %d", before.Tick, got, seeds)
+		}
 	}
 	return records, checkpoints, seen
 }
 
-// The exit test of G2's gathering and building: a session that gathers,
-// builds and takes walls down conserves wood, and replays from its start and
+// The exit test of gathering, building and planting: a session that does all
+// three and takes walls down conserves wood and seeds, and replays from its start and
 // from a checkpoint in the middle to the same hash at every tick.
 func TestReplayReproducesBuildingSession(t *testing.T) {
 	w := sessionWorld(t)
 	rules := w.rules
 	rules.People.Energy = 300
+	rules.People.Full = 0 // always room for a bite, and so for a seed
 	rules.Trees = TreeRules{Floor: 70, PerTick: 2, Wood: 5}
-	rules.Work = WorkRules{Gather: 1, Carry: 4, WallWood: 2, DoorWood: 3}
+	rules.Work = WorkRules{Gather: 1, Carry: 4, WallWood: 2, DoorWood: 3, SeedCarry: 2, SeedBite: 2, SeedlingEnergy: 1}
 	w.rules = rules
 
 	records, checkpoints, seen := buildingSession(t, w, 240, rules)
 	for _, what := range []string{
 		"wood from a tree", "wall built", "wall taken down", "door built", "door taken down", "person in a doorway",
 		"wood lost with a person", "wood lost to full arms",
+		"seed gained", "no room for a seed", "planted", "seeds lost with a person",
 	} {
 		if seen[what] == 0 {
 			t.Errorf("session too tame: no %s in %v", what, seen)

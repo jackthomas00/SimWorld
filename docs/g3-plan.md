@@ -1,6 +1,6 @@
 # G3 plan: a home worth keeping
 
-Status: step 1, doors, is done. Step 2, planting, is next. This follows [G2](g2-plan.md), whose first playtest found that eating and building walls is all there is, and whose plan named doors and farming as next ([First playtest](game.md#first-playtest)). Every number here is a starting value to be tuned in playtests.
+Status: steps 1 and 2, doors and planting, are done. Step 3, a playtest of both, is next. This follows [G2](g2-plan.md), whose first playtest found that eating and building walls is all there is, and whose plan named doors and farming as next ([First playtest](game.md#first-playtest)). Every number here is a starting value to be tuned in playtests.
 
 **The goal.** A shelter becomes a home: you walk in and out through a door, grow food beside it, keep animals in a pen that feeds itself if you look after it, and respawn in your own bed. New players start in a small village instead of alone in the open. Terrain gives places a reason to be settled.
 
@@ -57,9 +57,13 @@ Herbivores and predators already sense through walls and do not plan routes ([G2
 
 Herbivores eat what grows in a pen, and a planted plant that is eaten to nothing is gone. Whether a pen of a few herbivores and a few planted plants lasts, collapses or overflows is the first thing to measure (step 2). If it collapses, the levers are the seed yield, the planted seedling's energy, and how many plants a pen needs per animal, not new mechanics.
 
+**Measured in step 2:** a meadow pen lasts by itself. A barren pen lasts if it is planted full before two animals go in, replanted each morning, and its surplus eaten. With fewer plants or more animals, half or more collapse.
+
 ### Food alone may be too easy
 
 The G2 playtest already asked whether a person with a plant inside a sealed shelter can live there forever. Planting makes that easier. Measure it with scripted players in step 2: if a sealed farm removes every reason to go out, the night predators and the day's gathering stop mattering. The fix to try first is that planted plants grow slower than wild ones on barren ground.
+
+**Measured in step 2:** it is too safe. One seed in one free cell feeds a person for good. But half-speed growth on barren ground does not change that, and it kills every barren pen, so it was not built. Numbers in [game.md](game.md#planting).
 
 ### Water in the distributed workers
 
@@ -70,14 +74,14 @@ Terrain is derived from the seed and the rules, so a worker can compute it for i
 | Area | Change |
 | --- | --- |
 | State | `StructureDoor` and `StructureBed` kinds. A `Seeds` count on creatures. |
-| State formats | State hash version bump for `Seeds`; checkpoint format bump (9 for `WorkRules.DoorWood`; 10 went to [livelier animals](game.md#livelier-animals)). `validateState`: the doorway rule (done), and beds only where a structure may stand. Doors needed no hash change: the kind was already hashed. |
+| State formats | State hash version bump for `Seeds`; checkpoint format bump (9 for `WorkRules.DoorWood`; 10 went to [livelier animals](game.md#livelier-animals); 11 for seeds). `validateState`: the doorway rule (done), and beds only where a structure may stand. Doors needed no hash change: the kind was already hashed. |
 | Corner rule | `cornerBlocked` takes the mover's kind; doors are open to people only. Water counts as filled for everyone. |
 | Work phase | A build names its kind (wall, door, bed). A plant action spends a seed and places a seedling, and is resolved in the same drawn order as other work. |
 | Feeding | A person's plant bite also gives a seed, up to `WorkRules.SeedCarry` |
 | Terrain | `TerrainRules` beside `FertilityRules`: water from the seed, recomputed where needed, never hashed or saved. Placement, movement and the generator all treat water as filled. |
 | Joins | A join may name a cell. The engine uses it if the cell is free and not water, and otherwise places the person by the seeded draw as today. Whether the cell is in a room is the game layer's concern, not the engine's. |
 | Distributed workers | Region inputs carry door and bed kinds and the terrain rules: worker protocol bump (8 for doors). The region task hash already covers a structure's kind, so it moves only for the terrain rules. |
-| Inputs | Build kind and plant inputs; input log format bump (4 for the build kind). Old recordings no longer replay. |
+| Inputs | Build kind and plant inputs; input log format bump (4 for the build kind, 5 for planting). Old recordings no longer replay. |
 
 `DefaultRules` worlds have no people, structures or terrain, so their simulation results must not change. The golden hash moves once, for the layout.
 
@@ -87,7 +91,7 @@ One commit each. The game stays playable after every step.
 
 1. **Doors.** Done. The kind, the doorway rule, corners by mover, building a door from the client (E switches between walls and doors), a door sprite, and bots that walk through doors and build them. See [Doors](game.md#doors).
    - *Exit:* a person walks in and out of a shelter through a door; no herbivore or predator ever enters it, also diagonally past it, in sequential, parallel and distributed runs alike. A predator can bite a person standing in the doorway and nobody inside. A session that builds and passes doors replays hash for hash. Met: `door_test.go` covers moving, the doorway, a shelter closed by a door against hungry predators, building and taking doors down, and region inputs with people in doorways. The generator agreement tests and `TestDistributedAmongStructuresMatchesSequential` now scatter doors too, and `TestReplayReproducesBuildingSession` builds, passes and takes down doors and replays. In the browser, a shelter of three walls and a door was built and walked out of and back into.
-2. **Seeds and planting.** Seeds from bites, the plant action in the work phase, planting from the client, and the pen measurements.
+2. **Seeds and planting. Done.** Seeds from bites, the plant action in the work phase, planting from the client, and the pen measurements.
    - *Exit:* a session that plants replays hash for hash. Seeds are conserved: every one gained is held, planted, or lost by a documented rule. Measured with scripted players over 12 seeds: how long a pen of N herbivores and M planted plants lasts with and without replanting, and how long a person sealed in with a farm survives.
 3. **Playtest doors and farming**, written up in game.md. If nobody plants or builds a door unprompted, fix that before step 4.
 4. **Terrain.** Water from the seed, its rendering, and spawning, trees and plants kept off it.

@@ -325,6 +325,9 @@ func TestPlayerBuildsAShelter(t *testing.T) {
 	if res := h.post("/game/input", j.Token, `{"gather":{"target":1},"build":{"x":1,"y":1}}`); res.StatusCode != http.StatusBadRequest {
 		t.Errorf("gather and build at once: status %d", res.StatusCode)
 	}
+	if res := h.post("/game/input", j.Token, `{"plant":{"x":1,"y":1},"build":{"x":1,"y":1}}`); res.StatusCode != http.StatusBadRequest {
+		t.Errorf("plant and build at once: status %d", res.StatusCode)
+	}
 
 	standing := func() map[sim.Position]sim.Structure {
 		out := map[sim.Position]sim.Structure{}

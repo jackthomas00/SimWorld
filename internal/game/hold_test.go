@@ -375,3 +375,45 @@ func TestPressingOnFoodFollowsIt(t *testing.T) {
 		}
 	}
 }
+
+// A press plants while there is a seed and bare ground to put it in, from
+// where the step lands, and does nothing once the plant stands.
+func TestPressingPlants(t *testing.T) {
+	type structures = map[sim.Position]sim.StructureKind
+	me, next := at(5, 5), at(6, 5)
+	press := func(p sim.Position) pressRequest { return pressRequest{Kind: pressPlant, X: p.X, Y: p.Y} }
+	for name, tt := range map[string]struct {
+		s      structures
+		plants map[sim.Position]int64
+		seeds  int64
+		at     sim.Position
+		want   bool
+	}{
+		"bare ground":            {nil, nil, 1, next, true},
+		"no seeds":               {nil, nil, 0, next, false},
+		"a plant stands":         {nil, map[sim.Position]int64{next: 1}, 1, next, false},
+		"in a doorway":           {structures{next: sim.StructureDoor}, nil, 1, next, false},
+		"own cell":               {nil, nil, 1, me, false},
+		"too far":                {nil, nil, 1, at(7, 5), false},
+		"past a closed corner":   {structures{next: sim.StructureWall, at(5, 6): sim.StructureWall}, nil, 1, at(6, 6), false},
+		"past a door and a wall": {structures{next: sim.StructureDoor, at(5, 6): sim.StructureWall}, nil, 1, at(6, 6), true},
+	} {
+		got := groundWith(nil, tt.s, tt.plants).planting(me, tt.seeds, press(tt.at))
+		if (got != nil) != tt.want || got != nil && *got != tt.at {
+			t.Errorf("%s: planting at %v, want %v", name, got, tt.want)
+		}
+	}
+
+	g := groundWith(map[sim.Position]sim.EntityKind{me: sim.KindPerson}, nil, nil)
+	for id, c := range g.state.Creatures {
+		c.Seeds = 1
+		g.state.Creatures[id] = c
+	}
+	w := press(at(7, 4))
+	if ses := actAt(g, holdRequest{Press: &w}, 0); ses.plant != nil {
+		t.Error("planted two cells away")
+	}
+	if ses := actAt(g, holdRequest{DX: 1, Press: &w}, 0); ses.plant == nil || ses.gather != nil || ses.build != nil {
+		t.Error("did not plant after stepping into reach")
+	}
+}

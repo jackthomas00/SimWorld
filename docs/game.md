@@ -459,6 +459,43 @@ A door is a wall that lets people through ([g3-plan.md](g3-plan.md), step 1). An
 - **Doors come down like walls**, with full arms too, and from inside the doorway.
 - **Bots** walk through doors, and one build in three is a door when they have the wood.
 
+### Planting
+
+Every whole bite of a plant brings a seed, and a seed can be planted on any free ground next to you ([g3-plan.md](g3-plan.md), step 2). You hold up to 10. A seedling starts with a third of a bite and grows like any other plant, also on barren ground, where its own seedlings cannot spread.
+
+- **E goes round three things** a press on empty ground makes: a wall, a door, a plant. The press goes to the server as `plant`, or as `{"plant": {"x", "y"}}` without held keys. Dragging plants a row.
+- **The first seed is explained** in the log, because nothing else on screen says what it is for.
+- **Bots** plant about one tick in eight while they have a seed and no predator is near.
+
+`FARM=1 go test ./internal/game -run TestFarms -v` measures farms over 12 seeds and 6 days, in about 20 seconds. Its keeper comes once each morning, plants, and may eat whatever is over the herd's size.
+
+Pens of 5x5 cells, 2 herbivores at the start, plants half a day old when the animals go in:
+
+| Ground | Plants at the start | Seedlings a day | Surplus eaten | Pens with animals after 1, 2, 3 and 6 days | Eaten a day |
+| --- | --- | --- | --- | --- | --- |
+| Barren | 15 | 0 | yes | 12, 1, 1, 0 | 1.2 |
+| Barren | 15 | 10 | no | 12, 4, 2, 2 | – |
+| Barren | 15 | 10 | yes | 12, 12, 7, 7 | 4.2 |
+| Barren | 21 | 0 | yes | 12, 10, 10, 8 | 7.0 |
+| Barren | 21 | 10 | no | 12, 11, 10, 9 | – |
+| Barren | 21 | 10 | yes | 12, 12, 12, 12 | 8.3 |
+| Meadow | 5 | 0 | no | 12, 12, 12, 12 | – |
+| Meadow | 5 | 0 | yes | 12, 12, 12, 12 | 8.6 |
+
+- **On a meadow, a pen looks after itself.** On barren ground it takes work: fill it with plants before the animals go in, replant each morning, and eat what is over.
+- **Pens die of too many animals, not too few seeds.** They eat the plants down to nothing, and an eaten plant is gone. Starting with 5 herbivores instead of 2 keeps 5 of 12 pens for 6 days, even planted full and tended. Larger seedlings (74 instead of 25) and five visits a day instead of one did not clearly help.
+
+Someone sealed in by walls with a farm:
+
+| Ground | Free cells | Seeds | Alive after 6 days |
+| --- | --- | --- | --- |
+| Barren | 1 or 2 | 0 | none; they last 2250 ticks, a day and a half |
+| Barren | 1 or 2 | 1 or 10 | all, three quarters full |
+| Meadow | 1 or 2 | any | all, three quarters full |
+
+- **A sealed farm is too safe.** One seed in one free cell feeds a person for good. A plant grows by 2 a tick and a person uses 1. On a meadow this was already so without seeds.
+- **Slower growth on barren ground, the plan's first fix, does not work at half speed.** One plant then still covers one person exactly, and every barren pen is dead by the fourth day. So nothing was changed, and the next playtest decides whether it matters.
+
 ### Livelier animals
 
 Predators looked dead by day, and prey near one stood frozen until it got hungry. Both came from the rules. A fed predator rested in place, and predators are fed seven eighths of the time. A herbivore moved only if one step took it farther away, and did nothing else with a predator in sight. Two engine rules change that, both off by default ([spec](tick-semantics.md#5-working-state-and-commit-boundary)):

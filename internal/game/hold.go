@@ -31,12 +31,12 @@ type holdRequest struct {
 }
 
 // pressRequest asks to eat something, to take wood from what stands in a cell,
-// or to build a wall or a door there. The client says which when the button goes down,
+// to build a wall or a door there, or to plant a seed. The client says which when the button goes down,
 // and it stays that way: a server that judged by what is in the cell would
 // build a wall where a felled tree stood, and take down each wall it had just
 // built. Food is named by ID instead of by cell, because prey moves.
 type pressRequest struct {
-	Kind   string       `json:"kind"` // pressGather, pressBuild, pressDoor or pressEat
+	Kind   string       `json:"kind"` // one of the press constants
 	X      int32        `json:"x"`
 	Y      int32        `json:"y"`
 	Target sim.EntityID `json:"target"` // what to eat; unused otherwise
@@ -46,16 +46,20 @@ const (
 	pressGather = "gather"
 	pressBuild  = "build" // a wall
 	pressDoor   = "door"
+	pressPlant  = "plant"
 	pressEat    = "eat"
 )
 
 func (h holdRequest) validate() error {
 	if p := h.Press; p != nil {
-		switch {
-		case p.Kind != pressGather && p.Kind != pressBuild && p.Kind != pressDoor && p.Kind != pressEat:
-			return errors.New("hold: press kind must be gather, build, door or eat")
-		case p.Kind == pressEat && p.Target == 0:
-			return errors.New("hold: eating needs a target")
+		switch p.Kind {
+		case pressGather, pressBuild, pressDoor, pressPlant:
+		case pressEat:
+			if p.Target == 0 {
+				return errors.New("hold: eating needs a target")
+			}
+		default:
+			return errors.New("hold: press kind must be gather, build, door, plant or eat")
 		}
 	}
 	if h.DX < -1 || h.DX > 1 || h.DY < -1 || h.DY > 1 {
@@ -320,6 +324,18 @@ func (g ground) work(p sim.Position, wood int64, w pressRequest) (*gatherRequest
 	return nil, nil
 }
 
+// planting turns a press on a cell into planting a seed there, for a person who
+// will stand at p with the given seeds. Like work, it returns nothing once
+// there is nothing left to do: the plant stands.
+func (g ground) planting(p sim.Position, seeds int64, w pressRequest) *sim.Position {
+	to := sim.Position{X: w.X, Y: w.Y}
+	if seeds == 0 || to == p || !near(p, to, 1) || !to.InBounds(g.view.width, g.view.height) || g.cornerClosed(p, to) ||
+		g.has(to, viewStructure) || g.has(to, viewPlant) {
+		return nil
+	}
+	return &to
+}
+
 // act fills in the session's move, feed and work for this tick from what is
 // held. One the client named itself stands.
 //
@@ -358,10 +374,14 @@ func (g ground) act(ses *session) {
 		if p.Kind == pressEat {
 			return eat(g.meal(from, p.Target))
 		}
+		if p.Kind == pressPlant {
+			ses.plant = g.planting(from, c.Seeds, p)
+			return ses.plant != nil
+		}
 		ses.gather, ses.build = g.work(from, c.Wood, p)
 		return ses.gather != nil || ses.build != nil
 	}
-	busy := ses.feed != nil || ses.gather != nil || ses.build != nil
+	busy := ses.feed != nil || ses.gather != nil || ses.build != nil || ses.plant != nil
 	for !busy && len(ses.hold.pressed) > 0 {
 		busy = press(ses.hold.pressed[0])
 		ses.hold.pressed = ses.hold.pressed[1:]

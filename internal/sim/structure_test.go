@@ -49,6 +49,11 @@ func TestValidateStateRejectsInvalidStructures(t *testing.T) {
 			c.Wood = -1
 			s.Creatures[1] = c
 		}, "negative wood"},
+		{"negative seeds", func(s *WorldState, _ *Structure) {
+			c := s.Creatures[1]
+			c.Seeds = -1
+			s.Creatures[1] = c
+		}, "negative seeds"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

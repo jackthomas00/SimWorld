@@ -64,7 +64,7 @@ type WorldSettings struct {
 	Trees    int
 	TreeWood int64
 	// Work is how fast people gather wood, how much they carry and what a
-	// wall and a door cost.
+	// wall and a door cost, and what seeds bring.
 	Work sim.WorkRules
 	// AlarmRadius is how near another herbivore must be for its fright of a
 	// predator to spread. Zero disables it.
@@ -137,7 +137,11 @@ func DefaultWorldSettings() WorldSettings {
 		// One tree fills your arms, in 10 ticks, and that is five walls: four
 		// close a shelter. A door costs a wall and a half, so three walls and
 		// a door take 9: still one tree.
-		Work: sim.WorkRules{Gather: 1, Carry: 10, WallWood: 2, DoorWood: 3},
+		Work: sim.WorkRules{Gather: 1, Carry: 10, WallWood: 2, DoorWood: 3,
+			// A whole bite gives a seed, so a meal from half full to full fills
+			// your pockets twice. A seedling is a third of a bite: it has to
+			// grow before it feeds anyone.
+			SeedCarry: 10, SeedBite: EnergyScale, SeedlingEnergy: EnergyScale / 3},
 		// A person lives as a herbivore does, and can hunt as well as graze.
 		// Going from half full to full takes 20 bites, 4 seconds in which you
 		// stand still.
