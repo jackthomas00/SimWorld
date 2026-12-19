@@ -36,6 +36,10 @@ func TestRegionTaskHashCoversEveryField(t *testing.T) {
 		{"initial herbivores", func(c *WorldConfig, _ *BehaviorRules, _ *RegionInput) { c.InitialHerbivores++ }},
 		{"initial predators", func(c *WorldConfig, _ *BehaviorRules, _ *RegionInput) { c.InitialPredators++ }},
 		{"seed", func(c *WorldConfig, _ *BehaviorRules, _ *RegionInput) { c.Seed++ }},
+		{"water scale", func(c *WorldConfig, _ *BehaviorRules, _ *RegionInput) { c.Water.Scale++ }},
+		{"lakes", func(c *WorldConfig, _ *BehaviorRules, _ *RegionInput) { c.Water.Lakes++ }},
+		{"rivers", func(c *WorldConfig, _ *BehaviorRules, _ *RegionInput) { c.Water.Rivers++ }},
+		{"river reach", func(c *WorldConfig, _ *BehaviorRules, _ *RegionInput) { c.Water.Reach++ }},
 		{"sense radius", func(_ *WorldConfig, r *BehaviorRules, _ *RegionInput) { r.SenseRadius++ }},
 		{"flee radius", func(_ *WorldConfig, r *BehaviorRules, _ *RegionInput) { r.FleeRadius++ }},
 		{"herbivore bite", func(_ *WorldConfig, r *BehaviorRules, _ *RegionInput) { r.HerbivoreBite++ }},
@@ -164,7 +168,8 @@ func TestRegionHashesCoverStructFields(t *testing.T) {
 		v    any
 		want int
 	}{
-		{WorldConfig{}, 8},
+		{WorldConfig{}, 9},
+		{WaterRules{}, 4},
 		{BehaviorRules{}, 13},
 		{StrollRules{}, 4},
 		{NightRules{}, 3},

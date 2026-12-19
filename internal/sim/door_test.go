@@ -58,7 +58,7 @@ func TestTheDoorwayIsTheWeakPoint(t *testing.T) {
 			{Kind: KindPredator, Position: tt.predator, Energy: 10, Health: 1},
 		})
 		state := w.State()
-		result, err := resolveFeeding(&state, []FeedIntent{{ActorID: 2, TargetID: 1}}, FeedingRules{})
+		result, err := resolveFeeding(movementConfig(), &state, []FeedIntent{{ActorID: 2, TargetID: 1}}, FeedingRules{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -69,7 +69,7 @@ func TestTheDoorwayIsTheWeakPoint(t *testing.T) {
 	// A person reaches across the same corner: doors are open to them.
 	w := worldWith(structures, []Creature{personAt(pos(2, 2), 1), herbivoreAt(pos(3, 3))})
 	state := w.State()
-	result, err := resolveFeeding(&state, []FeedIntent{{ActorID: 1, TargetID: 2}}, FeedingRules{})
+	result, err := resolveFeeding(movementConfig(), &state, []FeedIntent{{ActorID: 1, TargetID: 2}}, FeedingRules{})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -25,8 +25,10 @@ type WorldSettings struct {
 	// Per 1000 cells at the start. Plants go on fertile cells only.
 	Plants, Herbivores, Predators int
 	Fertility                     sim.FertilityRules
-	HerbivoreCrowdLimit           int32
-	PredatorCrowdLimit            int32
+	// Water is the lakes and rivers.
+	Water               sim.WaterRules
+	HerbivoreCrowdLimit int32
+	PredatorCrowdLimit  int32
 	// Population floors per 1000 cells: below them, creatures wander in, at
 	// most Arrivals of the kind per tick, with the kind's starting energy.
 	// Zero disables a floor.
@@ -105,6 +107,9 @@ func DefaultWorldSettings() WorldSettings {
 		// fifth of them.
 		Plants: 100, Herbivores: 45, Predators: 5,
 		Fertility: sim.FertilityRules{Scale: 10, Threshold: 500},
+		// Lakes, and rivers that run out of them and dry up: about a tenth of
+		// the world. Nothing is ever walled off by them.
+		Water: sim.WaterRules{Scale: 16, Lakes: 180, Rivers: 40, Reach: 450},
 		// Herbivores step apart as soon as they touch and give birth only
 		// with no neighbor. Meadows keep them together without a rule for it.
 		HerbivoreSpacing: 1, HerbivoreCrowdLimit: 1, PredatorCrowdLimit: 3,
@@ -185,7 +190,7 @@ func NewWorld(seed uint64, size int32, s WorldSettings) (*sim.World, error) {
 	config.InitialHerbivores = s.Herbivores * cells / 1000
 	config.InitialPredators = s.Predators * cells / 1000
 	config.Width, config.Height, config.RegionWidth, config.RegionHeight = size, size, size, size
-	config.Seed = seed
+	config.Seed, config.Water = seed, s.Water
 	rules, behavior, initial := e.Rules, e.Behavior, e.Initial
 	scaleEnergy(&rules, &behavior, &initial)
 	rules.Metabolism = sim.MetabolismRules{Herbivore: s.HerbivoreUpkeep, Predator: s.PredatorUpkeep, Person: s.PersonUpkeep}

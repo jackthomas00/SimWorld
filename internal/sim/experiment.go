@@ -72,16 +72,17 @@ func NewPopulatedWorld(id string, config WorldConfig, energy InitialEnergy, opts
 	if err != nil {
 		return nil, err
 	}
+	water := waterFor(config)
 	clear := func(cells []Position) []Position {
-		if len(trees) == 0 {
+		if len(trees) == 0 && water == nil {
 			return cells
 		}
-		return slices.DeleteFunc(cells, func(p Position) bool { return trees[p] })
+		return slices.DeleteFunc(cells, func(p Position) bool { return trees[p] || water.at(p) })
 	}
 
 	creatureCells := clear(shuffledCells(config, 0))
 	if creatures > int64(len(creatureCells)) {
-		return nil, fmt.Errorf("%d creatures do not fit in %d cells without trees", creatures, len(creatureCells))
+		return nil, fmt.Errorf("%d creatures do not fit in %d cells without trees or water", creatures, len(creatureCells))
 	}
 	for i := range config.InitialHerbivores {
 		w.AddCreature(Creature{
@@ -107,7 +108,7 @@ func NewPopulatedWorld(id string, config WorldConfig, energy InitialEnergy, opts
 		}
 	}
 	if config.InitialPlants > len(plantCells) {
-		return nil, fmt.Errorf("%d plants do not fit in %d cells without trees", config.InitialPlants, len(plantCells))
+		return nil, fmt.Errorf("%d plants do not fit in %d cells without trees or water", config.InitialPlants, len(plantCells))
 	}
 	for i := range config.InitialPlants {
 		w.AddPlant(Plant{

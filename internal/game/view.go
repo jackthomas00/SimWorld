@@ -117,6 +117,32 @@ func newPlayRules(rules sim.Rules, behavior sim.BehaviorRules) playRules {
 	}
 }
 
+// terrainJSON is the part of the world that never changes, served once at
+// /game/terrain rather than in every event.
+type terrainJSON struct {
+	Width  int32 `json:"width"`
+	Height int32 `json:"height"`
+	// Water has a bit for every cell, in row-major order and the lowest bit of
+	// each byte first, set where the cell is under water. It is base64 in
+	// JSON, and left out of a world without water.
+	Water []byte `json:"water,omitempty"`
+}
+
+func newTerrain(config sim.WorldConfig) (terrainJSON, error) {
+	t := terrainJSON{Width: config.Width, Height: config.Height}
+	wet, err := sim.Water(config)
+	if err != nil || wet == nil {
+		return t, err
+	}
+	t.Water = make([]byte, (len(wet)+7)/8)
+	for i, under := range wet {
+		if under {
+			t.Water[i/8] |= 1 << (i % 8)
+		}
+	}
+	return t, nil
+}
+
 func (r playRules) plantStage(energy int64) int64 {
 	switch {
 	case energy < r.Stages[0]:
@@ -133,6 +159,7 @@ type tickView struct {
 	tick          sim.Tick
 	hash          string
 	width, height int32
+	water         func(sim.Position) bool // whether a cell is under water
 
 	// Entities sorted by cell: those in cell c are byCell[cellStart[c]:cellStart[c+1]].
 	cellStart []int32
@@ -167,6 +194,7 @@ func newTickView(rules playRules, config sim.WorldConfig, state sim.WorldState, 
 		hash:       hash.String(),
 		width:      config.Width,
 		height:     config.Height,
+		water:      sim.WaterAt(config),
 		controlled: map[sim.EntityID]sim.Position{},
 	}
 	cells := int(config.Width) * int(config.Height)

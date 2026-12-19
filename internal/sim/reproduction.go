@@ -178,7 +178,7 @@ func resolveReproduction(
 
 	// Pass 1: validation and conflict resolution. Outcomes are in ascending
 	// parent order, so the first valid claimant of each cell is the lowest ID.
-	structures := newStructureCells(state)
+	structures := newStructureCells(config, state)
 	claimed := make(map[Position]struct{})
 	accepted := 0
 	for i := range outcomes {

@@ -72,7 +72,7 @@ func applyImmigration(config WorldConfig, state *WorldState, rules ImmigrationRu
 	if err != nil {
 		return err
 	}
-	structures := newStructureCells(state)
+	structures := newStructureCells(config, state)
 	living := map[EntityKind]int64{}
 	for _, id := range state.CreatureIDs {
 		if c := state.Creatures[id]; c.IsAlive() {

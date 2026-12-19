@@ -50,6 +50,10 @@ func (w *World) step(inputs TickInputs) (TickReport, error) {
 		return TickReport{}, ErrTickOverflow
 	}
 
+	if err := w.config.validateWater(); err != nil {
+		return TickReport{}, err
+	}
+
 	// Both copies are private. The generator gets its own so that nothing it
 	// does can reach the committed maps, even on a failed tick.
 	snapshot := w.state.clone()
@@ -104,7 +108,7 @@ func (w *World) step(inputs TickInputs) (TickReport, error) {
 		return TickReport{}, fmt.Errorf("movement: %w", err)
 	}
 	report.addMovement(moved)
-	fed, err := resolveFeeding(&working, intents.Feed, w.rules.Feeding)
+	fed, err := resolveFeeding(w.config, &working, intents.Feed, w.rules.Feeding)
 	if err != nil {
 		return TickReport{}, fmt.Errorf("feeding: %w", err)
 	}

@@ -19,7 +19,7 @@ import (
 func farmWorld(t *testing.T, seed uint64, meadow bool, growth int64, width, height int32) (*sim.World, []sim.Position) {
 	s := DefaultWorldSettings()
 	s.Herbivores, s.Predators, s.HerbivoreFloor, s.PredatorFloor, s.Plants, s.Trees = 0, 0, 0, 0, 0, 0
-	s.PlantGrowth = growth
+	s.PlantGrowth, s.Water = growth, sim.WaterRules{}
 	s.Fertility.Threshold = sim.FertilityMax
 	if meadow {
 		s.Fertility.Threshold = 0

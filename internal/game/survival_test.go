@@ -63,7 +63,7 @@ func (p player) keys(g ground, me sim.Creature) holdRequest {
 	walls := func(press string, want bool) (holdRequest, bool) {
 		for _, d := range [][2]int32{{1, 0}, {0, 1}, {-1, 0}, {0, -1}} {
 			q := sim.Position{X: me.Position.X + d[0], Y: me.Position.Y + d[1]}
-			if q.InBounds(g.view.width, g.view.height) && g.has(q, viewStructure) == want && (want || !g.has(q, viewCreature)) {
+			if q.InBounds(g.view.width, g.view.height) && !g.view.water(q) && g.has(q, viewStructure) == want && (want || !g.has(q, viewCreature)) {
 				return holdRequest{Press: &pressRequest{Kind: press, X: q.X, Y: q.Y}}, true
 			}
 		}

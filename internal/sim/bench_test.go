@@ -148,7 +148,7 @@ func BenchmarkStepPhases(b *testing.B) {
 					if _, err := resolveMovement(config, &s, intents.Move, rules.Movement); err != nil {
 						b.Fatal(err)
 					}
-					if _, err := resolveFeeding(&s, intents.Feed, rules.Feeding); err != nil {
+					if _, err := resolveFeeding(config, &s, intents.Feed, rules.Feeding); err != nil {
 						b.Fatal(err)
 					}
 					if _, err := resolveReproduction(config, &s, intents.Reproduce, rules.Reproduction); err != nil {

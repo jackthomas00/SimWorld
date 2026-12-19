@@ -128,6 +128,7 @@ type FeedingResult struct {
 // a depleted plant or consumed prey cannot be eaten again, and a creature
 // consumed as prey cannot act afterwards.
 func resolveFeeding(
+	config WorldConfig,
 	state *WorldState,
 	intents []FeedIntent,
 	rules FeedingRules,
@@ -154,7 +155,7 @@ func resolveFeeding(
 	}
 
 	var bites []Bite
-	structures := newStructureCells(state)
+	structures := newStructureCells(config, state)
 	for i := range outcomes {
 		o := &outcomes[i]
 		if intentCount[o.Intent.ActorID] > 1 {

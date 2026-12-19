@@ -1,6 +1,6 @@
 # G3 plan: a home worth keeping
 
-Status: steps 1 and 2, doors and planting, are done. Step 3, a playtest of both, is next. This follows [G2](g2-plan.md), whose first playtest found that eating and building walls is all there is, and whose plan named doors and farming as next ([First playtest](game.md#first-playtest)). Every number here is a starting value to be tuned in playtests.
+Status: steps 1 and 2, doors and planting, are done. Step 4, water, is done too, ahead of step 3, a playtest of doors and farming, which is next. This follows [G2](g2-plan.md), whose first playtest found that eating and building walls is all there is, and whose plan named doors and farming as next ([First playtest](game.md#first-playtest)). Every number here is a starting value to be tuned in playtests.
 
 **The goal.** A shelter becomes a home: you walk in and out through a door, grow food beside it, keep animals in a pen that feeds itself if you look after it, and respawn in your own bed. New players start in a small village instead of alone in the open. Terrain gives places a reason to be settled.
 
@@ -92,7 +92,7 @@ Terrain is derived from the seed and the rules, so a worker can compute it for i
 | Corner rule | `cornerBlocked` takes the mover's kind; doors are open to people only. Water counts as filled for everyone. |
 | Work phase | A build names its kind (wall, door, bed). A plant action spends a seed and places a seedling, and is resolved in the same drawn order as other work. |
 | Feeding | A person's plant bite also gives a seed, up to `WorkRules.SeedCarry` |
-| Terrain | `TerrainRules` beside `FertilityRules`: water and rocky ground from the seed, recomputed where needed, never hashed or saved. Placement, movement and the generator all treat water as filled. |
+| Terrain | Water is done: `WorldConfig.Water`, not a rule beside `FertilityRules` as first planned, so that validation, restoring and workers have it. Rocky ground can sit beside it. Both are from the seed, recomputed where needed, never hashed or saved. Placement, movement and the generator all treat water as filled. |
 | Joins | A join may name a cell. The engine uses it if the cell is free and not water, and otherwise places the person by the seeded draw as today. Whether the cell is in a room is the game layer's concern, not the engine's. |
 | Distributed workers | Region inputs carry door and bed kinds and the terrain rules: worker protocol bump (8 for doors). The region task hash already covers a structure's kind, so it moves only for the terrain rules. |
 | Inputs | Build kind and plant inputs; input log format bump (4 for the build kind, 5 for planting). Old recordings no longer replay. |
@@ -108,8 +108,8 @@ One commit each. The game stays playable after every step.
 2. **Seeds and planting. Done.** Seeds from bites, the plant action in the work phase, planting from the client, and the pen measurements.
    - *Exit:* a session that plants replays hash for hash. Seeds are conserved: every one gained is held, planted, or lost by a documented rule. Measured with scripted players over 12 seeds: how long a pen of N herbivores and M planted plants lasts with and without replanting, and how long a person sealed in with a farm survives.
 3. **Playtest doors and farming**, written up in game.md. If nobody plants or builds a door unprompted, fix that before step 4.
-4. **Water.** Water from the seed, its rendering, and spawning, trees and plants kept off it.
-   - *Exit:* sequential, parallel and distributed runs match on a map with water. The sparse-world and pace tests still pass. Water covers a stated share of the map and does not cut it into pieces a person cannot cross.
+4. **Water.** Done. Water from the seed, its rendering, and spawning, trees and plants kept off it. See [Water](game.md#water).
+   - *Exit:* sequential, parallel and distributed runs match on a map with water. The sparse-world and pace tests still pass. Water covers a stated share of the map and does not cut it into pieces a person cannot cross. Met: `water_test.go`, the generator agreement tests and `TestDistributedAmongStructuresMatchesSequential` run with water. It covers 4% to 15% of the world on average over seeds (about 9%), and all land is one piece.
 5. **Stone.** Rocky ground from the seed, outcrops on it, gathering and carrying stone, and its sprites.
    - *Exit:* sequential, parallel and distributed runs match, and a session that gathers stone replays hash for hash. Stone is conserved, as wood is. Measured over 12 seeds: how far the nearest outcrop is from a meadow, and how often scripted players die on the way there and back.
 6. **Rooms and beds.** Room detection in the game layer, the bed kind, which costs stone and wood, and joins at your bed.

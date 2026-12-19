@@ -27,6 +27,7 @@ const (
 	MoveRejectedNotAdjacent
 	MoveRejectedStructure
 	MoveRejectedCorner
+	MoveRejectedWater
 )
 
 func (r MoveRejection) String() string {
@@ -53,6 +54,8 @@ func (r MoveRejection) String() string {
 		return "destination is not adjacent"
 	case MoveRejectedStructure:
 		return "a structure is in the way"
+	case MoveRejectedWater:
+		return "destination is under water"
 	case MoveRejectedCorner:
 		return "structures block the corner"
 	default:
@@ -135,7 +138,7 @@ func resolveMovement(
 		intentCount[c.intent.ActorID]++
 	}
 
-	structures := newStructureCells(state)
+	structures := newStructureCells(config, state)
 	for _, c := range candidates {
 		c.result = validateMoveIntent(config, state, structures, c, intentCount)
 	}
@@ -219,6 +222,9 @@ func validateMoveIntent(
 	// distributed workers) from moving a creature farther.
 	if !withinReach(creature.Position, c.intent.To) {
 		return MoveRejectedNotAdjacent
+	}
+	if structures.water.at(c.intent.To) {
+		return MoveRejectedWater
 	}
 	if structures.blocks(creature.Kind, c.intent.To) {
 		return MoveRejectedStructure

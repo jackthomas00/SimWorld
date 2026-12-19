@@ -89,7 +89,7 @@ func TestClosedCornerBlocksFeeding(t *testing.T) {
 		}
 		for _, intent := range []FeedIntent{{ActorID: 1, TargetID: 2}, {ActorID: 2, TargetID: 50, Amount: 1}} {
 			state := w.State()
-			result, err := resolveFeeding(&state, []FeedIntent{intent}, FeedingRules{})
+			result, err := resolveFeeding(movementConfig(), &state, []FeedIntent{intent}, FeedingRules{})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -220,17 +220,28 @@ func TestGeneratorIgnoresFoodBehindACorner(t *testing.T) {
 // density per 1000 cells, a third each trees, walls and doors, so corners of every kind occur.
 func woodedWorld(t testing.TB, size int32, seed uint64, density int, rules BehaviorRules, opts ...WorldOption) *World {
 	t.Helper()
+	return wetWoodedWorld(t, size, seed, density, WaterRules{}, rules, opts...)
+}
+
+// wetWoodedWorld is a woodedWorld with water.
+func wetWoodedWorld(t testing.TB, size int32, seed uint64, density int, water WaterRules, rules BehaviorRules, opts ...WorldOption) *World {
+	t.Helper()
 	e := DefaultExperiment()
 	cells := int(size) * int(size)
 	config := e.Config
 	config.InitialPlants, config.InitialHerbivores, config.InitialPredators = cells*180/1000, cells*50/1000, cells*8/1000
 	config.Width, config.Height, config.RegionWidth, config.RegionHeight = size, size, size, size
-	config.Seed = seed
+	config.Seed, config.Water = seed, water
 	w, err := NewPopulatedWorld("wooded", config, e.Initial, append([]WorldOption{WithRules(e.Rules), WithBehavior(rules)}, opts...)...)
 	if err != nil {
 		t.Fatal(err)
 	}
 	held := map[Position]bool{}
+	if m := waterFor(config); m != nil {
+		for i, wet := range m.wet {
+			held[pos(int32(i)%size, int32(i)/size)] = wet
+		}
+	}
 	for _, c := range w.CreatureList() {
 		held[c.Position] = true
 	}
@@ -264,7 +275,12 @@ func TestGeneratorsAgreeAmongStructuresAndPeople(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, seed := range seeds {
-			w := woodedWorld(t, 32, seed, 200, rules)
+			// Odd seeds have water, and fewer structures.
+			water, density := WaterRules{}, 200
+			if seed%2 == 1 {
+				water, density = testWater, 80
+			}
+			w := wetWoodedWorld(t, 32, seed, density, water, rules)
 			rng := rand.New(rand.NewPCG(seed, 2))
 			for range ticks {
 				snapshot := w.State()
@@ -303,7 +319,7 @@ func TestGeneratorsAgreeAmongStructuresAndPeople(t *testing.T) {
 					}
 				}
 
-				structures := newStructureCells(&snapshot)
+				structures := newStructureCells(w.Config(), &snapshot)
 				for _, m := range want.Move {
 					from := snapshot.Creatures[m.ActorID].Position
 					if structures.filled(m.To) || structures.cornerBlocked(snapshot.Creatures[m.ActorID].Kind, from, m.To) {

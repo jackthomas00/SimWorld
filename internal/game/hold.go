@@ -144,11 +144,11 @@ func (g ground) tree(p sim.Position) bool {
 	return ok && st.Kind == sim.StructureTree
 }
 
-// blocked reports whether what stands in p keeps a person out: anything but a
-// door.
+// blocked reports whether p keeps a person out: water does, and any structure
+// but a door.
 func (g ground) blocked(p sim.Position) bool {
 	st, ok := g.structure(p)
-	return ok && st.Kind != sim.StructureDoor
+	return ok && st.Kind != sim.StructureDoor || g.view.water(p)
 }
 
 // cornerClosed is the engine's corner rule, for a person.
@@ -161,7 +161,8 @@ func (g ground) cornerClosed(a, b sim.Position) bool {
 // returns false to stay. It goes around what is in the way where it can, so
 // that walking does not stop at every animal and tree:
 //   - a blocked diagonal becomes whichever straight step is open;
-//   - a straight step into a creature or tree becomes a diagonal past it. A
+//   - a straight step into a creature, tree or water becomes a diagonal past
+//     it, so you walk along a bank instead of stopping at it. A
 //     wall is there to stop people, so it does. A door lets them through.
 //
 // With no way around, it still tries a cell that only a creature holds,
@@ -179,7 +180,7 @@ func (g ground) step(a sim.Position, dx, dy int32) (sim.Position, bool) {
 	switch {
 	case dx != 0 && dy != 0:
 		ways = append(ways, at(dx, 0), at(0, dy))
-	case g.has(ahead, viewCreature) || g.tree(ahead):
+	case g.has(ahead, viewCreature) || g.tree(ahead) || g.view.water(ahead):
 		if dx != 0 {
 			ways = append(ways, at(dx, -1), at(dx, 1))
 		} else {
@@ -313,6 +314,9 @@ func (g ground) work(p sim.Position, wood int64, w pressRequest) (*gatherRequest
 		return nil, nil
 	}
 	st, filled := g.structure(to)
+	if g.view.water(to) {
+		return nil, nil
+	}
 	switch {
 	case w.Kind == pressGather && filled && (st.Kind != sim.StructureTree || wood < g.rules.Carry):
 		return &gatherRequest{Target: st.ID}, nil
@@ -330,7 +334,7 @@ func (g ground) work(p sim.Position, wood int64, w pressRequest) (*gatherRequest
 func (g ground) planting(p sim.Position, seeds int64, w pressRequest) *sim.Position {
 	to := sim.Position{X: w.X, Y: w.Y}
 	if seeds == 0 || to == p || !near(p, to, 1) || !to.InBounds(g.view.width, g.view.height) || g.cornerClosed(p, to) ||
-		g.has(to, viewStructure) || g.has(to, viewPlant) {
+		g.has(to, viewStructure) || g.has(to, viewPlant) || g.view.water(to) {
 		return nil
 	}
 	return &to

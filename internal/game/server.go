@@ -71,10 +71,11 @@ const DefaultRespawnTicks = 10
 
 // Server runs one world for its players.
 type Server struct {
-	world *sim.World
-	opts  Options
-	rules playRules // never changes
-	log   *inputlog.Writer
+	world   *sim.World
+	opts    Options
+	rules   playRules   // never changes
+	terrain terrainJSON // never changes
+	log     *inputlog.Writer
 
 	closeOnce sync.Once
 	closeErr  error
@@ -162,6 +163,10 @@ func New(w *sim.World, opts Options) (*Server, error) {
 	if err != nil {
 		return nil, fmt.Errorf("game: %w", err)
 	}
+	terrain, err := newTerrain(cp.Config)
+	if err != nil {
+		return nil, fmt.Errorf("game: %w", err)
+	}
 	log, err := inputlog.Create(filepath.Join(opts.Dir, LogFile), w.ID())
 	if err != nil {
 		return nil, fmt.Errorf("game: %w", err)
@@ -180,6 +185,7 @@ func New(w *sim.World, opts Options) (*Server, error) {
 		world:    w,
 		opts:     opts,
 		rules:    newPlayRules(cp.Rules, behavior),
+		terrain:  terrain,
 		log:      log,
 		sessions: map[string]*session{},
 		subs:     map[*subscriber]struct{}{},

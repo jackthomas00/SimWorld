@@ -130,6 +130,7 @@
     <p class="muted" style="margin:8px 0 0">Herbivores run when you get close. You lunge at one from two cells away, so keep Space down as you chase. A red predator marked <b style="color:var(--bad)">!</b> is after you. Its bites cost hearts, and you can't fight back, so run. <span id="nights"></span> <span id="healing"></span></p>
     <p class="muted" style="margin:8px 0 0" id="building"></p>
     <p class="muted" style="margin:8px 0 0" id="planting"></p>
+    <p class="muted" style="margin:8px 0 0" id="water"></p>
   </section>
 
   <section>
@@ -205,6 +206,7 @@ let me = { player: 0, creature: 0 };
 // The server sends only a window around your creature: whole on a stream's
 // first event, then just what changed. These hold the window as rebuilt.
 let rules = null;              // what the server's world allows and costs: GET /game/rules
+let water = () => false;       // whether a cell is under water: GET /game/terrain
 let world = null;              // the latest tick: tick, width, height, view
 let creatures = new Map();     // id -> creature
 let plants = new Map();        // id -> plant
@@ -265,9 +267,23 @@ async function loadRules() {
   $("healing").textContent = rules.healAt ? `Hearts come back while your stomach is at least ${percent(rules.healAt)} full.` : "";
 }
 
+// Water never changes, so it comes once: a bit per cell, row by row.
+async function loadTerrain() {
+  const { status, data } = await call("GET", "/game/terrain");
+  if (status !== 200) throw new Error("terrain failed: " + status);
+  const bits = atob(data.water || "");
+  water = (x, y) => {
+    if (!bits || x < 0 || y < 0 || x >= data.width || y >= data.height) return false;
+    const i = y * data.width + x;
+    return ((bits.charCodeAt(i >> 3) >> (i & 7)) & 1) === 1;
+  };
+  $("water").textContent = bits ? "Nobody can swim: not you, and not what is after you. Animals don't look for a way around water, so a river between you and a predator is as good as a wall until it strays across." : "";
+}
+
 async function connect() {
   try {
     await loadRules();
+    await loadTerrain();
     await ensureSession();
   } catch (e) {
     banner("Can't reach the game server. Retrying…");
@@ -348,6 +364,8 @@ const PLAIN = {
   "blocked by occupant that does not vacate": "the cell is taken",
   "lost destination conflict": "another creature moved in first",
   "a structure is in the way": "something solid is in the way",
+  "destination is under water": "you can't swim",
+  "that cell is under water": "nothing stands on water",
   "structures block the corner": "you can't squeeze through that corner",
   "movement cycle": "you and your neighbours tried to swap places",
   "target already depleted or consumed": "something else ate it first",
@@ -436,14 +454,16 @@ function updateClock() {
 }
 
 // Whether a predator is after you: hungry and seeing you by day, or near
-// enough to smell you at night. The sight line is the engine's: behavior.sees.
+// enough to smell you at night, and either way with no water between you: they
+// don't go around it. The engine's rules: behavior.sees and sensedFrom.
 function afterYou(c, mine) {
   const far = Math.max(Math.abs(c.x - mine.x), Math.abs(c.y - mine.y));
+  if (far > 1 && !clearLine(c, mine, water)) return false;
   if (isDark()) return far <= rules.night.PredatorSense;
-  return !!c.hunting && far <= rules.sense && (!rules.night.Cycle || sees(c, mine));
+  return !!c.hunting && far <= rules.sense && (!rules.night.Cycle || clearLine(c, mine, structureCells(() => true)));
 }
-function sees(a, b) {
-  const filled = filledCells(true), steps = Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y));
+function clearLine(a, b, filled) {
+  const steps = Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y));
   const along = (d, i) => Math.sign(d) * Math.floor((2 * Math.abs(d) * i + steps) / (2 * steps));
   let last = a;
   for (let i = 1; i <= steps; i++) {
@@ -602,12 +622,17 @@ function drawHearts(health) {
 
 // ---------- Actions ----------
 const myCreature = () => (me.creature ? creatures.get(me.creature) : null);
-// Trees and walls fill their cell, and two of them beside a diagonal close it:
-// the engine's corner rule (internal/sim/structures.go). Doors let people
-// through, so for you they are open; for a predator's eyes, all is filled.
-function filledCells(all) {
-  const cells = new Set([...structures.values()].filter((s) => all || s.kind !== STRUCTURE_DOOR).map((s) => s.x + "," + s.y));
+// Trees, walls and water fill their cell, and two of them beside a diagonal
+// close it: the engine's corner rule (internal/sim/structures.go). Doors let
+// people through, so for you they are open. For a predator's eyes every
+// structure is filled, and water is not.
+function structureCells(which) {
+  const cells = new Set([...structures.values()].filter(which).map((s) => s.x + "," + s.y));
   return (x, y) => cells.has(x + "," + y);
+}
+function filledCells() {
+  const stands = structureCells((s) => s.kind !== STRUCTURE_DOOR);
+  return (x, y) => water(x, y) || stands(x, y);
 }
 const cornerClosed = (a, x, y, filled) => a.x !== x && a.y !== y && filled(a.x, y) && filled(x, a.y);
 const inWorld = (x, y) => world && x >= 0 && y >= 0 && x < world.width && y < world.height;
@@ -656,7 +681,7 @@ function nextStep(c, dx, dy) {
   const at = (dx, dy) => ({ x: c.x + dx, y: c.y + dy });
   const ahead = at(dx, dy), ways = [ahead];
   if (dx && dy) ways.push(at(dx, 0), at(0, dy));
-  else if (taken.has(ahead.x + "," + ahead.y) || tree(ahead.x, ahead.y)) ways.push(...(dx ? [at(dx, -1), at(dx, 1)] : [at(-1, dy), at(1, dy)]));
+  else if (taken.has(ahead.x + "," + ahead.y) || tree(ahead.x, ahead.y) || water(ahead.x, ahead.y)) ways.push(...(dx ? [at(dx, -1), at(dx, 1)] : [at(-1, dy), at(1, dy)]));
   return ways.find((p) => inWorld(p.x, p.y) && !filled(p.x, p.y) && !cornerClosed(c, p.x, p.y, filled) && !taken.has(p.x + "," + p.y));
 }
 
@@ -779,6 +804,7 @@ function workTrouble(c, kind, x, y) {
   if (!rules.wallWood && kind !== "plant") return "Nothing can be built in this world.";
   if (x === c.x && y === c.y) return "You are standing there.";
   if (Math.abs(x - c.x) > 1 || Math.abs(y - c.y) > 1) return "Too far: you only reach the cells next to you.";
+  if (water(x, y)) return "That is water: nothing stands on it.";
   if (cornerClosed(c, x, y, filledCells())) return "You can't reach through that corner.";
   const wood = c.wood || 0, s = structureAt(x, y);
   if (kind === "gather") return s && s.kind === STRUCTURE_TREE && wood >= rules.carry ? "Your arms are full: build something." : "";
@@ -896,6 +922,35 @@ const DECOR = {
   tuft:   { rows: ["........", "........", "........", "........", "..t..t..", "..tTtT..", "...TT...", "........"], colors: { t: "#7f9a4a", T: "#5f7a34" } },
   crack:  { rows: ["........", "........", "..c.....", "...c....", "...cc...", ".....c..", "........", "........"], colors: { c: "#857052" } },
 };
+// Water is drawn in the same 8x8 pixels: a few glints that drift every second
+// or so, and a light edge along each side that has land.
+const WATER = { deep: "#3f7fb5", shade: "#3a76a9", glint: "#7fb4d8", foam: "#a9d0e4" };
+function waterTile(x, y, now) {
+  const dry = (dx, dy) => (inWorld(x + dx, y + dy) && !water(x + dx, y + dy) ? 1 : 0);
+  const edges = [dry(0, -1), dry(1, 0), dry(0, 1), dry(-1, 0)], variant = Math.floor(hash2(x, y, 6) * 4);
+  const phase = calm.matches ? 0 : Math.floor(now / 900 + variant) % 3;
+  const key = "water" + edges.join("") + variant + phase;
+  let tile = tiles.get(key);
+  if (!tile) {
+    tile = document.createElement("canvas");
+    tile.width = 8; tile.height = 8;
+    const g = tile.getContext("2d");
+    for (let py = 0; py < 8; py++) for (let px = 0; px < 8; px++) {
+      g.fillStyle = hash2(px + variant * 8, py, 7) < 0.8 ? WATER.deep : WATER.shade;
+      g.fillRect(px, py, 1, 1);
+    }
+    g.fillStyle = WATER.glint;
+    g.fillRect((variant * 3 + phase) % 6, 2 + variant % 2, 2, 1);
+    g.fillRect((variant * 5 + 4 + phase) % 6, 5 + variant % 2, 2, 1);
+    g.fillStyle = WATER.foam;
+    if (edges[0]) g.fillRect(0, 0, 8, 1);
+    if (edges[1]) g.fillRect(7, 0, 1, 8);
+    if (edges[2]) g.fillRect(0, 7, 8, 1);
+    if (edges[3]) g.fillRect(0, 0, 1, 8);
+    tiles.set(key, tile);
+  }
+  return tile;
+}
 const tiles = new Map();
 function groundTile(x, y) {
   const n = valueNoise(x, y, 7, 1) + (hash2(x, y, 2) - 0.5) * 0.08;
@@ -1040,7 +1095,7 @@ function draw(now, dt) {
   gctx.fillRect(cx0 * cell, cy0 * cell, (cx1 - cx0 + 1) * cell, (cy1 - cy0 + 1) * cell);
   for (let y = Math.max(0, cy0); y <= Math.min(height - 1, cy1); y++) {
     for (let x = Math.max(0, cx0); x <= Math.min(width - 1, cx1); x++) {
-      gctx.drawImage(groundTile(x, y), x * cell, y * cell, cell, cell);
+      gctx.drawImage(water(x, y) ? waterTile(x, y, now) : groundTile(x, y), x * cell, y * cell, cell, cell);
     }
   }
 

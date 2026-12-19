@@ -90,7 +90,7 @@ func takesTurn(tick Tick, id EntityID, every int32) bool {
 }
 
 // spawnCells are the cells a new person may be placed on: those with no
-// living creature and no structure, each list in row-major order to start
+// living creature, structure or water, each list in row-major order to start
 // with. clear ones have no living predator within the clearance.
 type spawnCells struct {
 	clear, near []Position
@@ -124,6 +124,14 @@ func newSpawnCells(config WorldConfig, state WorldState, clearance int32) *spawn
 	for _, id := range state.StructureIDs {
 		p := state.Structures[id].Position
 		marks[int(p.Y)*width+int(p.X)] = taken
+	}
+
+	if water := waterFor(config); water != nil {
+		for i, wet := range water.wet {
+			if wet {
+				marks[i] = taken
+			}
+		}
 	}
 
 	s := &spawnCells{}

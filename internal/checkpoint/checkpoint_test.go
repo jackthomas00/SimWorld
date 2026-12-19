@@ -239,6 +239,7 @@ func TestDecodeRejectsCorruptFiles(t *testing.T) {
 		// Older formats have older hash layouts; they are not migrated.
 		{"format 1", encoded(t, func(f *file) { f.Format = 1 }), ErrFormat.Error()},
 		{"format 2", encoded(t, func(f *file) { f.Format = 2 }), ErrFormat.Error()},
+		{"format 11", encoded(t, func(f *file) { f.Format = 11 }), ErrFormat.Error()},
 		{"unknown field", append(bytes.TrimSuffix(encoded(t, func(*file) {}), []byte("}")), []byte(`,"extra":1}`)...), "unknown field"},
 		{"trailing data", append(encoded(t, func(*file) {}), []byte(` {}`)...), "unexpected data"},
 		{"truncated", encoded(t, func(*file) {})[:100], "decode checkpoint"},

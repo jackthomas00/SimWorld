@@ -2,7 +2,7 @@
 
 SimWorld is a deterministic ecosystem simulator in Go (plants, herbivores, predators on a grid). The ecosystem is only the workload. The real goals are atomic ticks, reproducible runs, checkpoints and replay, and eventually a world partitioned across workers that gives the same results as a single process.
 
-There are two tracks: the **engine** (everything above, tracked in the roadmap) and a **game**, an MMO built on the engine to learn real-time multiplayer system design. The game track is planned in [docs/game.md](docs/game.md). G1, the first slice, is built: the engine side (creature controllers, player inputs, an input log with replay), the game server and its browser client. G2, people who gather and build, is in progress; see [docs/g2-plan.md](docs/g2-plan.md). G3, doors, farming, terrain, homes and a beginner village, is in progress: doors and planting are in; see [docs/g3-plan.md](docs/g3-plan.md).
+There are two tracks: the **engine** (everything above, tracked in the roadmap) and a **game**, an MMO built on the engine to learn real-time multiplayer system design. The game track is planned in [docs/game.md](docs/game.md). G1, the first slice, is built: the engine side (creature controllers, player inputs, an input log with replay), the game server and its browser client. G2, people who gather and build, is in progress; see [docs/g2-plan.md](docs/g2-plan.md). G3, doors, farming, terrain, homes and a beginner village, is in progress: doors, planting and water are in; see [docs/g3-plan.md](docs/g3-plan.md).
 
 ## Commands
 
@@ -49,6 +49,7 @@ Code:
 | `people.go` | `PersonRules`, where joining players' people are placed, and healing |
 | `environment.go` | aging, plant growth, seeding and sprouting, metabolism |
 | `fertility.go` | optional fertility map derived from the seed: limits where plants are placed; not state, so neither hashed nor saved |
+| `water.go` | optional lakes and rivers derived from the seed (`WorldConfig.Water`): they keep everything out and never cut land apart; not state, so neither hashed nor saved |
 | `immigration.go` | optional population floors: creatures arrive while their kind is below its floor |
 | `work.go` | gathering wood, building walls and doors, and seeds and planting: `WorkRules` and the work phase, resolved in a drawn order |
 | `structures.go` | trees and walls: the corner rule every phase shares, and optional tree growth |

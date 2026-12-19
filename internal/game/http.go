@@ -141,6 +141,7 @@ const maxInputBytes = 4 << 10
 //	GET  /game/session   this session's player and creature (bearer token),
 //	                     or 401 once it has ended
 //	GET  /game/rules     what clients need of the world's rules (see playRules)
+//	GET  /game/terrain   where the world's water is (see terrainJSON)
 //	GET  /game/state     the latest tick, as JSON
 //	GET  /game/stats     the server's running totals (see Stats)
 //	GET  /               the browser client
@@ -154,6 +155,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /game/events", s.handleEvents)
 	mux.HandleFunc("GET /game/rules", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, s.rules)
+	})
+	mux.HandleFunc("GET /game/terrain", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusOK, s.terrain)
 	})
 	mux.HandleFunc("GET /game/state", s.handleState)
 	mux.HandleFunc("GET /game/stats", s.handleStats)

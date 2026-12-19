@@ -132,6 +132,7 @@ const (
 	WorkRejectedNoPlanting
 	WorkRejectedNoSeeds
 	WorkRejectedPlant
+	WorkRejectedWater
 )
 
 // cost is what a structure of the given kind costs to build, or zero when it
@@ -184,6 +185,8 @@ func (r WorkRejection) String() string {
 		return "this world has no planting"
 	case WorkRejectedNoSeeds:
 		return "no seeds to plant"
+	case WorkRejectedWater:
+		return "that cell is under water"
 	case WorkRejectedPlant:
 		return "the cell already holds a plant"
 	default:
@@ -286,9 +289,9 @@ func resolveWork(config WorldConfig, state *WorldState, work workIntents, rules 
 		return cmp.Or(cmp.Compare(a.draw, b.draw), cmp.Compare(a.actor, b.actor))
 	})
 
-	structures := newStructureCells(state)
-	if structures == nil {
-		structures = structureCells{}
+	structures := newStructureCells(config, state)
+	if structures.kinds == nil {
+		structures.kinds = map[Position]StructureKind{}
 	}
 	occupancy, err := livingOccupancy(state)
 	if err != nil {
@@ -341,7 +344,7 @@ func resolveWork(config WorldConfig, state *WorldState, work workIntents, rules 
 			if target.Wood == 0 {
 				delete(state.Structures, target.ID)
 				state.StructureIDs = slices.DeleteFunc(state.StructureIDs, func(id EntityID) bool { return id == target.ID })
-				delete(structures, target.Position)
+				delete(structures.kinds, target.Position)
 			}
 
 		case a.plant != nil:
@@ -380,7 +383,7 @@ func resolveWork(config WorldConfig, state *WorldState, work workIntents, rules 
 			}
 			state.Structures[id] = Structure{ID: id, Kind: kind, Position: to, Wood: cost}
 			state.StructureIDs = append(state.StructureIDs, id)
-			structures[to] = kind
+			structures.kinds[to] = kind
 			actor.Wood -= cost
 			actor.Version++
 			state.Creatures[actor.ID] = actor
@@ -435,6 +438,8 @@ func validatePlanting(
 		return WorkRejectedOutOfBounds
 	case !withinReach(actor.Position, to):
 		return WorkRejectedOutOfReach
+	case structures.water.at(to):
+		return WorkRejectedWater
 	case structures.filled(to):
 		return WorkRejectedStructure
 	case occupied: // the actor's own cell included
@@ -468,6 +473,8 @@ func validateBuild(
 		return WorkRejectedOutOfBounds
 	case !withinReach(actor.Position, to):
 		return WorkRejectedOutOfReach
+	case structures.water.at(to):
+		return WorkRejectedWater
 	case structures.filled(to):
 		return WorkRejectedStructure
 	case occupied: // the actor's own cell included

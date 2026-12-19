@@ -18,7 +18,7 @@ func (d Digest) String() string {
 
 // Domain tags. Bump a version whenever its layout changes.
 const (
-	regionTaskDomain = "simworld/region-task/v9"
+	regionTaskDomain = "simworld/region-task/v10"
 	intentsDomain    = "simworld/intents/v1"
 )
 
@@ -28,7 +28,8 @@ const (
 //
 //	domain string
 //	config: Width i32, Height i32, RegionWidth i32, RegionHeight i32,
-//	  InitialPlants i64, InitialHerbivores i64, InitialPredators i64, Seed u64
+//	  InitialPlants i64, InitialHerbivores i64, InitialPredators i64, Seed u64,
+//	  Water.Scale i32, Water.Lakes i32, Water.Rivers i32, Water.Reach i32
 //	rules: SenseRadius i32, FleeRadius i32, HerbivoreBite i64,
 //	  HerbivoreReproduceAt i64, PredatorReproduceAt i64, PredatorSatedAt i64,
 //	  HerbivoreSpacing i32, HerbivoreSatedAt i64, HerbivoreAlarmRadius i32,
@@ -48,6 +49,7 @@ func HashRegionTask(config WorldConfig, rules BehaviorRules, in RegionInput) Dig
 	buf = binary.BigEndian.AppendUint64(buf, uint64(int64(config.InitialHerbivores)))
 	buf = binary.BigEndian.AppendUint64(buf, uint64(int64(config.InitialPredators)))
 	buf = binary.BigEndian.AppendUint64(buf, config.Seed)
+	buf = appendI32(buf, config.Water.Scale, config.Water.Lakes, config.Water.Rivers, config.Water.Reach)
 
 	buf = appendI32(buf, rules.SenseRadius, rules.FleeRadius)
 	for _, v := range []int64{rules.HerbivoreBite, rules.HerbivoreReproduceAt, rules.PredatorReproduceAt, rules.PredatorSatedAt} {

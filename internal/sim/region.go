@@ -96,6 +96,9 @@ func GridRegions(width, height, regionWidth, regionHeight int32) ([]Region, erro
 //
 // The corner rule adds nothing: it reads the two cells beside a diagonal step,
 // which are no farther from the creature than the step's two ends.
+//
+// Water adds nothing either. It comes from the config, not the window, and the
+// cells between a creature and food it senses are no farther than the food.
 func HaloWidth(rules BehaviorRules) int32 {
 	halo := max(rules.SenseRadius, rules.Night.PredatorSense, rules.HerbivoreEscapeSteps, rules.Stroll.Follow)
 	if rules.Stroll.On() {
@@ -262,6 +265,9 @@ func generateRegion(config WorldConfig, rules BehaviorRules, in RegionInput) (In
 		return Intents{}, fmt.Errorf("region %d: bounds %+v must be non-empty and inside window %+v, inside the %dx%d world",
 			r.ID, r.Bounds, in.Window, config.Width, config.Height)
 	}
+	if err := config.validateWater(); err != nil {
+		return Intents{}, fmt.Errorf("region %d: %w", r.ID, err)
+	}
 
 	// Build the window's snapshot, checking each entity on the way in.
 	snapshot := WorldState{
@@ -307,6 +313,10 @@ func generateRegion(config WorldConfig, rules BehaviorRules, in RegionInput) (In
 		}
 		snapshot.StructureIDs = append(snapshot.StructureIDs, st.ID)
 		snapshot.Structures[st.ID] = st
+	}
+
+	if err := validateDry(config, snapshot); err != nil {
+		return Intents{}, fmt.Errorf("region %d: %w", r.ID, err)
 	}
 
 	b := newWindowBehavior(config, snapshot, rules, in.Window)

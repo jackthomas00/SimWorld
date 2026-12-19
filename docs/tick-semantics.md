@@ -43,6 +43,24 @@ Each phase uses the structures in the working state, and the generator those in 
 Implementation details: `Structure` and `Creature.Wood` in `internal/sim/entity.go`, `cornerBlocked`, `structureCells` and `applyTrees` in `internal/sim/structures.go`, `validateStructures` in `internal/sim/validate.go`. `structureCells.filled` (any structure) decides placement and building, and `structureCells.blocks` and `structureCells.cornerBlocked`, which take the mover's kind, decide moving and reaching; `passes` holds the one exception, people through doors. `GenerateRegion` accepts a person in a door's cell and rejects any other creature in a structure's cell. Initial trees use the initial placement stream with ordinal `3`, so a world without trees is placed as before.
 
 
+### Water
+
+`WorldConfig.Water` (off by default) covers part of the world with lakes and rivers. They depend only on the seed, the world's size and those rules, so water is not state: it is neither hashed nor saved, and every process that has the config computes the same map. It is part of the config and not of `Rules` because restoring a state, validating a commit and generating intents on a remote worker all need it, and all of them have the config.
+
+- **Nothing is in the water.** No living creature, living plant or structure may be there; a commit or a restore with one fails. Every placement treats water as filled: moves, births, seedlings, sprouts, arrivals, trees, spawns, building, planting and initial placement. A move into water is rejected with its own reason, and so is work on a water cell.
+- **The corner rule** counts water as filled, for everyone.
+- **Water hides nothing.** It does not block a predator's sight by day.
+- **Animals ignore food across water.** Creatures walk straight at food and plan no way around, so one that went for a plant on the far bank would stand there and starve. Food counts as across water if water is on the straight line to it, or closes a corner on it. That is the line of sight used by day, with water in place of structures. Animals still run from threats across water.
+- **All land is connected.** Nobody is ever placed where water keeps them from the rest of the world.
+
+Implementation details (`internal/sim/water.go`): two noise maps are drawn as the fertility map is, with lattice points every `Scale` cells and values in `[0, 1024)`: one for lakes (decision kind `14`) and one for rivers (`15`). Both use ordinal `(j*columns + i) * 2^32`, because streams whose seed tuples have the same sum are equal (see [Deterministic Randomness](#deterministic-randomness)), and with plain indexes the two maps would be one map moved over. A cell is water where the first map is below `Lakes`, or where it is below `Reach` and the second is less than `Rivers` away from 512. So rivers run out of lakes and dry up. Then:
+
+1. Land is split into pieces of cells joined along their sides. Pieces of fewer than 24 cells, other than the largest, become water. Of pieces equally large, the first in row-major order counts as the largest.
+2. A breadth-first search from all land at once, in row-major order and visiting up, left, right and down, gives every water cell its nearest piece and its distance from land. Two neighboring cells of different pieces are a crossing, as long as their distances together.
+3. Crossings are taken by length, then in row-major order, skipping pieces that are already joined. The water cells on a taken crossing's way become land: a ford.
+
+A map is kept in memory for the last 64 worlds used. Worlds with water have at most 2^26 cells.
+
 ## 3. Transition Rules
 
 Each tick executes the following phases in order:
@@ -206,7 +224,7 @@ This is the history of the state layout. The current hash domain tag is `simworl
 
 **Version 4: seeds.**
 
-- Each creature encodes `Seeds` as an i64 after its wood. Checkpoint format 11 goes with it, and also added the seed fields of `WorkRules`.
+- Each creature encodes `Seeds` as an i64 after its wood. Checkpoint format 11 goes with it, and also added the seed fields of `WorkRules`. Checkpoint format 12 added `WorldConfig.Water` and left the state hash as it was, since water is not state.
 - The golden hash changed because the layout did, not the rules. With the new rules and the version 3 layout, the golden run still produced the old golden hash.
 
 **Version 3: structures and wood.**
@@ -379,6 +397,8 @@ Decision-kind IDs are stable:
 | Initial placement   | `6` |
 | Join assignment (retired; do not reuse) | `7` |
 | Fertility map lattice | `8` |
+| Lake map lattice | `14` |
+| River map lattice | `15` |
 | Immigration | `9` |
 | Tree growth | `10` |
 | Person spawn (see [External Inputs](#external-inputs)) | `11` |
@@ -400,6 +420,8 @@ splitmix64_next(state):
     z = (z ^ (z >> 27)) * 0x94d049bb133111eb
     return state, z ^ (z >> 31)
 ```
+
+**Known flaw.** The derivation below only ever adds the values of the tuple together, so two tuples with the same sum give the same stream: actor 5 at tick 10 draws what actor 6 draws at tick 9, and neighboring seeds have the same fertility map, moved over by one lattice point. Runs are still reproducible. Fixing it changes every result, so it needs a change of its own.
 
 The seed tuple is encoded as unsigned 64-bit values in this exact order: world seed, tick number, actor ID, decision-kind ID, decision ordinal. To derive a PCG stream:
 

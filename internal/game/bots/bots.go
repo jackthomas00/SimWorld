@@ -289,6 +289,9 @@ type bot struct {
 	bite, hungry    int64
 	carry, wallWood int64 // zero when the world has no building
 	doorWood        int64 // zero when the world has no doors
+	// From /game/terrain: a bit per cell, set where there is water.
+	water      []byte
+	waterWidth int32
 
 	creature uint64
 	lastTick uint64
@@ -363,7 +366,10 @@ func (b *bot) join(ctx context.Context) error {
 		return fmt.Errorf("join: %w", err)
 	}
 	b.token = j.Token
-	return b.readRules(ctx)
+	if err := b.readRules(ctx); err != nil {
+		return err
+	}
+	return b.readTerrain(ctx)
 }
 
 // readRules asks the server how much a bot may eat and when it is hungry.
@@ -397,6 +403,40 @@ func (b *bot) readRules(ctx context.Context) error {
 		b.hungry = r.Full * 3 / 4
 	}
 	return nil
+}
+
+// readTerrain asks the server where the water is.
+func (b *bot) readTerrain(ctx context.Context) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, b.cfg.URL+"/game/terrain", nil)
+	if err != nil {
+		return err
+	}
+	res, err := b.client.Do(req)
+	if err != nil {
+		return fmt.Errorf("terrain: %w", err)
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		return fmt.Errorf("terrain: status %d", res.StatusCode)
+	}
+	var t struct {
+		Width int32  `json:"width"`
+		Water []byte `json:"water"`
+	}
+	if err := json.NewDecoder(res.Body).Decode(&t); err != nil {
+		return fmt.Errorf("terrain: %w", err)
+	}
+	b.water, b.waterWidth = t.Water, t.Width
+	return nil
+}
+
+// wet reports whether a cell is under water.
+func (b *bot) wet(p position) bool {
+	if len(b.water) == 0 || p.X < 0 || p.Y < 0 || p.X >= b.waterWidth {
+		return false
+	}
+	i := int(p.Y)*int(b.waterWidth) + int(p.X)
+	return i/8 < len(b.water) && b.water[i/8]>>(i%8)&1 == 1
 }
 
 // leave ends the session so repeated runs against one server start clean.
@@ -577,13 +617,20 @@ func (b *bot) decide(ctx context.Context, tick uint64) {
 			predators = append(predators, at)
 		}
 	}
-	// What keeps a person out: every structure but a door. A door's cell is
+	// What keeps a person out: water, and every structure but a door. A door's cell is
 	// free to walk into, but not to build on.
 	filled := make(map[position]bool, len(b.structures))
 	built := make(map[position]bool, len(b.structures))
 	for _, s := range b.structures {
 		built[position{s.X, s.Y}] = true
 		filled[position{s.X, s.Y}] = s.Kind != structureDoor
+	}
+	for dy := int32(-1); dy <= 1; dy++ {
+		for dx := int32(-1); dx <= 1; dx++ {
+			if p := (position{me.X + dx, me.Y + dy}); b.wet(p) {
+				filled[p] = true
+			}
+		}
 	}
 	// Two structures that keep people out, beside a diagonal, close it (the
 	// engine's corner rule).

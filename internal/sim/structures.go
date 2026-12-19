@@ -2,42 +2,46 @@ package sim
 
 import "fmt"
 
-// structureCells maps each cell that holds a structure to that structure's
-// kind. It answers the questions every phase asks: whether a cell is filled,
+// structureCells is what stands in each cell: a structure of some kind, or
+// water. It answers the questions every phase asks: whether a cell is filled,
 // whether it blocks a given creature, and whether one cell can be reached
-// from a neighbor. A nil map is a world without structures.
-type structureCells map[Position]StructureKind
+// from a neighbor.
+type structureCells struct {
+	kinds map[Position]StructureKind // nil in a world without structures
+	water *waterMap                  // nil in a world without water
+}
 
-func newStructureCells(state *WorldState) structureCells {
+func newStructureCells(config WorldConfig, state *WorldState) structureCells {
+	s := structureCells{water: waterFor(config)}
 	if len(state.StructureIDs) == 0 {
-		return nil
+		return s
 	}
-	cells := make(structureCells, len(state.StructureIDs))
+	s.kinds = make(map[Position]StructureKind, len(state.StructureIDs))
 	for _, id := range state.StructureIDs {
 		st := state.Structures[id]
-		cells[st.Position] = st.Kind
+		s.kinds[st.Position] = st.Kind
 	}
-	return cells
+	return s
 }
 
-// filled reports whether p holds a structure of any kind. Nothing is placed
-// or built in a filled cell.
+// filled reports whether p holds water or a structure of any kind. Nothing is
+// placed or built in a filled cell.
 func (s structureCells) filled(p Position) bool {
-	_, ok := s[p]
-	return ok
+	_, ok := s.kinds[p]
+	return ok || s.water.at(p)
 }
 
-// blocks reports whether p's structure keeps a creature of the given kind
-// out: every structure does, except a door, which lets people through.
+// blocks reports whether p keeps a creature of the given kind out: water and
+// every structure do, except a door, which lets people through.
 func (s structureCells) blocks(kind EntityKind, p Position) bool {
-	st, ok := s[p]
-	return ok && !passes(kind, st)
+	st, ok := s.kinds[p]
+	return ok && !passes(kind, st) || s.water.at(p)
 }
 
-// cornerBlocked reports whether structures close the corner between a and b
-// for a creature of the given kind.
+// cornerBlocked reports whether structures and water close the corner between
+// a and b for a creature of the given kind.
 func (s structureCells) cornerBlocked(kind EntityKind, a, b Position) bool {
-	return len(s) > 0 && cornerBlocked(a, b, func(p Position) bool { return s.blocks(kind, p) })
+	return (len(s.kinds) > 0 || s.water != nil) && cornerBlocked(a, b, func(p Position) bool { return s.blocks(kind, p) })
 }
 
 // passes reports whether a creature of the given kind may stand in, step
@@ -95,11 +99,11 @@ func (r TreeRules) validate() error {
 	return nil
 }
 
-// treeGround reports whether trees may grow on p: any cell in a world without
-// a fertility map, and only barren ones in a world with one, so trees stay
-// out of the meadows.
+// treeGround reports whether trees may grow on p: any dry cell in a world
+// without a fertility map, and only barren ones in a world with one, so trees
+// stay out of the meadows.
 func treeGround(fertility fertilityMap, p Position) bool {
-	return !fertility.rules.Enabled() || !fertility.fertile(p)
+	return !fertility.water.at(p) && (!fertility.rules.Enabled() || !fertility.fertile(p))
 }
 
 // applyTrees runs last in the environment phase's placements, after

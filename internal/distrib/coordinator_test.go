@@ -485,8 +485,27 @@ func TestDistributedAmongStructuresMatchesSequential(t *testing.T) {
 		ticks = 30
 	}
 	scattered := func(opts ...sim.WorldOption) *sim.World {
-		w := newWorld(t, size, 2, opts...)
+		config, e := scaledConfig(size, 2)
+		config.Water = sim.WaterRules{Scale: 16, Lakes: 180, Rivers: 40, Reach: 450}
+		w, err := sim.NewPopulatedWorld("scattered", config, e.Initial, append([]sim.WorldOption{sim.WithRules(e.Rules), sim.WithBehavior(e.Behavior)}, opts...)...)
+		if err != nil {
+			t.Fatal(err)
+		}
 		held := map[sim.Position]bool{}
+		wet, err := sim.Water(config)
+		if err != nil {
+			t.Fatal(err)
+		}
+		lakes := 0
+		for i, under := range wet {
+			if under {
+				held[sim.Position{X: int32(i % size), Y: int32(i / size)}] = true
+				lakes++
+			}
+		}
+		if lakes == 0 {
+			t.Fatal("the world has no water")
+		}
 		for _, c := range w.CreatureList() {
 			held[c.Position] = true
 		}

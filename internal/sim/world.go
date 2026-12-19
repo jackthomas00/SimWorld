@@ -24,6 +24,8 @@ type WorldConfig struct {
 	InitialHerbivores int    `json:"initial_herbivores"`
 	InitialPredators  int    `json:"initial_predators"`
 	Seed              uint64 `json:"seed"`
+	// Water is the world's lakes and rivers. The zero value is dry land.
+	Water WaterRules `json:"water"`
 }
 
 type WorldState struct {

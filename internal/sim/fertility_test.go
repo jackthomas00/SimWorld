@@ -67,7 +67,7 @@ func TestFertilityMatchesLatticeAtLatticePoints(t *testing.T) {
 	for j := int32(0); j*testFertility.Scale < config.Height; j++ {
 		for i := int32(0); i*testFertility.Scale < config.Width; i++ {
 			got := m.at(Position{X: i * testFertility.Scale, Y: j * testFertility.Scale})
-			want := m.lattice[int(j)*int(m.columns)+int(i)]
+			want := m.noise.lattice[int(j)*int(m.noise.columns)+int(i)]
 			if int64(got) != want {
 				t.Fatalf("lattice point (%d, %d): fertility %d, want %d", i, j, got, want)
 			}

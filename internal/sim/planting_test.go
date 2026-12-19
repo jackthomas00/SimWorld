@@ -52,7 +52,7 @@ func TestAFullBiteGivesASeed(t *testing.T) {
 		t.Errorf("after eating a herbivore: %+v", c)
 	}
 	s := feedingState([]Creature{herbivore(1, pos(2, 2), 5)}, []Plant{{ID: 2, Position: pos(2, 2), Energy: 9, Health: 1}})
-	fed, err := resolveFeeding(&s, []FeedIntent{{ActorID: 1, TargetID: 2, Amount: 3}}, FeedingRules{})
+	fed, err := resolveFeeding(movementConfig(), &s, []FeedIntent{{ActorID: 1, TargetID: 2, Amount: 3}}, FeedingRules{})
 	if err != nil || !fed.Outcomes[0].Accepted() {
 		t.Fatalf("grazing: %+v, %v", fed, err)
 	}

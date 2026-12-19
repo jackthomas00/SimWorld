@@ -36,59 +36,78 @@ func (r FertilityRules) validate() error {
 	return nil
 }
 
-// fertilityMap holds the lattice of one world's fertility map. A cell's
-// fertility interpolates bilinearly between the four lattice points around
-// it, in integer arithmetic.
-type fertilityMap struct {
-	rules   FertilityRules
-	width   int32 // world size in cells
-	height  int32
+// valueNoise is a smooth map of values in [0, FertilityMax): one draw per
+// point of a lattice, and bilinear interpolation between the four points
+// around a cell, in integer arithmetic.
+type valueNoise struct {
+	scale   int32 // cells between lattice points
 	columns int32 // lattice points per row
 	lattice []int64
 }
 
-// newFertilityMap draws the lattice for config. Lattice point (i, j), at
-// cell (i*Scale, j*Scale), draws one value from its own stream, keyed by the
-// seed, tick 0, actor 0, DecisionKindFertility and the ordinal j*columns+i.
-// A disabled map has no lattice.
+// newValueNoise draws the lattice for config. Lattice point (i, j), at cell
+// (i*scale, j*scale), draws one value from its own stream, keyed by the seed,
+// tick 0, actor 0, kind and the ordinal (j*columns+i)*spacing.
+//
+// A stream depends only on the sum of what keys it (see NewDecisionRandom), so
+// with a spacing of 1 the maps of neighboring seeds, or of neighboring kinds,
+// are the same map moved over by one lattice point. A wide spacing keeps the
+// sums, and so the maps, apart.
+func newValueNoise(config WorldConfig, scale int32, kind DecisionKind, spacing uint64) valueNoise {
+	// One lattice point past the last cell in each direction, so every cell
+	// has four corners.
+	n := valueNoise{scale: scale, columns: (config.Width-1)/scale + 2}
+	rows := (config.Height-1)/scale + 2
+	n.lattice = make([]int64, int(n.columns)*int(rows))
+	for i := range n.lattice {
+		rng := NewDecisionRandom(config.Seed, 0, 0, kind, uint64(i)*spacing)
+		n.lattice[i] = int64(rng.Uint32() % FertilityMax)
+	}
+	return n
+}
+
+func (n valueNoise) at(p Position) int32 {
+	s := int64(n.scale)
+	i, j := p.X/n.scale, p.Y/n.scale
+	fx, fy := int64(p.X%n.scale), int64(p.Y%n.scale)
+	k := int(j)*int(n.columns) + int(i)
+	top := n.lattice[k]*(s-fx) + n.lattice[k+1]*fx
+	bottom := n.lattice[k+int(n.columns)]*(s-fx) + n.lattice[k+int(n.columns)+1]*fx
+	return int32((top*(s-fy) + bottom*fy) / (s * s))
+}
+
+// fertilityMap is one world's fertility, from its own noise
+// (DecisionKindFertility), and its water, where nothing grows.
+type fertilityMap struct {
+	rules FertilityRules
+	noise valueNoise
+	water *waterMap
+}
+
+// newFertilityMap draws the map for config. A disabled one has no noise.
 func newFertilityMap(config WorldConfig, rules FertilityRules) (fertilityMap, error) {
 	if err := rules.validate(); err != nil {
 		return fertilityMap{}, err
 	}
-	m := fertilityMap{rules: rules, width: config.Width, height: config.Height}
-	if !rules.Enabled() {
-		return m, nil
-	}
-	// One lattice point past the last cell in each direction, so every cell
-	// has four corners.
-	m.columns = (config.Width-1)/rules.Scale + 2
-	rows := (config.Height-1)/rules.Scale + 2
-	m.lattice = make([]int64, int(m.columns)*int(rows))
-	for i := range m.lattice {
-		rng := NewDecisionRandom(config.Seed, 0, 0, DecisionKindFertility, uint64(i))
-		m.lattice[i] = int64(rng.Uint32() % FertilityMax)
+	m := fertilityMap{rules: rules, water: waterFor(config)}
+	if rules.Enabled() {
+		m.noise = newValueNoise(config, rules.Scale, DecisionKindFertility, 1)
 	}
 	return m, nil
 }
 
-// at returns the fertility of an in-bounds cell. A disabled map returns
-// FertilityMax-1 everywhere.
+// at returns the fertility of an in-bounds cell, whether or not it is under
+// water. A disabled map returns FertilityMax-1 everywhere.
 func (m fertilityMap) at(p Position) int32 {
 	if !m.rules.Enabled() {
 		return FertilityMax - 1
 	}
-	s := int64(m.rules.Scale)
-	i, j := p.X/m.rules.Scale, p.Y/m.rules.Scale
-	fx, fy := int64(p.X%m.rules.Scale), int64(p.Y%m.rules.Scale)
-	k := int(j)*int(m.columns) + int(i)
-	top := m.lattice[k]*(s-fx) + m.lattice[k+1]*fx
-	bottom := m.lattice[k+int(m.columns)]*(s-fx) + m.lattice[k+int(m.columns)+1]*fx
-	return int32((top*(s-fy) + bottom*fy) / (s * s))
+	return m.noise.at(p)
 }
 
 // fertile reports whether plants may be placed on an in-bounds cell.
 func (m fertilityMap) fertile(p Position) bool {
-	return !m.rules.Enabled() || m.at(p) >= m.rules.Threshold
+	return !m.water.at(p) && (!m.rules.Enabled() || m.at(p) >= m.rules.Threshold)
 }
 
 // Fertility returns every cell's fertility in row-major order (index

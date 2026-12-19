@@ -40,7 +40,7 @@ func plant(id EntityID, at Position, energy int64) Plant {
 
 func feedForTest(t *testing.T, state *WorldState, rules FeedingRules, intents ...FeedIntent) FeedingResult {
 	t.Helper()
-	result, err := resolveFeeding(state, intents, rules)
+	result, err := resolveFeeding(movementConfig(), state, intents, rules)
 	if err != nil {
 		t.Fatalf("resolveFeeding returned error: %v", err)
 	}
@@ -289,14 +289,14 @@ func TestFeedingIndependentOfSubmissionOrder(t *testing.T) {
 
 func TestFeedingRejectsNegativeCost(t *testing.T) {
 	state := feedingState(nil, nil)
-	if _, err := resolveFeeding(&state, nil, FeedingRules{EnergyCost: -1}); err == nil {
+	if _, err := resolveFeeding(movementConfig(), &state, nil, FeedingRules{EnergyCost: -1}); err == nil {
 		t.Fatalf("expected error for negative cost")
 	}
-	if _, err := resolveFeeding(&state, nil, FeedingRules{PersonBiteEvery: -1}); err == nil {
+	if _, err := resolveFeeding(movementConfig(), &state, nil, FeedingRules{PersonBiteEvery: -1}); err == nil {
 		t.Fatal("resolveFeeding accepted a negative bite interval")
 	}
 	for _, reach := range []int32{-1, 3} {
-		if _, err := resolveFeeding(&state, nil, FeedingRules{PersonStrike: reach}); err == nil {
+		if _, err := resolveFeeding(movementConfig(), &state, nil, FeedingRules{PersonStrike: reach}); err == nil {
 			t.Fatalf("resolveFeeding accepted a strike of %d", reach)
 		}
 	}

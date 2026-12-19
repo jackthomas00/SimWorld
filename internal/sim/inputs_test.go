@@ -334,7 +334,7 @@ func TestDiets(t *testing.T) {
 				creatures = append(creatures, creature(2, food, pos(2, 3)))
 			}
 			state := feedingState(creatures, plants)
-			result, err := resolveFeeding(&state, []FeedIntent{{ActorID: 1, TargetID: 2, Amount: 10}}, FeedingRules{})
+			result, err := resolveFeeding(movementConfig(), &state, []FeedIntent{{ActorID: 1, TargetID: 2, Amount: 10}}, FeedingRules{})
 			if err != nil {
 				t.Fatal(err)
 			}

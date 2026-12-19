@@ -388,7 +388,7 @@ Building costs nothing measurable. What hearts still add is mostly people who li
 
 Findings from 2026-12-17: survival is easier, which is good, but everything seems to be dying all the time, you need food every 10 seconds, and you have to leave your shelter to get it. Hunting is easy in a crowd and hard elsewhere, and it is hard to press Space while prey is in reach. Switching between mouse and keys is awkward. Above all, eating and building walls is all there is, and that is boring.
 
-The plan from there: slow life down, simplify the controls, and add day and night, so that walls have a purpose (all done, below), then things that make a home worth keeping, such as planting, storage and doors. The next slice, G3, is planned in [g3-plan.md](g3-plan.md): doors and planting (done, see [Doors](#doors) and [Planting](#planting)), water, stone, rooms with beds, a world that survives restarts, a beginner village, and food worth farming.
+The plan from there: slow life down, simplify the controls, and add day and night, so that walls have a purpose (all done, below), then things that make a home worth keeping, such as planting, storage and doors. The next slice, G3, is planned in [g3-plan.md](g3-plan.md): doors and planting (done, see [Doors](#doors) and [Planting](#planting)), water (done, see [Water](#water)), stone, rooms with beds, a world that survives restarts, a beginner village, and food worth farming.
 
 #### A slower life
 
@@ -538,6 +538,28 @@ The first four rows are averages from 64x64 worlds without players, over 9000 ti
 | Strikes at prey per 1000 ticks | 6.9 | 10.6 | 8.9 |
 
 Neither kind came near dying out, and farms and pens did as before ([Planting](#planting)). Other ways to lower the number did worse: slower plant growth hardly changed it, births that cost more than a herbivore has when it breeds stopped them altogether, and higher upkeep works but also makes animals starve sooner.
+
+### Water
+
+Lakes, and rivers that run out of them and dry up, cover about 9% of the map, from the world's seed ([spec](tick-semantics.md#water)). Nobody can enter water, build or plant on it. All land is connected: pockets that water cuts off are flooded, and bigger pieces get a ford, one cell wide, where the crossing is shortest.
+
+- **It is a natural wall.** Water closes corners as walls do, so a shelter on a bank needs fewer walls, and a ford is a place to put a door.
+- **Predators do not go around it.** Animals ignore food across water, at night too. A river between you and a predator protects you until it strays across, so the "!" does not show on one over there. Prey runs from you across water all the same, and you cannot strike over it.
+- **You walk along a bank** when you walk into it at an angle the server can turn into a step past it, as with trees.
+- **Clients fetch it once**, from `GET /game/terrain`: a bit per cell, under 1 KB for 64x64.
+
+12 seeds each. The world is measured over 9000 ticks without players, and players are 48 scripted hunters over 6000 ticks, who run from predators at 4 cells:
+
+| | Without water | With water |
+| --- | --- | --- |
+| Herbivores (lowest to highest) | 176 (109-271) | 168 (96-251) |
+| Predators | 12 | 12 |
+| Cells next to a herbivore that are taken | 6% | 6% |
+| Player killed per day | 0.39 | 0.42 |
+| Player killed per night | 1.25 | 0.82 |
+| The same player, sheltering at night: average life | 2284 ticks | 2547 ticks |
+
+**Nights in the open are milder**, because some predators that smell you have water in the way. Walls are still what gets you through them.
 
 ## Later, roughly in order
 

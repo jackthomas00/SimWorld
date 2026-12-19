@@ -282,11 +282,13 @@ type behavior struct {
 	creatureAt   []EntityID
 	creatureKind []EntityKind
 
-	// filled marks the cells that hold a structure. It is nil when the window
-	// has none.
+	// filled marks the cells that hold a structure or water. It is nil when
+	// the window has none.
 	filled []bool
-	// treeAt holds the tree in each cell, or 0. It is nil when filled is, or
-	// when nothing looks for trees.
+	// water is the world's, or nil when the window has none.
+	water *waterMap
+	// treeAt holds the tree in each cell, or 0. It is nil when there are none,
+	// or when nothing looks for trees.
 	treeAt []EntityID
 
 	// The living plants in cell i are plantIDs[plantStart[i]:plantStart[i+1]],
@@ -322,19 +324,32 @@ func newWindowBehavior(config WorldConfig, snapshot WorldState, rules BehaviorRu
 		b.creatureAt[i], b.creatureKind[i] = id, c.Kind
 	}
 
+	fill := func(p Position) {
+		if b.filled == nil {
+			b.filled = make([]bool, cells)
+		}
+		b.filled[b.cell(p)] = true
+	}
+	if water := waterFor(config); water != nil {
+		for y := window.MinY; y < window.MaxY; y++ {
+			for x := window.MinX; x < window.MaxX; x++ {
+				if p := (Position{X: x, Y: y}); water.at(p) {
+					b.water = water
+					fill(p)
+				}
+			}
+		}
+	}
 	for _, id := range snapshot.StructureIDs {
 		st, ok := snapshot.Structures[id]
 		if !ok || !window.Contains(st.Position) {
 			continue
 		}
-		if b.filled == nil {
-			b.filled = make([]bool, cells)
-			if rules.Stroll.On() {
+		fill(st.Position)
+		if rules.Stroll.On() && st.Kind == StructureTree {
+			if b.treeAt == nil {
 				b.treeAt = make([]EntityID, cells)
 			}
-		}
-		b.filled[b.cell(st.Position)] = true
-		if b.treeAt != nil && st.Kind == StructureTree {
 			b.treeAt[b.cell(st.Position)] = id
 		}
 	}
@@ -372,20 +387,28 @@ func (b *behavior) cell(p Position) int {
 	return int(p.Y-b.window.MinY)*b.width + int(p.X-b.window.MinX)
 }
 
-// structureAt reports whether p holds a structure the window shows.
-func (b *behavior) structureAt(p Position) bool {
+// filledAt reports whether p holds a structure the window shows, or water.
+func (b *behavior) filledAt(p Position) bool {
 	return b.filled != nil && b.window.Contains(p) && b.filled[b.cell(p)]
 }
 
+// structureAt reports whether p holds a structure the window shows.
+func (b *behavior) structureAt(p Position) bool {
+	return b.filledAt(p) && !b.water.at(p)
+}
+
 // reaches reports whether a creature at from can act on to: the cell is its
-// own or a neighbor, and structures do not close the corner between them.
+// own or a neighbor, and nothing closes the corner between them.
 func (b *behavior) reaches(from, to Position) bool {
-	return withinReach(from, to) && (b.filled == nil || !cornerBlocked(from, to, b.structureAt))
+	return withinReach(from, to) && (b.filled == nil || !cornerBlocked(from, to, b.filledAt))
 }
 
 // sensedFrom narrows at to what a creature at from should go for: it leaves
 // out neighbors behind a closed corner. They are as near as food gets, so a
-// creature that counted them would stand there and starve.
+// creature that counted them would stand there and starve. For the same reason
+// it leaves out what lies across water: creatures walk straight at food and do
+// not plan a way around, and unlike a wall, water is never taken down. Food is
+// across water when water is on the straight line to it (see clearLine).
 func (b *behavior) sensedFrom(from Position, at func(Position) []EntityID) func(Position) []EntityID {
 	if b.filled == nil {
 		return at
@@ -394,7 +417,11 @@ func (b *behavior) sensedFrom(from Position, at func(Position) []EntityID) func(
 		if withinReach(from, p) && !b.reaches(from, p) {
 			return nil
 		}
-		return at(p)
+		found := at(p)
+		if len(found) > 0 && b.water != nil && !clearLine(from, p, b.water.at) {
+			return nil
+		}
+		return found
 	}
 }
 
@@ -411,12 +438,18 @@ func (b *behavior) inSightOf(from Position, at func(Position) []EntityID) func(P
 	}
 }
 
-// sees reports whether no structure hides to from a creature at from. It walks
-// the straight line between them one cell at a time along the longer axis,
-// rounding the other to the nearest cell, halves away from from. A structure
-// on the way hides to, and so does a closed corner. Every cell it reads lies
-// between the two.
+// sees reports whether no structure hides to from a creature at from. Water
+// hides nothing.
 func (b *behavior) sees(from, to Position) bool {
+	return clearLine(from, to, b.structureAt)
+}
+
+// clearLine reports whether nothing that blocks is on the straight line from
+// one cell to another. It walks the line one cell at a time along the longer
+// axis, rounding the other to the nearest cell, halves away from from. A
+// blocking cell on the way, other than to itself, closes the line, and so does
+// a closed corner. Every cell it reads lies between the two.
+func clearLine(from, to Position, blocks func(Position) bool) bool {
 	steps := int32(chebyshevDistance(from, to))
 	along := func(d, i int32) int32 { // d*i/steps, rounded
 		if d < 0 {
@@ -427,7 +460,7 @@ func (b *behavior) sees(from, to Position) bool {
 	last := from
 	for i := int32(1); i <= steps; i++ {
 		p := Position{X: from.X + along(to.X-from.X, i), Y: from.Y + along(to.Y-from.Y, i)}
-		if p != to && b.structureAt(p) || cornerBlocked(last, p, b.structureAt) {
+		if p != to && blocks(p) || cornerBlocked(last, p, blocks) {
 			return false
 		}
 		last = p
@@ -848,7 +881,7 @@ func (b *behavior) wander(from Position, draw uint32) (Position, bool) {
 }
 
 // freeNeighbors lists in-bounds neighbors that a creature at from could step
-// to: no living creature or structure holds them and no closed corner is in
+// to: no living creature, structure or water holds them and no closed corner is in
 // the way. They are in neighborOffsets order. A neighbor outside the window is
 // unseen and counts as free.
 func (b *behavior) freeNeighbors(from Position) []Position {
@@ -866,7 +899,7 @@ func (b *behavior) freeNeighbors(from Position) []Position {
 		if b.creatureAt[b.cell(p)] != 0 {
 			continue
 		}
-		if b.filled != nil && (b.structureAt(p) || cornerBlocked(from, p, b.structureAt)) {
+		if b.filled != nil && (b.filledAt(p) || cornerBlocked(from, p, b.filledAt)) {
 			continue
 		}
 		free = append(free, p)

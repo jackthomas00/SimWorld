@@ -25,6 +25,10 @@ func validateState(
 		return fmt.Errorf("region height %d exceeds world height %d", config.RegionHeight, config.Height)
 	}
 
+	if err := config.validateWater(); err != nil {
+		return err
+	}
+
 	seen := make(map[EntityID]string, len(state.Creatures)+len(state.Plants)+len(state.Structures))
 	creaturePositions := make(map[Position]EntityID, len(state.Creatures))
 
@@ -37,10 +41,38 @@ func validateState(
 	if err := validateStructures(config, state, seen, creaturePositions); err != nil {
 		return err
 	}
+	if err := validateDry(config, state); err != nil {
+		return err
+	}
 	if err := validateNextEntity(state.NextEntity, seen); err != nil {
 		return err
 	}
 
+	return nil
+}
+
+// validateDry checks that no living creature or plant and no structure is in
+// the water.
+func validateDry(config WorldConfig, state WorldState) error {
+	water := waterFor(config)
+	if water == nil {
+		return nil
+	}
+	for _, id := range state.CreatureIDs {
+		if c := state.Creatures[id]; c.IsAlive() && water.at(c.Position) {
+			return fmt.Errorf("living creature %d is in the water at (%d,%d)", id, c.Position.X, c.Position.Y)
+		}
+	}
+	for _, id := range state.PlantIDs {
+		if p := state.Plants[id]; p.IsAlive() && water.at(p.Position) {
+			return fmt.Errorf("living plant %d is in the water at (%d,%d)", id, p.Position.X, p.Position.Y)
+		}
+	}
+	for _, id := range state.StructureIDs {
+		if st := state.Structures[id]; water.at(st.Position) {
+			return fmt.Errorf("structure %d is in the water at (%d,%d)", id, st.Position.X, st.Position.Y)
+		}
+	}
 	return nil
 }
 
