@@ -6,16 +6,20 @@ Status: steps 1 and 2, doors and planting, are done. Step 3, a playtest of both,
 
 **The cap still holds.** Each item below is a rule on things that already exist (structures, plants, people, the seed) or something derived from them. A "house" is not a new entity: it is walls and a door that enclose a room. A village is not a new system: it is structures placed at world creation, plus one rule on which inputs are accepted there.
 
+**Home is safe, and progress comes from outside.** Decided after step 2. Nothing attacks people in a closed home, and no rule should make one unsafe: people who cannot rely on their home never get to build anything bigger. What keeps a home from being the end of the game is that it only keeps you alive. Better buildings need things found elsewhere, so danger belongs to the trip, and home is where you bring things back to.
+
 ## Order
 
 1. **Doors**, because without them a shelter is a box you dismantle to leave.
 2. **Farming**, because pens have to feed what is inside them.
-3. **Terrain**, so that where you build matters.
-4. **Rooms and beds**, so that a home is worth coming back to.
-5. **Keeping the world across restarts**, because a home or village that a restart erases means nothing.
-6. **A beginner village**, which uses all of the above.
+3. **Water**, so that where you build matters.
+4. **Stone**, so that there is a reason to leave home.
+5. **Rooms and beds**, so that a home is worth coming back to.
+6. **Keeping the world across restarts**, because a home or village that a restart erases means nothing.
+7. **A beginner village**, which uses all of the above.
+8. **Food worth farming**, so that a field, and later a farmer, is worth something.
 
-Each makes the next one worth having. Steps 1-2 are the "second thing to build" the G2 plan asked for, and should be playtested before step 3 starts.
+Each makes the next one worth having. Steps 1-2 are the "second thing to build" the G2 plan asked for, and should be playtested before water starts.
 
 ## Recommended decisions
 
@@ -30,6 +34,8 @@ Each makes the next one worth having. Steps 1-2 are the "second thing to build" 
 | Feeding animals | Not in this slice. A pen is fed by planting inside it. | Carrying food is a new item type. Planting covers penned herds first; step 2 measures whether it is enough. |
 | Terrain | Derived from the seed, like the fertility map: water and the existing fertile and barren ground. Not state. | No hash, checkpoint or replay change for the terrain itself. Workers compute it from the seed as they would the fertility map. |
 | Water | Blocks every creature and every structure, and counts as filled for the [corner rule](g2-plan.md#corners) | Rivers and lakes make chokepoints and natural walls, so some places are better for a home than others. |
+| Stone | Outcrops on rocky ground, away from the meadows. People take stone from them as they take wood from trees, and carry it as a second material. | It reuses gathering. Rocky ground comes from the seed, like fertility. What matters is that it is a trip away from where food grows. |
+| What stone is for | A bed costs stone as well as wood. A hearth, if step 9 wants one, does too. Walls and doors stay wood. | Shelter on the first night must not need a trip. Nothing damages walls, so a stone wall would have no purpose yet. |
 | Rooms | Derived, not state: a room is a set of cells that no animal can reach from outside (walls, doors and water closing it). Computed by the game layer from S_t, at most once per tick. | No new engine state, and no new rule in the tick, until a room has an effect inside the engine. |
 | What a room gives | A bed: a structure kind you build inside a room. When your person dies, the next one joins at your bed if it is still in a room. | It fixes the playtest finding that someone who respawns at night starts in the open with no wood, and it makes a home worth keeping. Faster healing inside rooms can come later. |
 | Whose bed it is | Game-layer data: the session remembers the bed's structure ID. The join input names a cell, which is checked against S_t like any input. | The engine stays free of ownership. The input log records the chosen cell, so replay needs nothing new. |
@@ -59,11 +65,19 @@ Herbivores eat what grows in a pen, and a planted plant that is eaten to nothing
 
 **Measured in step 2:** a meadow pen lasts by itself. A barren pen lasts if it is planted full before two animals go in, replanted each morning, and its surplus eaten. With fewer plants or more animals, half or more collapse.
 
-### Food alone may be too easy
+### Safe at home, but food is too cheap
 
-The G2 playtest already asked whether a person with a plant inside a sealed shelter can live there forever. Planting makes that easier. Measure it with scripted players in step 2: if a sealed farm removes every reason to go out, the night predators and the day's gathering stop mattering. The fix to try first is that planted plants grow slower than wild ones on barren ground.
+**Measured in step 2:** one seed in one free cell feeds a person sealed in by walls for good. Numbers are in [game.md](game.md#planting). This plan first called that too safe. Being safe is fine (see the goal above); two other things are not:
 
-**Measured in step 2:** it is too safe. One seed in one free cell feeds a person for good. But half-speed growth on barren ground does not change that, and it kills every barren pen, so it was not built. Numbers in [game.md](game.md#planting).
+- **There is no reason to leave.** Stone (step 5) and what it builds are the answer, not a threat to the home.
+- **Food has no value.** A plant grows by 2 a tick and a person uses 1, so one cell is more than enough for anyone. Nobody then needs a field, a farmer or trade, and those are what villages grow from.
+
+The target for step 9 is that one person lives off a small field, 4 to 6 plants to start with. A sealed farm stays safe, but it has to be a farm.
+
+**Not by slowing plants down.** At half speed one plant still covers one person, and every barren pen dies. The rule has to be about people only: a raw plant gives them less than it gives an animal, and a cooked meal gives more, which is a reason to build a hearth. Two things to settle first:
+
+- Cooking probably means carrying food, which this slice otherwise leaves out.
+- New players live on wild plants. They must not starve before they have a field, so the village needs a plot that feeds them, or hunting has to be enough.
 
 ### Water in the distributed workers
 
@@ -73,17 +87,17 @@ Terrain is derived from the seed and the rules, so a worker can compute it for i
 
 | Area | Change |
 | --- | --- |
-| State | `StructureDoor` and `StructureBed` kinds. A `Seeds` count on creatures. |
-| State formats | State hash version bump for `Seeds`; checkpoint format bump (9 for `WorkRules.DoorWood`; 10 went to [livelier animals](game.md#livelier-animals); 11 for seeds). `validateState`: the doorway rule (done), and beds only where a structure may stand. Doors needed no hash change: the kind was already hashed. |
+| State | `StructureDoor`, `StructureOutcrop` and `StructureBed` kinds. `Seeds` and `Stone` counts on creatures. |
+| State formats | State hash version bump for `Seeds` (v4, done) and another for `Stone`; checkpoint format bump (9 for `WorkRules.DoorWood`; 10 went to [livelier animals](game.md#livelier-animals); 11 for seeds; another for stone). `validateState`: the doorway rule (done), and beds only where a structure may stand. Doors needed no hash change: the kind was already hashed. |
 | Corner rule | `cornerBlocked` takes the mover's kind; doors are open to people only. Water counts as filled for everyone. |
 | Work phase | A build names its kind (wall, door, bed). A plant action spends a seed and places a seedling, and is resolved in the same drawn order as other work. |
 | Feeding | A person's plant bite also gives a seed, up to `WorkRules.SeedCarry` |
-| Terrain | `TerrainRules` beside `FertilityRules`: water from the seed, recomputed where needed, never hashed or saved. Placement, movement and the generator all treat water as filled. |
+| Terrain | `TerrainRules` beside `FertilityRules`: water and rocky ground from the seed, recomputed where needed, never hashed or saved. Placement, movement and the generator all treat water as filled. |
 | Joins | A join may name a cell. The engine uses it if the cell is free and not water, and otherwise places the person by the seeded draw as today. Whether the cell is in a room is the game layer's concern, not the engine's. |
 | Distributed workers | Region inputs carry door and bed kinds and the terrain rules: worker protocol bump (8 for doors). The region task hash already covers a structure's kind, so it moves only for the terrain rules. |
 | Inputs | Build kind and plant inputs; input log format bump (4 for the build kind, 5 for planting). Old recordings no longer replay. |
 
-`DefaultRules` worlds have no people, structures or terrain, so their simulation results must not change. The golden hash moves once, for the layout.
+`DefaultRules` worlds have no people, structures or terrain, so their simulation results must not change. The golden hash moves only when the layout does: for seeds (done) and for stone.
 
 ## Steps
 
@@ -94,22 +108,26 @@ One commit each. The game stays playable after every step.
 2. **Seeds and planting. Done.** Seeds from bites, the plant action in the work phase, planting from the client, and the pen measurements.
    - *Exit:* a session that plants replays hash for hash. Seeds are conserved: every one gained is held, planted, or lost by a documented rule. Measured with scripted players over 12 seeds: how long a pen of N herbivores and M planted plants lasts with and without replanting, and how long a person sealed in with a farm survives.
 3. **Playtest doors and farming**, written up in game.md. If nobody plants or builds a door unprompted, fix that before step 4.
-4. **Terrain.** Water from the seed, its rendering, and spawning, trees and plants kept off it.
+4. **Water.** Water from the seed, its rendering, and spawning, trees and plants kept off it.
    - *Exit:* sequential, parallel and distributed runs match on a map with water. The sparse-world and pace tests still pass. Water covers a stated share of the map and does not cut it into pieces a person cannot cross.
-5. **Rooms and beds.** Room detection in the game layer, the bed kind, and joins at your bed.
+5. **Stone.** Rocky ground from the seed, outcrops on it, gathering and carrying stone, and its sprites.
+   - *Exit:* sequential, parallel and distributed runs match, and a session that gathers stone replays hash for hash. Stone is conserved, as wood is. Measured over 12 seeds: how far the nearest outcrop is from a meadow, and how often scripted players die on the way there and back.
+6. **Rooms and beds.** Room detection in the game layer, the bed kind, which costs stone and wood, and joins at your bed.
    - *Exit:* you die, and the next person starts at your bed while it stands inside a room. Breaking the room open, or the bed, sends you back to a random spawn. Room detection costs a measured amount per tick at 1000 bots.
-6. **Keeping the world.** `cmd/simworld-game` resumes from the newest checkpoint and log, and sessions reconnect to the people they had if they come back in time.
+7. **Keeping the world.** `cmd/simworld-game` resumes from the newest checkpoint and log, and sessions reconnect to the people they had if they come back in time.
    - *Exit:* kill the server mid-session and start it again: every wall, door, bed and plant is where it was, and the hash matches an uninterrupted run up to the last logged tick.
-7. **The beginner village.** Placed at world creation, the protected zone, and spawning there for players without a bed.
+8. **The beginner village.** Placed at world creation, the protected zone, and spawning there for players without a bed.
    - *Exit:* a new player's first night is spent inside the village. No input, from a player or a bot, removes a village structure. Load tests show no change in bytes per player.
-8. **Playtest and tune**, with the results in game.md.
+9. **Food worth farming.** Raw plants feed people less, and cooking makes up for it. Settle the two questions [above](#safe-at-home-but-food-is-too-cheap) first.
+   - *Exit:* measured over 12 seeds, a person sealed in with a field of the target size lives for 6 days, and one with a single plant does not. Pens do as well as in step 2, because nothing changes for animals. A new player who plants nothing still survives the first day.
+10. **Playtest and tune**, with the results in game.md.
 
 ## What the playtest should answer
 
 - Do players use doors, or still take walls down to leave?
 - Do players plant without being told to, and do they plant inside their shelter or outside it?
 - Does a pen with planted food keep a herd alive, and does anyone bother to keep one?
-- Is a sealed home with a farm too safe, so that nobody leaves it?
+- What makes players leave a safe home, and is the trip for stone worth it to them?
 - Does water make players settle in particular places?
 - Do players come back to their bed, and does having one change how they play the first night?
 - Do new players stay in the village or leave it, and how soon?
@@ -117,9 +135,9 @@ One commit each. The game stays playable after every step.
 ## Not in this slice
 
 - **Doors with locks or owners.** Rung 3.
-- **Carrying and dropping food, storage chests and other items.** Storage is the next candidate if homes are fun.
+- **Dropping items, storage chests and trade.** Storage is the next candidate if homes are fun. Carrying food waits for step 9, which may need it.
 - **Taming, breeding penned animals on purpose, or animals that follow you.**
-- **Hills, roads, movement costs and more terrain kinds.** Water first, then see.
+- **Hills, roads, movement costs and more terrain kinds.** Water and rocky ground first, then see.
 - **Rooms that change the simulation**, such as healing faster inside. Beds first.
 - **NPC villagers.** The village is empty buildings for now.
 - **Decay of walls**, which G2 listed as something to watch: the wood in the world only goes up.

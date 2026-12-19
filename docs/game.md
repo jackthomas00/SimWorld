@@ -388,7 +388,7 @@ Building costs nothing measurable. What hearts still add is mostly people who li
 
 Findings from 2026-12-17: survival is easier, which is good, but everything seems to be dying all the time, you need food every 10 seconds, and you have to leave your shelter to get it. Hunting is easy in a crowd and hard elsewhere, and it is hard to press Space while prey is in reach. Switching between mouse and keys is awkward. Above all, eating and building walls is all there is, and that is boring.
 
-The plan from there: slow life down, simplify the controls, and add day and night, so that walls have a purpose (all done, below), then things that make a home worth keeping, such as planting, storage and doors. The next slice, G3, is planned in [g3-plan.md](g3-plan.md): doors (done, see [Doors](#doors)), planting, terrain, rooms with beds, a world that survives restarts, and a beginner village.
+The plan from there: slow life down, simplify the controls, and add day and night, so that walls have a purpose (all done, below), then things that make a home worth keeping, such as planting, storage and doors. The next slice, G3, is planned in [g3-plan.md](g3-plan.md): doors and planting (done, see [Doors](#doors) and [Planting](#planting)), water, stone, rooms with beds, a world that survives restarts, a beginner village, and food worth farming.
 
 #### A slower life
 
@@ -493,8 +493,8 @@ Someone sealed in by walls with a farm:
 | Barren | 1 or 2 | 1 or 10 | all, three quarters full |
 | Meadow | 1 or 2 | any | all, three quarters full |
 
-- **A sealed farm is too safe.** One seed in one free cell feeds a person for good. A plant grows by 2 a tick and a person uses 1. On a meadow this was already so without seeds.
-- **Slower growth on barren ground, the plan's first fix, does not work at half speed.** One plant then still covers one person exactly, and every barren pen is dead by the fourth day. So nothing was changed, and the next playtest decides whether it matters.
+- **A sealed farm makes food too cheap.** One seed in one free cell feeds a person for good. A plant grows by 2 a tick and a person uses 1. On a meadow this was already so without seeds.
+- **Slower growth on barren ground, the plan's first fix, does not work at half speed.** One plant then still covers one person exactly, and every barren pen is dead by the fourth day. So nothing was changed. Being safe at home is intended; the plan is to give people reasons to leave it and to make food worth farming ([G3 plan](g3-plan.md#safe-at-home-but-food-is-too-cheap)).
 
 ### Livelier animals
 
