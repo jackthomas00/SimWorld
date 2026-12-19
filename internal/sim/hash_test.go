@@ -67,7 +67,7 @@ func TestStateHashDiffersAcrossSeeds(t *testing.T) {
 // alters simulation results, intended or not. If the change was intended,
 // update the constant and say why in the commit message.
 func TestStateHashGolden(t *testing.T) {
-	const want = "e4858731c3d06a1923c5dac2090e928a81e66729e36c8a7a41459d8ecf4d0b75"
+	const want = "f6843c1218290366ec1f31c4e7f8c324abd11b1c8f4b58ff1bf8cb4e1200b329"
 
 	w := hashedWorld(t, 24, 42)
 	for tick := 1; tick <= 200; tick++ {

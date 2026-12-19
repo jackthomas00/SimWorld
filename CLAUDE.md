@@ -95,7 +95,7 @@ Code:
 
 - `TestStateHashGolden` (`hash_test.go`) pins one hash. **Any change to simulation results fails it.** Update the golden value only for an intended rule change, and say so in the commit.
 - `TestStateHashCoversEveryField`: a new field on `Creature`/`Plant`/`WorldState` must be added to the encoding in `hash.go`, and the hash domain tag's version must be bumped when the layout changes. New state fields also need to be handled in `clone`, `validateState` and the checkpoint JSON in `internal/checkpoint`.
-- `TestDefaultEcosystemCoexists` pins seeds 1-4 coexisting with the default rules.
+- `TestDefaultEcosystemCoexists` pins seeds 1, 2, 3 and 5 coexisting with the default rules.
 - Checkpoint resume tests: save after N ticks, load, run M more; the hashes must equal an uninterrupted N+M run.
 - Replay tests (`replay_test.go`, `internal/inputlog`): a session with players replays from a checkpoint plus its input log to the same hash at every tick, and tampered, missing or repeated records are detected.
 - Rollback tests compare the full committed state, not just the tick.

@@ -34,8 +34,10 @@ import (
 // BehaviorRules.PersonFleeRadius). Version 7 added BehaviorRules.Night, and
 // version 8 doors, whose cell may hold a person. Version 9 added
 // BehaviorRules.HerbivoreEscapeSteps and BehaviorRules.Stroll, and version 10
-// Creature.Seeds. Version 11 added WorldConfig.Water.
-const ProtocolVersion = 11
+// Creature.Seeds. Version 11 added WorldConfig.Water. Version 12
+// changed how random streams are derived, so an older worker would compute
+// other intents.
+const ProtocolVersion = 12
 
 // WorkID identifies one piece of work. A result answers a task only if
 // their IDs are equal.

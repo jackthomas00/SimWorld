@@ -53,7 +53,7 @@ Implementation details: `Structure` and `Creature.Wood` in `internal/sim/entity.
 - **Animals ignore food across water.** Creatures walk straight at food and plan no way around, so one that went for a plant on the far bank would stand there and starve. Food counts as across water if water is on the straight line to it, or closes a corner on it. That is the line of sight used by day, with water in place of structures. Animals still run from threats across water.
 - **All land is connected.** Nobody is ever placed where water keeps them from the rest of the world.
 
-Implementation details (`internal/sim/water.go`): two noise maps are drawn as the fertility map is, with lattice points every `Scale` cells and values in `[0, 1024)`: one for lakes (decision kind `14`) and one for rivers (`15`). Both use ordinal `(j*columns + i) * 2^32`, because streams whose seed tuples have the same sum are equal (see [Deterministic Randomness](#deterministic-randomness)), and with plain indexes the two maps would be one map moved over. A cell is water where the first map is below `Lakes`, or where it is below `Reach` and the second is less than `Rivers` away from 512. So rivers run out of lakes and dry up. Then:
+Implementation details (`internal/sim/water.go`): two noise maps are drawn as the fertility map is, with lattice points every `Scale` cells and values in `[0, 1024)`: one for lakes (decision kind `14`) and one for rivers (`15`). As there, the decision ordinal is the point's index, `j*columns + i`. A cell is water where the first map is below `Lakes`, or where it is below `Reach` and the second is less than `Rivers` away from 512. So rivers run out of lakes and dry up. Then:
 
 1. Land is split into pieces of cells joined along their sides. Pieces of fewer than 24 cells, other than the largest, become water. Of pieces equally large, the first in row-major order counts as the largest.
 2. A breadth-first search from all land at once, in row-major order and visiting up, left, right and down, gives every water cell its nearest piece and its distance from land. Two neighboring cells of different pieces are a crossing, as long as their distances together.
@@ -210,7 +210,7 @@ Implementation details:
   - `World.StepRecorded(inputs)` runs a tick like `StepWith` and returns its `TickRecord` (S_t's tick, the canonical inputs, the hash of S_{t+1}). The record is built under the same lock as the tick. A failed tick returns no record.
   - `sim.Replay(world, records)` returns the number of ticks that matched. It fails with `ErrLogGap` when the records do not continue from the world's tick, and with `ErrReplayDiverged` on a hash mismatch.
 - **The log file** (`internal/inputlog`):
-  - JSON Lines, format version `5`: a header line with the format and world ID, then one line per record with its tick, hex hash and inputs.
+  - JSON Lines, format version `6`: a header line with the format and world ID, then one line per record with its tick, hex hash and inputs.
   - `Create` refuses an existing path and syncs the header and the directory entry. `Append` writes each record as one write ending in a newline and refuses a tick that does not follow the previous one. Records are durable only after `Sync`.
   - **How often to sync is left to the caller,** because it decides how many ticks a crash may lose. That is a game-layer decision.
   - `Load` rejects an unknown format, malformed lines, bad hashes and non-consecutive records. A final line without a newline is a write the crash interrupted: `Load` drops it and sets `Log.Torn`, because that tick was never durable.
@@ -220,7 +220,9 @@ Implementation details:
 
 Implemented.
 
-This is the history of the state layout. The current hash domain tag is `simworld/state/v4` and the current checkpoint `Format` is `11`. Formats 4 to 10 changed the rules stored beside the state (in 4 people came and `AgingRules.SpareControlled` went; 5 added `Rules.Work`; 6 added people's health and healing and `FeedingRules.PersonBiteEvery`; 7 added `FeedingRules.PersonStrike`; 8 added `BehaviorRules.Night`; 9 added `WorkRules.DoorWood`; 10 added `BehaviorRules.HerbivoreEscapeSteps` and `BehaviorRules.Stroll`), not the state's layout, so the hash tag and the golden hash stayed. Doors are a new value of a structure's kind, which the hash already covers. Input logs moved to format 2 with checkpoint format 4, because a join now means something else and player births are gone, to format 3 with 5, for gather and build inputs, to format 4 with 9, for the kind a build asks for, and to format 5 with 11, for plant inputs.
+This is the history of the state layout. The current hash domain tag is `simworld/state/v4` and the current checkpoint `Format` is `13`. Formats 4 to 10 changed the rules stored beside the state (in 4 people came and `AgingRules.SpareControlled` went; 5 added `Rules.Work`; 6 added people's health and healing and `FeedingRules.PersonBiteEvery`; 7 added `FeedingRules.PersonStrike`; 8 added `BehaviorRules.Night`; 9 added `WorkRules.DoorWood`; 10 added `BehaviorRules.HerbivoreEscapeSteps` and `BehaviorRules.Stroll`), not the state's layout, so the hash tag and the golden hash stayed. Doors are a new value of a structure's kind, which the hash already covers. Input logs moved to format 2 with checkpoint format 4, because a join now means something else and player births are gone, to format 3 with 5, for gather and build inputs, to format 4 with 9, for the kind a build asks for, to format 5 with 11, for plant inputs, and to format 6 with 13.
+
+Checkpoint format 13 and input log format 6 changed no layout. They mark the change to how random streams are derived (see [Deterministic Randomness](#deterministic-randomness)): an older file would load, but its world would not go on as it did, and its log would not replay. The worker protocol (12) and the region task hash (v11) moved for the same reason. The golden hash changed because every simulation result did.
 
 **Version 4: seeds.**
 
@@ -413,25 +415,21 @@ The decision ordinal is a zero-based unsigned 64-bit integer. If an entity can m
 Seed derivation uses SplitMix64:
 
 ```text
-splitmix64_next(state):
-    state = state + 0x9e3779b97f4a7c15
-    z = state
+splitmix64(z):
+    z = z + 0x9e3779b97f4a7c15
     z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9
     z = (z ^ (z >> 27)) * 0x94d049bb133111eb
-    return state, z ^ (z >> 31)
+    return z ^ (z >> 31)
 ```
-
-**Known flaw.** The derivation below only ever adds the values of the tuple together, so two tuples with the same sum give the same stream: actor 5 at tick 10 draws what actor 6 draws at tick 9, and neighboring seeds have the same fertility map, moved over by one lattice point. Runs are still reproducible. Fixing it changes every result, so it needs a change of its own.
 
 The seed tuple is encoded as unsigned 64-bit values in this exact order: world seed, tick number, actor ID, decision-kind ID, decision ordinal. To derive a PCG stream:
 
 ```text
-splitmix_state = 0
+initial_state = 0
 for value in seed_tuple:
-    splitmix_state = splitmix_state + value
-    splitmix_state, initial_state = splitmix64_next(splitmix_state)
+    initial_state = splitmix64(initial_state + value)
 
-splitmix_state, stream = splitmix64_next(splitmix_state)
+stream = splitmix64(initial_state)
 pcg_state = 0
 pcg_inc = (stream << 1) | 1
 pcg_advance()
@@ -439,7 +437,9 @@ pcg_state = pcg_state + initial_state
 pcg_advance()
 ```
 
-`stream` is therefore the SplitMix64 output after one additional state advance following the final seed-tuple value.
+Each value is mixed into everything before it before the next is added, so the result depends on every value and on their order. Two different tuples share a stream only by a 64-bit coincidence.
+
+Until checkpoint format 13, the values were only added together and mixed at the end. Tuples with equal sums then had the same stream: actor 5 at tick 10 drew what actor 6 drew at tick 9, and neighboring seeds had the same fertility map, moved over by one lattice point.
 
 PCG advancement and output use:
 
@@ -466,9 +466,9 @@ Test vector:
 | Actor ID                                               | `1001`                                                               |
 | Decision kind                                          | Movement intent (`1`)                                                |
 | Decision ordinal                                       | `0`                                                                  |
-| PCG state after initialization and before first output | `0x94800feadc2e8b4b`                                                 |
-| PCG increment                                          | `0xa08f22dde802ee77`                                                 |
-| First five outputs                                     | `0x5656e401`, `0x13b469ef`, `0x01104b72`, `0xacc421f5`, `0x3e603862` |
+| PCG state after initialization and before first output | `0x4dcaa1b71833d435`                                                 |
+| PCG increment                                          | `0x2344e4c477ff96bf`                                                 |
+| First five outputs                                     | `0x5b5cab2c`, `0x0a2187a8`, `0x09b71873`, `0xed11122f`, `0xa5251d0a` |
 
 
 

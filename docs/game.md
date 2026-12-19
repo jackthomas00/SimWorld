@@ -561,6 +561,42 @@ Lakes, and rivers that run out of them and dry up, cover about 9% of the map, fr
 
 **Nights in the open are milder**, because some predators that smell you have water in the way. Walls are still what gets you through them.
 
+### Independent seeds
+
+Every measurement above this section was made with a flaw in the random streams: neighboring seeds had the same fertility map, moved over by one lattice point ([spec](tick-semantics.md#deterministic-randomness)). So "12 seeds" were closer to one map seen 12 times, and it was a barren one. With the flaw fixed (2026-12-18) and the same settings, on 64x64 worlds over 4000 ticks:
+
+| Seeds | Fertile land cells | Herbivores | Herbivores per 1000 fertile cells |
+| --- | --- | --- | --- |
+| Before, 1-24 | 1234 | 166 | 135 |
+| Before, 48 seeds far apart | 1929 | 247 | 128 |
+| Now, 1-48 | 1834 | 235 | 128 |
+
+The rules did not change how animals live, only which maps were measured. The opt-in measurements again, before and after the fix, on seeds 1-12 with water:
+
+| | Before | Now |
+| --- | --- | --- |
+| Herbivores (lowest to highest), `PACE=1` | 168 (96-251) | 226 (104-341) |
+| Predators | 12 (11-18) | 12 (11-17) |
+| Herbivores: average life | 320 s | 354 s |
+| Herbivores: deaths a minute in a window | 1.7 | 2.1 |
+| Predators: average life | 17 min | 19 min |
+| Cells next to a herbivore that are taken | 6% | 7% |
+| Hunter in the open: killed per day, per night, `SURVIVAL=1` | 0.42, 0.82 | 0.34, 0.80 |
+| The same: average life | 1214 ticks | 1314 ticks |
+| The same, sheltering at night: average life | 2547 ticks | 2617 ticks |
+| The same, no nights in the world: average life | 2525 ticks | 3062 ticks |
+
+What changes in the conclusions:
+
+- **A typical world has about 235 herbivores, not 170.** [Fewer herbivores](#fewer-herbivores) aimed for about 175 and got it only on barren maps. Its comparisons were made on similar maps, so smaller sprouts should still mean far fewer animals, but its absolute numbers, and those of every table before it, are low for a typical world. They were not measured again.
+- **Worlds differ more from each other.** Fertile land varies by a quarter from seed to seed (a standard deviation of 452 cells), and herbivores by a fifth (49).
+
+What stays:
+
+- **Players:** shelters still double the life of a hunter, running from predators still beats ignoring them, and nights in the open still kill.
+- **Farms** (`FARM=1`): the [Planting](#planting) conclusions hold. No row moved by more than 2 of 12 pens after 6 days. At half growth every barren pen is still dead by the fourth day, and everyone sealed in did exactly as before.
+- **Floors:** neither kind came near dying out, and the sparse-world and floor tests pass unchanged.
+
 ## Later, roughly in order
 
 - **Interest management.** Done; see [Interest management](#interest-management). Next, if needed: a minimap on a slower update, and a bigger window for faster creatures.

@@ -240,6 +240,8 @@ func TestDecodeRejectsCorruptFiles(t *testing.T) {
 		{"format 1", encoded(t, func(f *file) { f.Format = 1 }), ErrFormat.Error()},
 		{"format 2", encoded(t, func(f *file) { f.Format = 2 }), ErrFormat.Error()},
 		{"format 11", encoded(t, func(f *file) { f.Format = 11 }), ErrFormat.Error()},
+		// Format 12 has this layout, but its worlds drew other random streams.
+		{"format 12", encoded(t, func(f *file) { f.Format = 12 }), ErrFormat.Error()},
 		{"unknown field", append(bytes.TrimSuffix(encoded(t, func(*file) {}), []byte("}")), []byte(`,"extra":1}`)...), "unknown field"},
 		{"trailing data", append(encoded(t, func(*file) {}), []byte(` {}`)...), "unexpected data"},
 		{"truncated", encoded(t, func(*file) {})[:100], "decode checkpoint"},

@@ -16,9 +16,11 @@ func (d Digest) String() string {
 	return hex.EncodeToString(d[:])
 }
 
-// Domain tags. Bump a version whenever its layout changes.
+// Domain tags. Bump a version whenever its layout changes. The region task's
+// also covers how intents follow from the task: v11 has the layout of v10, but
+// random streams are derived differently.
 const (
-	regionTaskDomain = "simworld/region-task/v10"
+	regionTaskDomain = "simworld/region-task/v11"
 	intentsDomain    = "simworld/intents/v1"
 )
 

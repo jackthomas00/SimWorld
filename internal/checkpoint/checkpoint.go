@@ -19,8 +19,9 @@ import (
 )
 
 // Format is the file format version. Bump it whenever file changes shape or a
-// type it embeds changes its JSON encoding.
-const Format = 12
+// type it embeds changes its JSON encoding, or when a saved world would no
+// longer continue as it did, as when format 13 changed the random streams.
+const Format = 13
 
 var (
 	ErrFormat       = errors.New("unsupported checkpoint format")

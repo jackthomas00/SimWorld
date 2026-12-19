@@ -30,17 +30,15 @@ type DecisionRandom struct {
 	inc   uint64
 }
 
+// NewDecisionRandom returns the stream for one decision. Every value of the
+// tuple goes through SplitMix64 before the next is added, so tuples that differ
+// in any value, or in the order of their values, get unrelated streams.
 func NewDecisionRandom(seed uint64, tick Tick, actorID EntityID, kind DecisionKind, ordinal uint64) DecisionRandom {
-	splitmixState := uint64(0)
 	initialState := uint64(0)
-
 	for _, value := range [...]uint64{seed, uint64(tick), uint64(actorID), uint64(kind), ordinal} {
-		splitmixState += value
-		splitmixState, initialState = splitmix64Next(splitmixState)
+		initialState = splitmix64(initialState + value)
 	}
-
-	var stream uint64
-	splitmixState, stream = splitmix64Next(splitmixState)
+	stream := splitmix64(initialState)
 
 	r := DecisionRandom{
 		inc: (stream << 1) | 1,
@@ -64,12 +62,13 @@ func (r DecisionRandom) Increment() uint64 {
 	return r.inc
 }
 
-func splitmix64Next(state uint64) (uint64, uint64) {
-	state += 0x9e3779b97f4a7c15
-	z := state
+// splitmix64 returns the first output of a SplitMix64 generator whose state is
+// z. It maps the 64-bit values one to one.
+func splitmix64(z uint64) uint64 {
+	z += 0x9e3779b97f4a7c15
 	z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9
 	z = (z ^ (z >> 27)) * 0x94d049bb133111eb
-	return state, z ^ (z >> 31)
+	return z ^ (z >> 31)
 }
 
 func (r *DecisionRandom) advance() uint32 {

@@ -47,20 +47,15 @@ type valueNoise struct {
 
 // newValueNoise draws the lattice for config. Lattice point (i, j), at cell
 // (i*scale, j*scale), draws one value from its own stream, keyed by the seed,
-// tick 0, actor 0, kind and the ordinal (j*columns+i)*spacing.
-//
-// A stream depends only on the sum of what keys it (see NewDecisionRandom), so
-// with a spacing of 1 the maps of neighboring seeds, or of neighboring kinds,
-// are the same map moved over by one lattice point. A wide spacing keeps the
-// sums, and so the maps, apart.
-func newValueNoise(config WorldConfig, scale int32, kind DecisionKind, spacing uint64) valueNoise {
+// tick 0, actor 0, kind and the ordinal j*columns+i.
+func newValueNoise(config WorldConfig, scale int32, kind DecisionKind) valueNoise {
 	// One lattice point past the last cell in each direction, so every cell
 	// has four corners.
 	n := valueNoise{scale: scale, columns: (config.Width-1)/scale + 2}
 	rows := (config.Height-1)/scale + 2
 	n.lattice = make([]int64, int(n.columns)*int(rows))
 	for i := range n.lattice {
-		rng := NewDecisionRandom(config.Seed, 0, 0, kind, uint64(i)*spacing)
+		rng := NewDecisionRandom(config.Seed, 0, 0, kind, uint64(i))
 		n.lattice[i] = int64(rng.Uint32() % FertilityMax)
 	}
 	return n
@@ -91,7 +86,7 @@ func newFertilityMap(config WorldConfig, rules FertilityRules) (fertilityMap, er
 	}
 	m := fertilityMap{rules: rules, water: waterFor(config)}
 	if rules.Enabled() {
-		m.noise = newValueNoise(config, rules.Scale, DecisionKindFertility, 1)
+		m.noise = newValueNoise(config, rules.Scale, DecisionKindFertility)
 	}
 	return m, nil
 }

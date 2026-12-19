@@ -133,12 +133,14 @@ func TestExperimentRecordsExtinction(t *testing.T) {
 // coexisted when the defaults were chosen (docs/ecosystem-tuning.md); because
 // runs are deterministic, a failure here means a rule or behavior change
 // altered the dynamics, not flakiness. Re-tune or re-pick seeds deliberately.
+// Seed 5 replaced seed 4 when the random streams changed: the share of seeds
+// that coexist did not clearly move, but seed 4 was no longer one of them.
 func TestDefaultEcosystemCoexists(t *testing.T) {
 	if testing.Short() {
 		t.Skip("slow: runs four 80x80 worlds for 2000 ticks")
 	}
 	e := DefaultExperiment()
-	seeds := []uint64{1, 2, 3, 4}
+	seeds := []uint64{1, 2, 3, 5}
 
 	trials := make([]Trial, len(seeds))
 	errs := make([]error, len(seeds))

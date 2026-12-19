@@ -115,9 +115,8 @@ func waterFor(config WorldConfig) *waterMap {
 // can be reached from all other land.
 func newWaterMap(config WorldConfig) *waterMap {
 	r := config.Water
-	const spacing = 1 << 32
-	lakes := newValueNoise(config, r.Scale, DecisionKindLakes, spacing)
-	rivers := newValueNoise(config, r.Scale, DecisionKindRivers, spacing)
+	lakes := newValueNoise(config, r.Scale, DecisionKindLakes)
+	rivers := newValueNoise(config, r.Scale, DecisionKindRivers)
 	m := &waterMap{width: config.Width, height: config.Height, wet: make([]bool, int(config.Width)*int(config.Height))}
 	for i := range m.wet {
 		p := Position{X: int32(i % int(m.width)), Y: int32(i / int(m.width))}

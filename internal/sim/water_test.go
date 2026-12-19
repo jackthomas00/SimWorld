@@ -1,6 +1,7 @@
 package sim
 
 import (
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -308,11 +309,35 @@ func TestInvalidWaterFailsTheTick(t *testing.T) {
 	}
 }
 
-// The maps of neighboring seeds have nothing to do with each other.
-func TestWaterDiffersBetweenSeeds(t *testing.T) {
-	a := newValueNoise(WorldConfig{Width: 64, Height: 64, Seed: 1}, 16, DecisionKindLakes, 1<<32)
-	b := newValueNoise(WorldConfig{Width: 64, Height: 64, Seed: 2}, 16, DecisionKindLakes, 1<<32)
-	if reflect.DeepEqual(a.lattice[1:], b.lattice[:len(b.lattice)-1]) {
-		t.Error("seed 2's map is seed 1's moved over")
+// The maps of neighboring seeds, and of different kinds, have nothing to do
+// with each other. They were once the same map, moved over by a lattice point.
+func TestNoiseMapsDiffer(t *testing.T) {
+	draw := func(seed uint64, kind DecisionKind) []int64 {
+		return newValueNoise(WorldConfig{Width: 64, Height: 64, Seed: seed}, 4, kind).lattice
+	}
+	maps := map[string][]int64{}
+	for seed := range uint64(4) {
+		for _, kind := range []DecisionKind{DecisionKindFertility, DecisionKindLakes, DecisionKindRivers} {
+			maps[fmt.Sprintf("seed %d, kind %d", seed, kind)] = draw(seed, kind)
+		}
+	}
+	for a, m := range maps {
+		for b, n := range maps {
+			if a == b {
+				continue
+			}
+			for shift := range 12 {
+				same := 0
+				for i := shift; i < len(m); i++ {
+					if m[i] == n[i-shift] {
+						same++
+					}
+				}
+				// By chance, one point in 1024 agrees.
+				if same > 5 {
+					t.Errorf("%s is %s moved over by %d: %d of %d points agree", a, b, shift, same, len(m)-shift)
+				}
+			}
+		}
 	}
 }
