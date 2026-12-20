@@ -394,7 +394,7 @@ func TestVillagePlot(t *testing.T) {
 					var sum float64
 					for tick := range days * int(s.Night.Cycle) {
 						state := w.State()
-						g := ground{view: newTickView(rules, w.Config(), state, sim.StateHash{}), state: state, rules: rules, village: v}
+						g := ground{view: newTickView(rules, w.Config(), state, sim.StateHash{}), state: state, rules: rules, villages: villages{v}}
 						var in sim.TickInputs
 						for _, ses := range all {
 							c, ok := state.Creatures[ses.creature]

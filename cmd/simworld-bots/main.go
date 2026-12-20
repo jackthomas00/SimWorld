@@ -51,7 +51,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 		latency  = fs.Duration("latency", 0, "one-way latency added to each direction")
 		radii    = fs.String("radius", "7", "in-process only: view radii to run, e.g. -1,7 (-1 sends the whole world)")
 		fullUpd  = fs.Bool("full-updates", false, "in-process only: send whole windows every tick instead of changes")
-		village  = fs.Bool("village", true, "in-process only: build the beginner village, where players without a bed start")
+		village  = fs.Bool("village", true, "in-process only: build the villages, in the first of which players without a bed start")
 		jitter   = fs.Duration("jitter", 0, "up to this much extra latency per message")
 	)
 	if err := fs.Parse(args); err != nil {
@@ -169,7 +169,9 @@ func run(args []string, stdout, stderr io.Writer) int {
 // directory. finish stops it and removes the recording.
 func serve(ctx context.Context, seed uint64, size int32, village bool, hz float64, opts game.Options) (string, func() error, error) {
 	settings := game.DefaultWorldSettings()
-	settings.Village = village
+	if !village {
+		settings.Villages = 0
+	}
 	w, err := game.NewWorld(seed, size, settings)
 	if err != nil {
 		return "", nil, err

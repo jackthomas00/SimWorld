@@ -60,6 +60,12 @@ type StoreIntent struct {
 	Stone   int64    `json:"stone,omitempty"`
 }
 
+// MakeIntent asks the actor to make a stone tool from the wood and stone they
+// carry.
+type MakeIntent struct {
+	ActorID EntityID `json:"actor"`
+}
+
 // WorkRules configure the work phase. The zero value disables it.
 type WorkRules struct {
 	// Gather is the most wood or stone taken in one action. Zero refuses all work. It
@@ -101,10 +107,17 @@ type WorkRules struct {
 	// and HarvestShare the percentage of it that becomes food, rounded down. The
 	// rest is lost. The harvest that leaves a plant with less than SeedBite brings
 	// HarvestSeeds seeds. A plant that never had that much brings none, or
-	// planting and harvesting in turn would be food from nothing. Zero Harvest means nothing can be harvested. Otherwise it must be positive,
+	// planting and harvesting in turn would be food from nothing.
+	// Zero Harvest means nothing can be harvested. Otherwise it must be positive,
 	// HarvestShare between 1 and 100, and FoodCarry, the most food a person can
 	// hold, positive.
 	Harvest, HarvestShare, HarvestSeeds, FoodCarry int64
+	// ToolWood and ToolStone are what a tool costs, ToolUses how many gathers and
+	// harvests it lasts, and ToolFactor how many times as much each of them takes
+	// with one. Zero ToolUses means a world without tools. Otherwise it must be
+	// positive, the costs non-negative and at most what a person can carry, and
+	// ToolFactor at least 1.
+	ToolWood, ToolStone, ToolUses, ToolFactor int64
 }
 
 func (r WorkRules) validate() error {
@@ -137,6 +150,9 @@ func (r WorkRules) validate() error {
 		if r.Carry < wood || r.StoneCarry < stone {
 			return fmt.Errorf("wood and stone carried (%d and %d) must be at least what a %s costs (%d and %d)", r.Carry, r.StoneCarry, kind, wood, stone)
 		}
+	}
+	if r.ToolUses < 0 || r.ToolWood < 0 || r.ToolStone < 0 || r.ToolUses > 0 && (r.ToolFactor < 1 || r.ToolWood > r.Carry || r.ToolStone > r.StoneCarry) {
+		return fmt.Errorf("a tool must have uses (%d), cost what a person can carry (%d wood, %d stone) and multiply work by at least 1 (%d)", r.ToolUses, r.ToolWood, r.ToolStone, r.ToolFactor)
 	}
 	if r.Harvest < 0 {
 		return fmt.Errorf("what one harvest takes must be non-negative: %d", r.Harvest)
@@ -197,6 +213,8 @@ const (
 	WorkRejectedNotEnoughFood
 	WorkRejectedStoreLacks
 	WorkRejectedNothing
+	WorkRejectedNoTools
+	WorkRejectedHasTool
 )
 
 // cost is what a structure of the given kind costs to build, in wood and
@@ -279,9 +297,26 @@ func (r WorkRejection) String() string {
 		return "the store does not hold that much"
 	case WorkRejectedNothing:
 		return "nothing to put in or take out"
+	case WorkRejectedNoTools:
+		return "this world has no tools"
+	case WorkRejectedHasTool:
+		return "the tool in hand still works"
 	default:
 		return fmt.Sprintf("WorkRejection(%d)", uint8(r))
 	}
+}
+
+// withTool is how much an action that takes amount by hand takes when actor does
+// it. It wears their tool, if they have one.
+func (r WorkRules) withTool(actor *Creature, amount int64) int64 {
+	if actor.Tool == 0 || r.ToolUses == 0 {
+		return amount
+	}
+	actor.Tool--
+	if amount > math.MaxInt64/r.ToolFactor {
+		return math.MaxInt64
+	}
+	return amount * r.ToolFactor
 }
 
 // workIntents are the gathers, builds and plantings that passed the input
@@ -291,6 +326,7 @@ type workIntents struct {
 	build  []BuildIntent
 	plant  []PlantIntent
 	store  []StoreIntent
+	tool   []MakeIntent
 }
 
 // WorkOutcome is the verdict on one actor's work.
@@ -352,8 +388,9 @@ func resolveWork(config WorldConfig, state *WorldState, work workIntents, rules 
 		build  *BuildIntent
 		plant  *PlantIntent
 		store  *StoreIntent
+		tool   *MakeIntent
 	}
-	byActor := make(map[EntityID]*action, len(work.gather)+len(work.build)+len(work.plant)+len(work.store))
+	byActor := make(map[EntityID]*action, len(work.gather)+len(work.build)+len(work.plant)+len(work.store)+len(work.tool))
 	var actions []*action
 	of := func(actor EntityID) *action {
 		a := byActor[actor]
@@ -377,6 +414,9 @@ func resolveWork(config WorldConfig, state *WorldState, work workIntents, rules 
 	}
 	for i := range work.store {
 		of(work.store[i].ActorID).store = &work.store[i]
+	}
+	for i := range work.tool {
+		of(work.tool[i].ActorID).tool = &work.tool[i]
 	}
 	if len(actions) == 0 {
 		return WorkResult{}, nil
@@ -418,6 +458,24 @@ func resolveWork(config WorldConfig, state *WorldState, work workIntents, rules 
 		case actor.Kind != KindPerson:
 			o.Result = WorkRejectedNotPerson
 
+		case a.tool != nil:
+			switch {
+			case rules.ToolUses == 0:
+				o.Result = WorkRejectedNoTools
+			case actor.Tool > 0:
+				o.Result = WorkRejectedHasTool
+			case actor.Wood < rules.ToolWood:
+				o.Result = WorkRejectedNotEnoughWood
+			case actor.Stone < rules.ToolStone:
+				o.Result = WorkRejectedNotEnoughStone
+			default:
+				actor.Wood -= rules.ToolWood
+				actor.Stone -= rules.ToolStone
+				actor.Tool = rules.ToolUses
+				actor.Version++
+				state.Creatures[actor.ID] = actor
+			}
+
 		case a.store != nil:
 			store := state.Structures[a.store.StoreID]
 			if o.Result = validateStore(store, structures, actor, *a.store, rules); o.Result != WorkAccepted {
@@ -439,7 +497,7 @@ func resolveWork(config WorldConfig, state *WorldState, work workIntents, rules 
 			if o.Result = validateHarvest(structures, actor, plant, rules); o.Result != WorkAccepted {
 				break
 			}
-			taken, err := plant.Consume(rules.Harvest)
+			taken, err := plant.Consume(rules.withTool(&actor, rules.Harvest))
 			if err != nil {
 				return WorkResult{}, fmt.Errorf("harvest plant %d: %w", plant.ID, err)
 			}
@@ -466,13 +524,14 @@ func resolveWork(config WorldConfig, state *WorldState, work workIntents, rules 
 			if target.Wood == 0 { // an outcrop, or a bed or hearth whose wood is gone
 				holds, carried, carry = &target.Stone, &actor.Stone, rules.StoneCarry
 			}
-			taken := min(rules.Gather, *holds)
+			had := actor.Tool
+			taken := min(rules.withTool(&actor, rules.Gather), *holds)
 			kept := min(taken, max(carry-*carried, 0))
 			if target.Kind == StructureTree || target.Kind == StructureOutcrop {
 				taken = kept
 			}
 			o.Gained, o.Lost = kept, taken-kept
-			if kept > 0 {
+			if kept > 0 || actor.Tool != had {
 				*carried += kept
 				actor.Version++
 				state.Creatures[actor.ID] = actor

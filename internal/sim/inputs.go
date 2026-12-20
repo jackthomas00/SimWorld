@@ -56,6 +56,12 @@ type PlayerStore struct {
 	Intent StoreIntent `json:"intent"`
 }
 
+// PlayerMake is an intent a player submits to make a tool.
+type PlayerMake struct {
+	Player PlayerID   `json:"player"`
+	Intent MakeIntent `json:"intent"`
+}
+
 // TickInputs holds every external input for one tick. Order within each list
 // does not matter: inputs are sorted into canonical order before checking.
 type TickInputs struct {
@@ -67,12 +73,13 @@ type TickInputs struct {
 	Build    []PlayerBuild  `json:"build,omitempty"`
 	Plant    []PlayerPlant  `json:"plant,omitempty"`
 	Store    []PlayerStore  `json:"store,omitempty"`
+	Make     []PlayerMake   `json:"make,omitempty"`
 }
 
 func (in TickInputs) empty() bool {
 	return len(in.Joins) == 0 && len(in.Releases) == 0 &&
 		len(in.Move) == 0 && len(in.Feed) == 0 &&
-		len(in.Gather) == 0 && len(in.Build) == 0 && len(in.Plant) == 0 && len(in.Store) == 0
+		len(in.Gather) == 0 && len(in.Build) == 0 && len(in.Plant) == 0 && len(in.Store) == 0 && len(in.Make) == 0
 }
 
 // InputResult says whether an input was accepted, and why not.
@@ -185,6 +192,7 @@ type TickReport struct {
 	Build    []IntentOutcome[PlayerBuild, WorkRejection]
 	Plant    []IntentOutcome[PlayerPlant, WorkRejection]
 	Store    []IntentOutcome[PlayerStore, WorkRejection]
+	Make     []IntentOutcome[PlayerMake, WorkRejection]
 	// Bites are what predators did to people, in the order it happened. They
 	// are the one part of the report that answers no input.
 	Bites []Bite
@@ -261,6 +269,11 @@ func (r *TickReport) addWork(result WorkResult) {
 			o.Phase = verdicts[o.Input.Intent.ActorID].Result
 		}
 	}
+	for i := range r.Make {
+		if o := &r.Make[i]; o.Accepted() {
+			o.Phase = verdicts[o.Input.Intent.ActorID].Result
+		}
+	}
 	for i := range r.Store {
 		if o := &r.Store[i]; o.Accepted() {
 			o.Phase = verdicts[o.Input.Intent.ActorID].Result
@@ -280,6 +293,7 @@ func (in TickInputs) Canonical() TickInputs {
 		Build:    slices.Clone(in.Build),
 		Plant:    slices.Clone(in.Plant),
 		Store:    slices.Clone(in.Store),
+		Make:     slices.Clone(in.Make),
 	}
 	slices.SortStableFunc(out.Joins, func(a, b Join) int {
 		return cmp.Or(cmp.Compare(a.Player, b.Player), compareCells(a.At, b.At))
@@ -323,6 +337,9 @@ func (in TickInputs) Canonical() TickInputs {
 			cmp.Compare(a.Intent.To.Y, b.Intent.To.Y),
 			cmp.Compare(a.Player, b.Player),
 		)
+	})
+	slices.SortStableFunc(out.Make, func(a, b PlayerMake) int {
+		return cmp.Or(cmp.Compare(a.Intent.ActorID, b.Intent.ActorID), cmp.Compare(a.Player, b.Player))
 	})
 	slices.SortStableFunc(out.Store, func(a, b PlayerStore) int {
 		return cmp.Or(
@@ -534,6 +551,13 @@ func applyInputs(
 			work.plant = append(work.plant, p.Intent)
 		}
 		report.Plant = append(report.Plant, o)
+	}
+	for _, m := range in.Make {
+		o := IntentOutcome[PlayerMake, WorkRejection]{Input: m, Result: mayAct(m.Player, m.Intent.ActorID)}
+		if o.Accepted() {
+			work.tool = append(work.tool, m.Intent)
+		}
+		report.Make = append(report.Make, o)
 	}
 	for _, u := range in.Store {
 		o := IntentOutcome[PlayerStore, WorkRejection]{Input: u, Result: mayAct(u.Player, u.Intent.ActorID)}

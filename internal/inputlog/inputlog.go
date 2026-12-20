@@ -28,8 +28,8 @@ import (
 // a type it embeds changes its JSON encoding, or when old logs would no longer
 // replay, as when format 6 changed the random streams and format 7 the state
 // hash. Format 8 added the cell a join may name, and
-// format 9 stores.
-const Format = 9
+// format 9 stores, and format 10 tools.
+const Format = 10
 
 var (
 	ErrFormat = errors.New("unsupported input log format")

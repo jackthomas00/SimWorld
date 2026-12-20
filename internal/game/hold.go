@@ -120,11 +120,10 @@ func (h *holding) letGo() {
 
 // ground answers what is in a cell at the tick players last saw.
 type ground struct {
-	view  *tickView
-	state sim.WorldState
-	rules playRules
-	// village is nil in a world without one.
-	village *village
+	view     *tickView
+	state    sim.WorldState
+	rules    playRules
+	villages villages
 }
 
 func (g ground) in(p sim.Position) []viewEntity {
@@ -363,7 +362,7 @@ func (g ground) work(p sim.Position, c sim.Creature, w pressRequest) (*gatherReq
 		return nil, nil
 	}
 	switch {
-	case w.Kind == pressGather && g.village.owns(to), w.Kind != pressGather && g.village.covers(to):
+	case w.Kind == pressGather && g.villages.owns(to), w.Kind != pressGather && g.villages.covers(to):
 		return nil, nil // keepVillage would refuse it; the client has said so
 	case w.Kind == pressGather && filled && st.Kind == sim.StructureTree && c.Wood >= g.rules.Carry,
 		w.Kind == pressGather && filled && st.Kind == sim.StructureOutcrop && c.Stone >= g.rules.StoneCarry:
@@ -448,7 +447,7 @@ func (g ground) act(ses *session) {
 		ses.gather, ses.build = g.work(from, c, p)
 		return ses.gather != nil || ses.build != nil
 	}
-	busy := ses.feed != nil || ses.gather != nil || ses.build != nil || ses.plant != nil || ses.store != nil
+	busy := ses.feed != nil || ses.gather != nil || ses.build != nil || ses.plant != nil || ses.store != nil || ses.craft
 	for !busy && len(ses.hold.pressed) > 0 {
 		busy = press(ses.hold.pressed[0])
 		ses.hold.pressed = ses.hold.pressed[1:]

@@ -111,7 +111,8 @@ func TestBotsPlayAndMeasure(t *testing.T) {
 // doors with it.
 func TestBotsGatherAndBuild(t *testing.T) {
 	s := game.DefaultWorldSettings()
-	s.Trees = 250 // a tree next to almost everyone
+	s.Trees = 250  // a tree next to almost everyone
+	s.Villages = 0 // it would cover much of so small a world, and nobody builds there
 	w, err := game.NewWorld(1, 32, s)
 	if err != nil {
 		t.Fatal(err)

@@ -9,18 +9,20 @@ import (
 	"github.com/jackthomas00/simworld/internal/sim"
 )
 
-// villageWorld is the game's world with its village.
+// villageWorld is a small world with one village.
 func villageWorld(t *testing.T, seed uint64) (*sim.World, *village) {
 	t.Helper()
-	w, err := DefaultWorld(seed, 64)
+	s := DefaultWorldSettings()
+	s.Villages = 1
+	w, err := NewWorld(seed, 64, s)
 	if err != nil {
 		t.Fatal(err)
 	}
-	v, err := villageOf(w.Config(), DefaultWorldSettings().Fertility, w.State())
-	if err != nil || v == nil {
-		t.Fatalf("seed %d: village %v, %v", seed, v, err)
+	vs, err := villagesOf(w.Config(), DefaultWorldSettings().Fertility, w.State())
+	if err != nil || len(vs) != 1 {
+		t.Fatalf("seed %d: villages %v, %v", seed, vs, err)
 	}
-	return w, v
+	return w, vs[0]
 }
 
 // Every seed has a village, on dry ground, with its houses and plot closed to
@@ -95,16 +97,16 @@ func TestVillagesComeFromTheSeed(t *testing.T) {
 	s.Trees, s.Outcrops = 0, 0 // there is no ground for them either
 	if w, err := NewWorld(3, 12, s); err != nil {
 		t.Error(err)
-	} else if v, err := villageOf(w.Config(), s.Fertility, w.State()); v != nil || err != nil {
+	} else if v, err := villagesOf(w.Config(), s.Fertility, w.State()); v != nil || err != nil {
 		t.Errorf("a 12x12 world has a village: %v, %v", v, err)
 	}
 	s = DefaultWorldSettings()
-	s.Village = false
+	s.Villages = 0
 	w, err := NewWorld(3, 64, s)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if v, err := villageOf(w.Config(), s.Fertility, w.State()); v != nil || err != nil {
+	if v, err := villagesOf(w.Config(), s.Fertility, w.State()); v != nil || err != nil {
 		t.Errorf("a world made without a village has one: %v, %v", v, err)
 	}
 }
@@ -112,7 +114,7 @@ func TestVillagesComeFromTheSeed(t *testing.T) {
 func standsIn(v *village, state sim.WorldState) map[sim.Position]sim.Structure {
 	out := map[sim.Position]sim.Structure{}
 	for _, st := range state.Structures {
-		if v.owns(st.Position) {
+		if (villages{v}).owns(st.Position) {
 			out[st.Position] = st
 		}
 	}
@@ -226,6 +228,68 @@ func TestTheFirstNightIsSafe(t *testing.T) {
 	}
 }
 
+// The second village has rocks at hand and lies within reach of the first. Some
+// worlds have no place for it.
+func TestMostWorldsHaveTwoVillages(t *testing.T) {
+	two := 0
+	for seed := uint64(1); seed <= 20; seed++ {
+		w, err := DefaultWorld(seed, 96)
+		if err != nil {
+			t.Fatal(err)
+		}
+		vs, err := villagesOf(w.Config(), DefaultWorldSettings().Fertility, w.State())
+		if err != nil || len(vs) == 0 {
+			t.Fatalf("seed %d: %v, %v", seed, vs, err)
+		}
+		if len(vs) == 2 {
+			two++
+			stores := 0
+			for _, st := range w.StructureList() {
+				if st.Kind == sim.StructureStore && st.Food > 0 && st.Stone > 0 {
+					stores++
+				}
+			}
+			if stores != 2 {
+				t.Errorf("seed %d: %d filled stores", seed, stores)
+			}
+		}
+	}
+	t.Logf("%d of 20 worlds have two villages", two)
+	if two < 18 {
+		t.Error("too few")
+	}
+}
+
+// A player makes a tool from what they carry, and the view shows its uses.
+func TestPlayersMakeTools(t *testing.T) {
+	w, _ := villageWorld(t, 3)
+	h := newHarness(t, w, Options{})
+	j := h.join()
+	h.tick(1)
+	mine := h.creatureOf(j.Token)
+	h.s.mu.Lock()
+	cp, err := w.Checkpoint()
+	h.s.mu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := cp.State.Creatures[mine]
+	c.Wood, c.Stone = 1, 2
+	cp.State.Creatures[mine] = c
+	if w, err = sim.Restore(cp); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.StepWith(sim.TickInputs{Make: []sim.PlayerMake{{Player: j.Player, Intent: sim.MakeIntent{ActorID: mine}}}}); err != nil {
+		t.Fatal(err)
+	}
+	if c, _ := w.Creature(mine); c.Tool != DefaultWorldSettings().Work.ToolUses || c.Wood+c.Stone != 0 {
+		t.Errorf("after making a tool: %+v", c)
+	}
+	if res := h.post("/game/input", j.Token, `{"make":true}`); res.StatusCode != http.StatusAccepted {
+		t.Errorf("status %d", res.StatusCode)
+	}
+}
+
 // A player next to the store takes food out and puts it back, and hears why when
 // they cannot.
 func TestPlayersUseTheStore(t *testing.T) {
@@ -234,14 +298,14 @@ func TestPlayersUseTheStore(t *testing.T) {
 	j := h.join()
 	h.tick(1)
 	mine := h.creatureOf(j.Token)
-	store := h.s.storeID()
+	store := h.s.crewStore(0).ID
 	before := w.State().Structures[store].Food
-	post := func(body string) (int, *villageJSON) {
+	post := func(body string) (int, villageJSON) {
 		res := h.post("/game/input", j.Token, body)
 		h.tick(1)
 		h.s.mu.Lock()
 		defer h.s.mu.Unlock()
-		return res.StatusCode, h.s.stock()
+		return res.StatusCode, h.s.stock()[0]
 	}
 	said := func() string {
 		h.s.mu.Lock()

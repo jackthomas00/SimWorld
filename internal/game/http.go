@@ -66,8 +66,8 @@ type youJSON struct {
 	Lived sim.Tick `json:"lived,omitempty"`
 	// Bed is where the player's next person appears, if it is in a room.
 	Bed *bedJSON `json:"bed,omitempty"`
-	// Village is how the village is doing, in a world with one.
-	Village *villageJSON `json:"village,omitempty"`
+	// Villages is how the villages are doing, in the order of the terrain.
+	Villages []villageJSON `json:"villages,omitempty"`
 }
 
 // villageJSON is what is in a village's store, and how many villagers live off
@@ -79,6 +79,8 @@ type villageJSON struct {
 	Stone  int64 `json:"stone"`
 	// Days is how long the food lasts the villagers, in tenths of a day.
 	Days int64 `json:"days"`
+	// Price is how much food the village gives or takes for a stone.
+	Price int64 `json:"price"`
 }
 
 // bedJSON is the bed a player built last, while it stands.
@@ -173,6 +175,7 @@ type inputRequest struct {
 	Build  *buildRequest  `json:"build"`
 	Plant  *sim.Position  `json:"plant"`
 	Store  *storeRequest  `json:"store"`
+	Make   bool           `json:"make"` // a tool
 	Hold   *holdRequest   `json:"hold"` // the keys held, until the next hold
 }
 
@@ -181,7 +184,7 @@ const maxInputBytes = 4 << 10
 // Handler serves the game API:
 //
 //	POST /game/join      start a session; returns {"token", "player"}
-//	POST /game/input     queue a move, feed, gather, build, plant or store for the
+//	POST /game/input     queue a move, feed, gather, build, plant, store or make for the
 //	                     next tick, or say which keys are held from now on (bearer token)
 //	POST /game/leave     remove the person and end the session (bearer token)
 //	GET  /game/events    server-sent events: "tick" (the world) and "you"
@@ -246,18 +249,18 @@ func (s *Server) handleInput(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	work := 0
-	for _, asked := range []bool{req.Gather != nil, req.Build != nil, req.Plant != nil, req.Store != nil} {
+	for _, asked := range []bool{req.Gather != nil, req.Build != nil, req.Plant != nil, req.Store != nil, req.Make} {
 		if asked {
 			work++
 		}
 	}
 	named := req.Move != nil || req.Feed != nil || work > 0
 	if !named && req.Hold == nil {
-		writeError(w, http.StatusBadRequest, errors.New("input has no move, feed, gather, build, plant, store or hold"))
+		writeError(w, http.StatusBadRequest, errors.New("input has no move, feed, gather, build, plant, store, make or hold"))
 		return
 	}
 	if work > 1 {
-		writeError(w, http.StatusBadRequest, errors.New("input has more than one gather, build, plant or store"))
+		writeError(w, http.StatusBadRequest, errors.New("input has more than one gather, build, plant, store or make"))
 		return
 	}
 	if b := req.Build; b != nil && (b.Door && b.Bed || b.Door && b.Hearth || b.Bed && b.Hearth) {
@@ -294,7 +297,7 @@ func (s *Server) handleInput(w http.ResponseWriter, r *http.Request) {
 		ses.feed = req.Feed
 	}
 	if work > 0 {
-		ses.gather, ses.build, ses.plant, ses.store = req.Gather, req.Build, req.Plant, req.Store
+		ses.gather, ses.build, ses.plant, ses.store, ses.craft = req.Gather, req.Build, req.Plant, req.Store, req.Make
 	}
 	ses.lastSeen = s.frameTick
 	w.WriteHeader(http.StatusAccepted)
@@ -320,7 +323,7 @@ func (s *Server) handleSession(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnauthorized, errNoSession)
 		return
 	}
-	writeJSON(w, http.StatusOK, youJSON{Tick: s.frameTick, Player: ses.player, Creature: ses.creature, Bed: s.bedOf(ses), Village: s.stock()})
+	writeJSON(w, http.StatusOK, youJSON{Tick: s.frameTick, Player: ses.player, Creature: ses.creature, Bed: s.bedOf(ses), Villages: s.stock()})
 }
 
 func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {

@@ -83,6 +83,13 @@ type playRules struct {
 	// harvested, and HarvestShare the percentage of a plant that becomes food.
 	FoodCarry    int64 `json:"foodCarry"`
 	HarvestShare int64 `json:"harvestShare"`
+	// ToolWood and ToolStone are what a tool costs, ToolUses how many gathers or
+	// harvests it lasts, 0 without tools, and ToolFactor how much faster they are
+	// with one.
+	ToolWood   int64 `json:"toolWood"`
+	ToolStone  int64 `json:"toolStone"`
+	ToolUses   int64 `json:"toolUses"`
+	ToolFactor int64 `json:"toolFactor"`
 	// Night is when predators sense you from farther away, and hunt you even
 	// when they are fed. Its zero value is a world without nights.
 	Night sim.NightRules `json:"night"`
@@ -140,6 +147,10 @@ func newPlayRules(rules sim.Rules, behavior sim.BehaviorRules) playRules {
 		SeedCarry:    work.SeedCarry,
 		FoodCarry:    foodCarry,
 		HarvestShare: work.HarvestShare,
+		ToolWood:     work.ToolWood,
+		ToolStone:    work.ToolStone,
+		ToolUses:     work.ToolUses,
+		ToolFactor:   work.ToolFactor,
 		TreeWood:     rules.Trees.Wood,
 		StoneCarry:   work.StoneCarry,
 		OutcropStone: rules.Outcrops.Stone,
@@ -157,6 +168,12 @@ func newPlayRules(rules sim.Rules, behavior sim.BehaviorRules) playRules {
 	}
 }
 
+// namedZone is a village on the map.
+type namedZone struct {
+	Name string `json:"name"`
+	zoneJSON
+}
+
 // terrainJSON is the part of the world that never changes, served once at
 // /game/terrain rather than in every event.
 type terrainJSON struct {
@@ -169,9 +186,9 @@ type terrainJSON struct {
 	// Rock is the same for rocky ground, where nothing grows by itself and
 	// outcrops stand.
 	Rock []byte `json:"rock,omitempty"`
-	// Village is where the beginner village is. Inside it nobody builds, and
-	// nobody takes apart what stands there, except trees and outcrops.
-	Village *zoneJSON `json:"village,omitempty"`
+	// Villages is where the villages are. Inside them nobody builds, and nobody
+	// takes apart what stands there, except trees and outcrops.
+	Villages []namedZone `json:"villages,omitempty"`
 }
 
 func newTerrain(config sim.WorldConfig, ground sim.FertilityRules) (terrainJSON, error) {
@@ -334,6 +351,10 @@ func (r playRules) appendCreature(b []byte, c sim.Creature, exact bool) []byte {
 		if c.Seeds > 0 {
 			b = append(b, `,"seeds":`...)
 			b = strconv.AppendInt(b, c.Seeds, 10)
+		}
+		if c.Tool > 0 {
+			b = append(b, `,"tool":`...)
+			b = strconv.AppendInt(b, c.Tool, 10)
 		}
 		if c.Food > 0 {
 			b = append(b, `,"food":`...)

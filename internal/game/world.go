@@ -99,10 +99,11 @@ type WorldSettings struct {
 	PersonFleeRadius int32
 	// PersonStrike is how far a person can reach a herbivore, 1 or 2 cells.
 	PersonStrike int32
-	// Village builds the beginner village, where there is room for it, and
-	// StoreFood is the food in its store at the start, in game units.
-	Village   bool
-	StoreFood int64
+	// Villages is how many villages to build, at most 2, where there is room for
+	// them. The others are what is in the store of each at the start, the food in
+	// game units.
+	Villages                         int
+	StoreFood, StoreWood, StoreStone int64
 	// PersonHealth is how many bites kill a person, and BiteEvery how many
 	// ticks a predator takes between two. A wounded person heals one every
 	// HealEvery ticks while they have at least HealAt energy.
@@ -177,10 +178,14 @@ func DefaultWorldSettings() WorldSettings {
 			// seedling holds less than a seed takes: it has to grow before it
 			// gives one back.
 			SeedCarry: 10, SeedBite: EnergyScale, SeedlingEnergy: EnergyScale / 3,
-			// A ripe plant takes 72 ticks to bring in and gives 360 food, about a
+			// A ripe plant takes 64 ticks to bring in with a tool and 257 without,
+			// and gives 360 food, about a
 			// fifth of what a person eats in a day. Ten people eat three quarters
 			// of what a whole field of 40 gives.
-			Harvest: 25, HarvestShare: 20, HarvestSeeds: 2, FoodCarry: 20 * EnergyScale},
+			Harvest: 7, HarvestShare: 20, HarvestSeeds: 2, FoodCarry: 20 * EnergyScale,
+			// About 4000 ticks of harvesting a day wear out 17 tools, so a village
+			// of farmers wants 34 stone a day.
+			ToolWood: 1, ToolStone: 2, ToolUses: 240, ToolFactor: 4},
 		// A person lives as a herbivore does, and can hunt as well as graze.
 		// Going from half full to full takes 56 bites of raw plants, 11 seconds
 		// in which you stand still, or 27 beside a hearth.
@@ -193,9 +198,9 @@ func DefaultWorldSettings() WorldSettings {
 		// A hunter who reacts 2 ticks late catches a herbivore in 5 ticks on
 		// average and 12 in the slowest tenth. If prey ran only at 2 cells, it
 		// would be 3 and 6, and with a reach of 1 it is 13 and 30.
-		PersonFleeRadius: 3, PersonStrike: 2, Village: true,
+		PersonFleeRadius: 3, PersonStrike: 2, Villages: 2,
 		// A day and a half for ten people.
-		StoreFood: 400 * EnergyScale,
+		StoreFood: 400 * EnergyScale, StoreWood: 20, StoreStone: 30,
 		// A lone predator needs 8 ticks from its first bite to its third, 1.6
 		// seconds at 5 ticks a second. Healing one takes 10 seconds.
 		PersonHealth: 3, BiteEvery: 4, HealEvery: 50, HealAt: 20 * EnergyScale,
@@ -267,10 +272,10 @@ func NewWorld(seed uint64, size int32, s WorldSettings) (*sim.World, error) {
 	behavior.Stroll = s.Stroll
 	behavior.Night = s.Night
 	w, err := sim.NewPopulatedWorld(fmt.Sprintf("game-seed-%d", seed), config, initial, sim.WithRules(rules), sim.WithBehavior(behavior))
-	if err != nil || !s.Village {
+	if err != nil || s.Villages == 0 {
 		return w, err
 	}
-	return buildVillage(w, s)
+	return buildVillages(w, s)
 }
 
 // scaleEnergy converts every amount of energy in the engine's default rules

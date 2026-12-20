@@ -115,15 +115,15 @@
     <div id="food" style="margin-top:8px"></div>
     <div class="bar" id="foodBar"><div style="background:#d9a441"></div></div>
     <div id="seeds" style="margin-top:8px"></div>
+    <div id="tool"></div>
     <div class="muted" id="builds">&nbsp;</div>
     <div class="muted" id="where" style="margin-top:6px">&nbsp;</div>
     <div class="muted" id="home"></div>
   </section>
 
   <section id="stock" style="display:none">
-    <h2>The village</h2>
-    <div id="stockLine"></div>
-    <div class="muted" id="stockDays"></div>
+    <h2>Villages</h2>
+    <div id="stocks"></div>
     <div class="store" id="store">
       <span>Food</span><button data-what="food" data-way="1">Put in</button><button data-what="food" data-way="-1">Take</button>
       <span>Wood</span><button data-what="wood" data-way="1">Put in</button><button data-what="wood" data-way="-1">Take</button>
@@ -149,11 +149,13 @@
       <span><kbd>Mouse</kbd></span><span>press on prey, a plant, a tree or an outcrop to do the same to that one; press on empty ground to build, and drag to build more. On something built, it takes the wood or stone back</span>
       <span><kbd>Right</kbd></span><span>on a plant, harvests it: that turns it into food you carry. When you are full, the left button does too</span>
       <span><kbd>E</kbd></span><span>switch between building walls, doors, beds and hearths, and planting seeds. <kbd>1</kbd>–<kbd>5</kbd> picks one at once</span>
+      <span><kbd>T</kbd></span><span>make a stone tool from what you carry</span>
     </div>
     <p class="muted" style="margin:8px 0 0"><span id="costs"></span> Plants are eaten standing still; everything else works on the run. You walk around animals, trees and outcrops by yourself.</p>
     <p class="muted" style="margin:8px 0 0">Herbivores run when you get close. You lunge at one from two cells away, so keep Space down as you chase. A red predator marked <b style="color:var(--bad)">!</b> is after you. Its bites cost hearts, and you can't fight back, so run. <span id="nights"></span> <span id="healing"></span></p>
     <p class="muted" style="margin:8px 0 0" id="building"></p>
     <p class="muted" style="margin:8px 0 0" id="village"></p>
+    <p class="muted" style="margin:8px 0 0" id="tools"></p>
     <p class="muted" style="margin:8px 0 0" id="beds"></p>
     <p class="muted" style="margin:8px 0 0" id="planting"></p>
     <p class="muted" style="margin:8px 0 0" id="cooking"></p>
@@ -248,14 +250,14 @@ let me = { player: 0, creature: 0 };
 let rules = null;              // what the server's world allows and costs: GET /game/rules
 let water = () => false;       // whether a cell is under water: GET /game/terrain
 let rock = () => false;        // whether a cell is rocky ground, from there too
-let village = null;            // the village's cells, {x, y, width, height}, from there too
-const inVillage = (x, y) => village && x >= village.x && y >= village.y && x < village.x + village.width && y < village.y + village.height;
+let villages = [];             // the villages' names and cells, {name, x, y, width, height}, from there too
+const villageAt = (x, y) => villages.find((v) => x >= v.x && y >= v.y && x < v.x + v.width && y < v.y + v.height);
 let world = null;              // the latest tick: tick, width, height, view
 let creatures = new Map();     // id -> creature
 let plants = new Map();        // id -> plant
 let structures = new Map();    // id -> anything that stands in a cell
 let facing = new Map();        // id -> {x, flip}
-let stock = null;              // how the village does: {people, food, wood, stone, days in tenths}
+let stocks = [];               // how the villages do: {people, food, wood, stone, days in tenths, price of a stone in food}
 let bed = null;                // the bed you built last: {x, y, safe}, safe when it is in a closed room
 let es = null;
 
@@ -331,10 +333,11 @@ async function loadTerrain() {
   };
   water = cells(data.water);
   rock = cells(data.rock);
-  village = data.village || null;
+  villages = data.villages || [];
   tiles.clear();
   $("rock").textContent = rules.stoneCarry && data.rock ? `Stone comes from the outcrops on grey, rocky ground, where no food or trees grow. You carry up to ${rules.stoneCarry} on top of your wood. Beds and hearths take it.` : "";
-  $("village").textContent = village ? "Without a bed of your own you start in the village. Its houses and its walled field are closed to animals. The villagers live off what they harvest there and keep in their store. You may eat, harvest and plant in the field too, and stand next to the store to take things out or put them in: it is up to you whether they get through. Nobody builds there or takes anything down: find a place of your own." : "";
+  $("village").textContent = villages.length ? `Without a bed of your own you start in ${villages[0].name}. Its houses and its walled field are closed to animals. The villagers live off what they harvest there and keep in their store. You may eat, harvest and plant in the field too, and stand next to the store to take things out or put them in: it is up to you whether they get through. Nobody builds there or takes anything down: find a place of your own.${villages.length > 1 ? ` ${villages[1].name} lies among rocks and has too small a field. Its traders bring stone to ${villages[0].name} and go home with food, at a price that follows from what is in the stores. Predators hunt the road between them.` : ""}` : "";
+  $("tools").textContent = rules.toolUses ? `A tool takes ${rules.toolWood} wood and ${rules.toolStone} stone. With one you harvest and gather ${rules.toolFactor} times as fast, and it wears out after ${rules.toolUses} uses.` : "";
   $("water").textContent = data.water ? "Nobody can swim: not you, and not what is after you. Animals don't look for a way around water, so a river between you and a predator is as good as a wall until it strays across." : "";
 }
 
@@ -453,9 +456,9 @@ const PLAIN = {
   "a store cannot be taken down": "the store stays where it is",
   "destination is not adjacent": "you can only move one cell",
 };
-const atVillage = () => { const c = myCreature(); return !!c && inVillage(c.x, c.y); };
+const atVillage = () => { const c = myCreature(); return c && villageAt(c.x, c.y); };
 const hello = () => atVillage()
-  ? "You are in the village. No animal gets into its houses, and the villagers live off the walled field and the store in it. Step out through a door, and watch for predators."
+  ? `You are in ${atVillage().name}. No animal gets into its houses, and the villagers live off the walled field and the store in it. Step out through a door, and watch for predators.`
   : "You are in the world. Find food, and watch for predators.";
 function onYou(y) {
   me.player = y.player;
@@ -464,11 +467,11 @@ function onYou(y) {
   if (y.died) { working = null; sendHold(); died(y); }
   if (y.creature && y.creature !== me.creature) { grazing = 0; $("death").classList.remove("on"); }
   me.creature = y.creature || 0;
-  stock = y.village || null;
+  stocks = y.villages || [];
   const slept = bed;
   homeChanged(y.bed || null);
   for (const o of y.outcomes || []) {
-    if (o.input === "join" && o.accepted) note(!lives++ ? hello() : slept && slept.safe ? "You wake up at home, as a new person." : atVillage() ? "You start over as a new person, in the village." : "You start over as a new person, somewhere else.");
+    if (o.input === "join" && o.accepted) note(!lives++ ? hello() : slept && slept.safe ? "You wake up at home, as a new person." : atVillage() ? `You start over as a new person, in ${atVillage().name}.` : "You start over as a new person, somewhere else.");
     else if (o.input === "release" && o.accepted) note("You left the world.");
     else if (o.input === "feed" && o.accepted) ate(o, now);
     else if (o.input === "feed" && o.result === "target out of reach" && creatures.has(o.target)) missed(o, now);
@@ -831,6 +834,7 @@ window.addEventListener("keydown", (ev) => {
   if (ev.metaKey || ev.ctrlKey || ev.altKey) return;
   const key = keyOf(ev);
   if (key === "e") { ev.preventDefault(); if (!ev.repeat) switchBuilding(); return; }
+  if (key === "t") { ev.preventDefault(); if (!ev.repeat) makeTool(); return; }
   if (key >= "1" && key <= "9") { const to = rules && makeable()[key - 1]; if (to && !ev.repeat) switchBuilding(to); return; }
   if (!DIRS[key] && key !== " ") return;
   ev.preventDefault();
@@ -934,6 +938,22 @@ const costOf = (kind) => ({
   hearth: { what: "hearth", wood: rules.hearthWood, stone: rules.hearthStone },
 })[kind];
 
+// Why you cannot make a tool, or "" if you can.
+function toolTrouble(c) {
+  if (!rules.toolUses) return "Nobody makes tools in this world.";
+  if (c.tool) return "The tool you have still works.";
+  if ((c.wood || 0) < rules.toolWood || (c.stone || 0) < rules.toolStone) return `A tool takes ${rules.toolWood} wood and ${rules.toolStone} stone.`;
+  return "";
+}
+function makeTool() {
+  const c = myCreature();
+  if (!c) return;
+  const trouble = toolTrouble(c);
+  if (trouble) return note(trouble, true);
+  send({ make: true });
+  note("You make a tool.");
+}
+
 // Why you cannot work a cell, or "" if you can.
 function workTrouble(c, kind, x, y) {
   if (!rules.wallWood && kind !== "plant") return "Nothing can be built in this world.";
@@ -943,8 +963,8 @@ function workTrouble(c, kind, x, y) {
   if (cornerClosed(c, x, y, filledCells())) return "You can't reach through that corner.";
   const wood = c.wood || 0, s = structureAt(x, y);
   if (s && s.kind === STRUCTURE_STORE) return "That is the village's store. Stand next to it, and buttons to take things out and put them in show up on the right.";
-  if (inVillage(x, y) && kind === "gather" && s && !natural(s)) return "That belongs to the village.";
-  if (inVillage(x, y) && kind !== "gather" && kind !== "plant") return "Nobody builds in the village. Find a place outside it.";
+  if (villageAt(x, y) && kind === "gather" && s && !natural(s)) return "That belongs to the village.";
+  if (villageAt(x, y) && kind !== "gather" && kind !== "plant") return "Nobody builds in the village. Find a place outside it.";
   if (kind === "gather" && !s) return plantIn(x, y) && (c.food || 0) >= rules.foodCarry ? "You can't carry more food." : "";
   if (kind === "gather") {
     if (!s || !natural(s) || roomFor(c, s)) return "";
@@ -1101,7 +1121,7 @@ function waterTile(x, y, now) {
 const tiles = new Map();
 function groundTile(x, y) {
   const n = valueNoise(x, y, 7, 1) + (hash2(x, y, 2) - 0.5) * 0.08;
-  const biome = inVillage(x, y) ? 4 : rock(x, y) ? 3 : n < 0.38 ? 1 : n > 0.62 ? 2 : 0;
+  const biome = villageAt(x, y) ? 4 : rock(x, y) ? 3 : n < 0.38 ? 1 : n > 0.62 ? 2 : 0;
   const r = hash2(x, y, 3);
   const decor = biome === 4 ? "" : biome === 3 ? (r < 0.3 ? "split" : "") : r < 0.13 ? "pebble" : r < 0.21 ? (biome === 1 ? "crack" : "tuft") : "";
   const variant = Math.floor(hash2(x, y, 4) * 4);
@@ -1441,17 +1461,18 @@ function updatePanel() {
     const seeds = c.seeds || 0;
     $("seeds").textContent = rules.seedCarry ? `${seeds} of ${rules.seedCarry} seeds` : "";
     if (seeds && !toldOfSeeds) { toldOfSeeds = true; note("You found a seed. Press E until it says planting, then press on the ground next to you."); }
+    $("tool").textContent = !rules.toolUses ? "" : c.tool ? `A tool good for ${c.tool} more uses` : !toolTrouble(c) ? "No tool · T makes one" : "No tool";
     $("builds").textContent = rules.doorWood || rules.seedCarry
       ? { build: `Building walls (${rules.wallWood} wood)`, door: `Building doors (${rules.doorWood} wood)`, bed: `Building beds (${rules.bedWood} wood, ${rules.bedStone} stone)`, hearth: `Building hearths (${rules.hearthWood} wood, ${rules.hearthStone} stone)`, plant: "Planting seeds" }[making] + " · E switches" : "";
     $("where").textContent = `at (${c.x}, ${c.y})`;
-    $("home").textContent = bed ? `Your bed is ${toward(c, bed)}${bed.safe ? "" : ", in no closed room"}` : village && !inVillage(c.x, c.y) ? `The village is ${toward(c, { x: village.x + (village.width >> 1), y: village.y + (village.height >> 1) })}` : "";
+    $("home").textContent = bed ? `Your bed is ${toward(c, bed)}${bed.safe ? "" : ", in no closed room"}` : "";
     banner("");
   } else {
     drawHearts(0);
     $("wood").textContent = $("stone").textContent = $("food").textContent = "";
     $("foodBar").firstElementChild.style.width = "0";
     $("stoneBar").firstElementChild.style.width = "0";
-    $("seeds").textContent = "";
+    $("seeds").textContent = $("tool").textContent = "";
     $("woodBar").firstElementChild.style.width = "0";
     $("energy").textContent = "–";
     $("lasts").innerHTML = "&nbsp;";
@@ -1487,11 +1508,24 @@ function storeAmount(c, s, what, way) {
   return Math.max(0, Math.min(s[what] || 0, most - (c[what] || 0)));
 }
 function updateStock(c) {
-  $("stock").style.display = stock ? "" : "none";
-  if (!stock) return;
-  $("stockLine").textContent = `${foodOf(stock.food)} food, ${stock.wood} wood, ${stock.stone} stone`;
-  $("stockDays").textContent = stock.people ? `${stock.people} ${stock.people > 1 ? "people live" : "person lives"} here, and the food lasts ${(stock.days / 10).toFixed(1)} days` : "Nobody lives here any more";
-  $("stockDays").style.color = stock.people && stock.days < 10 ? "var(--bad)" : "";
+  $("stock").style.display = stocks.length ? "" : "none";
+  $("stocks").replaceChildren(...stocks.map((stock, i) => {
+    const box = document.createElement("div"), name = document.createElement("b"), v = villages[i];
+    box.style.marginBottom = "8px";
+    name.textContent = v.name;
+    const line = (text, bad) => {
+      const d = document.createElement("div");
+      d.className = "muted";
+      d.textContent = text;
+      if (bad) d.style.color = "var(--bad)";
+      box.append(d);
+    };
+    box.append(name, c ? villageAt(c.x, c.y) === v ? ", where you are" : `, ${toward(c, { x: v.x + (v.width >> 1), y: v.y + (v.height >> 1) })}` : "");
+    line(`${foodOf(stock.food)} food, ${stock.wood} wood, ${stock.stone} stone`);
+    line(stock.people ? `${stock.people} ${stock.people > 1 ? "people live" : "person lives"} here, and the food lasts ${(stock.days / 10).toFixed(1)} days` : "Nobody lives here any more", stock.people && stock.days < 10);
+    if (stock.people && stocks.length > 1) line(`A stone is worth ${(stock.price * 40 / rules.full).toFixed(1)} food here`);
+    return box;
+  }));
   const s = storeBeside(c);
   $("store").style.display = s ? "grid" : "none";
   if (s) for (const b of $("store").querySelectorAll("button")) b.disabled = !storeAmount(c, s, b.dataset.what, +b.dataset.way);

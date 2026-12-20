@@ -52,6 +52,10 @@ type Creature struct {
 	// Seeds is how many seeds the creature carries. It is never negative.
 	Seeds int64 `json:"seeds"`
 
+	// Tool is how many more times the stone tool the creature holds can be used.
+	// It is never negative, and zero without a tool.
+	Tool int64 `json:"tool"`
+
 	// Food is how much harvested food the creature carries, in the energy it
 	// gives whoever eats it. It is never negative.
 	Food int64 `json:"food"`

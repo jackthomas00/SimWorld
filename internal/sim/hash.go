@@ -15,7 +15,7 @@ func (h StateHash) String() string {
 
 // stateHashDomain prefixes every encoding. Bump the version whenever the
 // layout below changes, so hashes from different layouts can never match.
-const stateHashDomain = "simworld/state/v6"
+const stateHashDomain = "simworld/state/v7"
 
 // Hash returns the hash of the state's canonical encoding: a fixed big-endian
 // layout with no padding, independent of map iteration order.
@@ -23,7 +23,7 @@ const stateHashDomain = "simworld/state/v6"
 //	domain string
 //	Tick u64, NextEntity u64
 //	len(CreatureIDs) u64, then for each ID in slice order:
-//	  ID u64, Kind u8, X i32, Y i32, Controller u64, Energy i64, Age u32, Health i32, Wood i64, Stone i64, Seeds i64, Food i64, Version u64
+//	  ID u64, Kind u8, X i32, Y i32, Controller u64, Energy i64, Age u32, Health i32, Wood i64, Stone i64, Seeds i64, Food i64, Tool i64, Version u64
 //	len(PlantIDs) u64, then for each ID in slice order:
 //	  ID u64, X i32, Y i32, Energy i64, Age u32, Health i32, Version u64
 //	len(StructureIDs) u64, then for each ID in slice order:
@@ -35,7 +35,7 @@ const stateHashDomain = "simworld/state/v6"
 // and maps hold exactly the same IDs, so every entity is covered.
 func (s WorldState) Hash() StateHash {
 	const (
-		creatureSize  = 8 + 1 + 4 + 4 + 8 + 8 + 4 + 4 + 8 + 8 + 8 + 8 + 8
+		creatureSize  = 8 + 8 + 1 + 4 + 4 + 8 + 8 + 4 + 4 + 8 + 8 + 8 + 8 + 8
 		plantSize     = 8 + 4 + 4 + 8 + 4 + 4 + 8
 		structureSize = 8 + 1 + 4 + 4 + 8 + 8 + 8 + 8
 	)
@@ -79,6 +79,7 @@ func appendCreatureEncoding(buf []byte, id EntityID, c Creature) []byte {
 	buf = binary.BigEndian.AppendUint64(buf, uint64(c.Stone))
 	buf = binary.BigEndian.AppendUint64(buf, uint64(c.Seeds))
 	buf = binary.BigEndian.AppendUint64(buf, uint64(c.Food))
+	buf = binary.BigEndian.AppendUint64(buf, uint64(c.Tool))
 	return binary.BigEndian.AppendUint64(buf, c.Version)
 }
 

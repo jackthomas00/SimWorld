@@ -153,3 +153,49 @@ func TestFieldsNeedSowing(t *testing.T) {
 		t.Fatalf("%d plants in the field and %d outside", in, out)
 	}
 }
+
+// A tool costs wood and stone, makes harvesting and gathering faster, and wears
+// out.
+func TestToolsSpeedUpWorkAndWearOut(t *testing.T) {
+	w, me, crop, _ := foodWorld(1000, Creature{Wood: 1, Stone: 5})
+	tree := w.AddStructure(Structure{Kind: StructureTree, Position: pos(1, 2), Wood: 10})
+	cp, err := w.Checkpoint()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cp.Rules.Work.ToolWood, cp.Rules.Work.ToolStone, cp.Rules.Work.ToolUses, cp.Rules.Work.ToolFactor = 1, 2, 2, 3
+	cp.Rules.Work.FoodCarry = 1000
+	if w, err = Restore(cp); err != nil {
+		t.Fatal(err)
+	}
+	craft := func() WorkRejection {
+		return stepWith(t, w, TickInputs{Make: []PlayerMake{{1, MakeIntent{ActorID: me}}}}).Make[0].Phase
+	}
+	gather := func(id EntityID) {
+		stepWith(t, w, TickInputs{Gather: []PlayerGather{{1, GatherIntent{ActorID: me, TargetID: id}}}})
+	}
+	if got := craft(); got != WorkAccepted {
+		t.Fatal(got)
+	}
+	if got := craft(); got != WorkRejectedHasTool {
+		t.Fatalf("a second tool: %v", got)
+	}
+	gather(tree)
+	gather(crop)
+	c, _ := w.Creature(me)
+	if c.Wood != 3 || c.Stone != 3 || c.Tool != 0 || w.State().Plants[crop].Energy != 640 {
+		t.Fatalf("after two uses: %+v, plant %d", c, w.State().Plants[crop].Energy)
+	}
+	gather(tree)
+	if c, _ = w.Creature(me); c.Wood != 4 {
+		t.Fatalf("by hand: %d wood", c.Wood)
+	}
+	if got := craft(); got != WorkAccepted {
+		t.Fatal(got)
+	}
+	gather(crop)
+	gather(crop)
+	if got := craft(); got != WorkRejectedNotEnoughStone {
+		t.Fatalf("with 1 stone: %v", got)
+	}
+}

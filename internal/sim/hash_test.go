@@ -67,7 +67,7 @@ func TestStateHashDiffersAcrossSeeds(t *testing.T) {
 // alters simulation results, intended or not. If the change was intended,
 // update the constant and say why in the commit message.
 func TestStateHashGolden(t *testing.T) {
-	const want = "80c0e55af70cd220717777d0531879fdc650b6cad9521cc739afec3a2d7a5911"
+	const want = "bba60544026607be9a55794a14d32e748e5020604575c1c4742a640bf654919e"
 
 	w := hashedWorld(t, 24, 42)
 	for tick := 1; tick <= 200; tick++ {
@@ -145,6 +145,7 @@ func TestStateHashCoversEveryField(t *testing.T) {
 		{"creature wood", func(s *WorldState) { creature(s, func(c *Creature) { c.Wood++ }) }},
 		{"creature stone", func(s *WorldState) { creature(s, func(c *Creature) { c.Stone++ }) }},
 		{"creature seeds", func(s *WorldState) { creature(s, func(c *Creature) { c.Seeds++ }) }},
+		{"creature tool", func(s *WorldState) { creature(s, func(c *Creature) { c.Tool++ }) }},
 		{"creature food", func(s *WorldState) { creature(s, func(c *Creature) { c.Food++ }) }},
 		{"creature version", func(s *WorldState) { creature(s, func(c *Creature) { c.Version++ }) }},
 		{"plant removed", func(s *WorldState) { s.PlantIDs = nil }},

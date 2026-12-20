@@ -127,6 +127,9 @@ func validateCreatures(
 		if creature.Seeds < 0 {
 			return fmt.Errorf("creature %d carries negative seeds %d", id, creature.Seeds)
 		}
+		if creature.Tool < 0 {
+			return fmt.Errorf("creature %d has a tool with negative uses %d", id, creature.Tool)
+		}
 		if creature.Food < 0 {
 			return fmt.Errorf("creature %d carries negative food %d", id, creature.Food)
 		}

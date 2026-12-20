@@ -37,9 +37,9 @@ import (
 // Creature.Seeds. Version 11 added WorldConfig.Water. Version 12
 // changed how random streams are derived, so an older worker would compute
 // other intents. Version 13 added Creature.Stone, Structure.Stone and
-// outcrops, version 14 beds, version 15 hearths, and
-// version 16 food and stores.
-const ProtocolVersion = 16
+// outcrops, version 14 beds, version 15 hearths, version 16
+// food and stores, and version 17 tools.
+const ProtocolVersion = 17
 
 // WorkID identifies one piece of work. A result answers a task only if
 // their IDs are equal.

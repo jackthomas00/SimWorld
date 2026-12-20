@@ -2,7 +2,7 @@
 
 A game about a small living world, written in Go and played in the browser. The aim is villages of NPCs that farm, trade, go hungry and fight over what they need, with you as one person who can change how it goes.
 
-Today it is a multiplayer world of animals, day and night, where people hunt, farm and build homes. The villagers come next: see [docs/game.md](docs/game.md) and the [current plan](docs/villages-plan.md).
+Today it is a multiplayer world of animals, day and night, where people hunt, farm and build homes, with two villages of NPCs that farm and trade with each other. See [docs/game.md](docs/game.md) and the [current plan](docs/villages-plan.md).
 
 It runs on a deterministic simulation engine, which was the project's first goal: atomic ticks, reproducible runs, checkpoints and replay, and work spread over several processes with the same results as one.
 

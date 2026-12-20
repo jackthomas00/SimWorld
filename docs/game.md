@@ -38,7 +38,7 @@ These are the few deep systems. The cap is on their number, not on what players 
 ## What has to be true
 
 - **Things can be lost.** Today population floors bring animals back, trees regrow and the village cannot be touched. If nothing can go wrong, nothing matters. A village must be able to fail, and stay failed until someone does something about it.
-- **A closed home stays safe from animals.** Danger comes from outside and from shortage, not from a wolf in the bedroom. Whether people may break in is decided with step 3.
+- **A closed home stays safe from animals.** Danger comes from outside and from shortage, not from a wolf in the bedroom. Whether people may break in is still open.
 - **You can see why.** A player who finds an empty village should be able to learn what happened to it. Villagers who can say what they are doing and what they lack are worth more than cleverer ones who cannot.
 - **Simple villagers first.** Needs, a job and a few rules. Language models are not planned until the rules have been tried and found dull; if they come, they are for talk and slow decisions, never for each step.
 
@@ -66,13 +66,14 @@ All of this is in and works; details are in the history file.
 - [Day and night](game-history.md#day-and-night), [water](game-history.md#water), meadows, woods and rocky ground.
 - Wood and [stone](game-history.md#stone), walls, [doors](game-history.md#doors), [beds](game-history.md#rooms-and-beds) and hearths.
 - [Planting](game-history.md#planting) and [cooking](game-history.md#cooking). A person needs a small field to live on, so food is already worth something.
-- [A village of ten](villages-plan.md#steps) that feeds itself: farmers, woodcutters and quarriers work, fill a shared store and live off it. Anyone can harvest, put things into the store or take them out, so a player can feed it or starve it.
+- [Two villages of ten](villages-plan.md#steps). Farmers, woodcutters and quarriers work, fill a shared store and live off it. Anyone can harvest, put things into a store or take them out, so a player can feed a village or starve it.
+- [Trade](villages-plan.md#steps): stone makes tools, tools wear out, and one village has the stone while the other has the food. Traders walk between them, and what a stone is worth follows from what is in each store.
 
-Missing for a society: a second village to need and trade with, a use for the wood and stone in store, and a world that survives a restart.
+Missing for a society: shortages that villages react to, people who notice what others do to them, newcomers to replace the dead, and a world that survives a restart.
 
 ## Open decisions
 
-- **Whether people can hurt each other**, and what follows. Needed by step 3.
+- **Whether people can hurt each other**, and what follows.
 - **What death means** for a villager and for a player. Do villages grow by births, by arrivals, or both?
 - **Who owns things.** The prototype gets by with "this store belongs to this village".
 - **What a player works toward:** wealth, standing in a village, a village of their own, or whatever they like. Better answered after watching people play.

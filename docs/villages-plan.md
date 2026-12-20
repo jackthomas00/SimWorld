@@ -1,6 +1,6 @@
 # Plan: two villages
 
-Status: steps 1 and 2 are done: ten villagers feed themselves. Step 3 is next. This is the first step toward [the game](game.md). Every number is a starting value.
+Status: steps 1 to 3 are done: two villages feed themselves and trade, and neither gets by without the other. Who may use a door is still open (under step 3). Step 4 is next. This is the first step toward [the game](game.md). Every number is a starting value.
 
 **The question it answers:** is a society of simple villagers interesting to watch? If it is not, no amount of further features will help, and we should find that out early.
 
@@ -34,7 +34,7 @@ Jobs are **farmer** (plant and harvest), **gatherer** (wood or stone) and **trad
 
 Walking has to be solved here. AI creatures do not plan routes, and villagers must get through doors and around lakes. A shortest-path search over the map should do for 20 of them.
 
-**They must be readable.** Clicking a villager shows their name, their job, what they are doing and why ("going to Northfield to swap 8 stone for food"). Each village shows its stock and how many days it will last.
+**They must be readable.** Clicking a villager shows their name, their job, what they are doing and why ("going to Millfield to swap stone for food"). Each village shows its stock and how many days it will last.
 
 ## Steps
 
@@ -48,8 +48,13 @@ Each leaves something to look at. Stop and rethink as soon as the answer is clea
    - Jobs follow the store: with less than 2 days of food more villagers farm, below 1 day all of them. The rest bring whatever the village has less of, wood or stone.
    - **What it showed:** nothing uses the wood and stone, so once there are 300 of each, gatherers have nothing to do. And farmers still spend about 40% of their waking hours waiting for plants to ripen. Trade (step 3) has to give both a purpose.
    - Hunger has no effect until it kills: villagers work at full speed until the day they starve. Step 4 should change that.
-3. **Two villages that need each other.** The second village, traders, and prices from stock. *Done when* goods flow both ways, and cutting the road hurts both.
-   - **Doors that belong to someone**, once there are stores worth protecting. A door opens by itself for those allowed through and stays shut for others: everyone, the village (the default), or only the owner. There is no open or closed state to forget. It needs a rule for breaking in, because today anyone can take down any door. Who may pass is decided in one place for villagers (`canPass` in `route.go`).
+3. **Two villages that need each other.** The second village, traders, and prices from stock. *Done when* goods flow both ways, and cutting the road hurts both. **Done** (`villagers.go`, `village.go`, and tools in `internal/sim/work.go`). On 6 seeds, ten days each, with and without a road (`TRADE=1 go test ./internal/game -run TestVillagesNeedEachOther -v`): with the road nobody starves, and the stores end with food for 1 to 2.5 days. Millfield buys 430 to 700 stone and Cragend 450 to 530 food. Without it both stores are empty by day 10 on all 6, and people starve on all 6, from 1 to 12 of the 20.
+   - **Millfield** has the whole field and nobody who can break stone. **Cragend** has rocks at hand and 26 plants instead of 40. Used-up outcrops come back anywhere on rock, so it stands where there is most of it: next to a small patch it ran out of stone. The default world is now 96x96, which leaves about 40 steps between them. A world without a place for the second has one village, which starves if it has no rocks within reach.
+   - **Tools** are the steady use for stone. One takes 1 wood and 2 stone, makes harvesting and gathering 4 times as fast and lasts 240 uses. By hand ten people cannot bring in enough to live on. Players make them too (T).
+   - **Prices**: a stone is worth 240 food (3.2 in the client) when both goods are as plentiful as a village wants, up to 9 times that where stone is scarce and food is not, and down to a ninth the other way round. The price at the store you visit counts.
+   - **A trader** goes when the prices differ by a quarter, takes whatever fetches more over there, and stays home if there is no time to be back before dark. Nobody sells their last day of food. A village has one, or two when it is short of food or stone.
+   - **What it showed:** being outside is the one danger. Predators caught 6 of 120 villagers, and a village that loses people this way never gets them back. Cragend soon has all the stone it can use, so its quarriers are often idle. A player can already empty a store or carry goods between villages, but nobody minds or thanks them.
+   - **Still open: doors that belong to someone.** There are stores worth protecting now. A door opens by itself for those allowed through and stays shut for others: everyone, the village (the default), or only the owner. There is no open or closed state to forget. It needs a rule for breaking in, because today anyone can take down any door. Who may pass is decided in one place for villagers (`canPass` in `route.go`).
 4. **Something goes wrong.** Harvests fail now and then. Villagers go hungry, work less, and leave for the other village or die. *Done when* runs from different seeds end differently.
 5. **Watch it, then play it.** Write down what happened in game.md, dull parts included, and decide what comes next from that.
 

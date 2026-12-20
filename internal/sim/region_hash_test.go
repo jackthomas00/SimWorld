@@ -178,7 +178,7 @@ func TestRegionHashesCoverStructFields(t *testing.T) {
 		{RegionInput{}, 6},
 		{Region{}, 2},
 		{Rect{}, 4},
-		{Creature{}, 12},
+		{Creature{}, 13},
 		{Plant{}, 6},
 		{Structure{}, 7},
 		{Intents{}, 3},

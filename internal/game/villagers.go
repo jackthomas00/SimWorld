@@ -15,7 +15,8 @@ import (
 // both.
 //
 // A villager does the first of these that applies: run from danger, go home for
-// the night, eat, bring what they carry to the store, do their job. There is no
+// the night, eat, go on with a trade, bring what they carry to the store, get a
+// tool, do their job. There is no
 // plan beyond the current tick, except for a few things they stick to, such as
 // the plant they are harvesting.
 
@@ -23,7 +24,8 @@ import (
 // and never get there.
 const firstVillager sim.PlayerID = 1 << 32
 
-var villagerNames = []string{"Ada", "Bram", "Cleo", "Dov", "Edda", "Finn", "Gwen", "Hugo", "Iris", "Joss"}
+var villagerNames = []string{"Ada", "Bram", "Cleo", "Dov", "Edda", "Finn", "Gwen", "Hugo", "Iris", "Joss",
+	"Kai", "Lena", "Milo", "Nora", "Otto", "Pia", "Quin", "Rosa", "Sven", "Tilda"}
 
 const (
 	// wary is how near a predator must be before villagers react to it. It is
@@ -42,6 +44,12 @@ const (
 	hungryRipeAt = 4 * EnergyScale
 	// enough is how much wood, and how much stone, a village wants in store.
 	enough = 300
+	// foodWanted is how many days of food, and stoneWanted how much stone, a
+	// village that is doing well has. Prices compare the store with them.
+	foodWanted, stoneWanted = 3, 100
+	// fairPrice is the food a stone is worth where both are as wanted. Six stones
+	// then fetch as much food as a person can carry.
+	fairPrice = 240
 )
 
 // job is what a villager does with their day.
@@ -51,14 +59,20 @@ const (
 	farmer     job = "farmer"
 	woodcutter job = "woodcutter"
 	quarrier   job = "quarrier"
+	trader     job = "trader"
 )
 
 // crew is the villagers of a village and what they know together: what is in the
 // store, and who does what.
 type crew struct {
-	village *village
-	indoors map[sim.Position]bool // cells of the village no animal gets to
-	all     []*villager
+	village  *village
+	indoors  map[sim.Position]bool // cells of any village no animal gets to
+	all      []*villager
+	quarries bool  // whether they know how to break stone
+	other    *crew // whom they trade with, if anyone
+
+	road                    int   // steps to the other store, 0 without a way
+	foodBought, stoneBought int64 // so far, on their own trips and others'
 
 	store  sim.Structure // as of this tick
 	people int           // who are still alive
@@ -77,6 +91,9 @@ type villager struct {
 
 	eating  bool         // a meal goes on until they are full
 	hauling bool         // on the way to the store with what they carry
+	trip    good         // what they are taking to the other village
+	loaded  bool         // whether they have it
+	bought  string       // why they carry what they do, after a swap
 	target  sim.EntityID // the plant they are harvesting, which is left to them
 	gap     sim.Position // the gap they are planting, when sowing
 	sowing  bool
@@ -87,29 +104,38 @@ type villager struct {
 	doing, why string
 }
 
-// newCrew gives each of n villagers a bed of the village. Players without a
-// bed start in the first ones, so villagers get those after the first house: the
-// first of them next door, where a new player sees them. There is no crew in a
-// world without a village, and no more villagers than beds outside that house.
-func newCrew(n int, v *village, rooms *sim.Rooms, seed uint64) *crew {
-	if v == nil || n <= 0 {
+// newCrews gives each village n villagers, and each of those a bed. Players
+// without a bed start in the first ones, so villagers get those after the first
+// house: the first of them next door, where a new player sees them. A village has
+// no more villagers than beds outside that house.
+func newCrews(n int, vs villages, rooms *sim.Rooms, seed uint64) []*crew {
+	if n <= 0 {
 		return nil
 	}
-	cr := &crew{village: v, indoors: map[sim.Position]bool{}}
-	for _, cells := range [][]sim.Position{v.beds, v.floors, v.plot} {
-		for _, p := range cells {
-			cr.indoors[p] = true
+	var crews []*crew
+	indoors, id := map[sim.Position]bool{}, 0
+	for i, v := range vs {
+		for _, cells := range [][]sim.Position{v.beds, v.floors, v.plot} {
+			for _, p := range cells {
+				indoors[p] = true
+			}
 		}
+		cr := &crew{village: v, indoors: indoors, quarries: i > 0 || len(vs) == 1}
+		for k := range min(n, len(v.beds)-2, len(villagerNames)/len(villagePlans)) {
+			bed := v.beds[k+2]
+			cr.all = append(cr.all, &villager{
+				ses: &session{player: firstVillager + sim.PlayerID(id)}, crew: cr,
+				name: villagerNames[id], job: farmer, bed: bed, house: rooms.At(bed),
+				rng: rand.New(rand.NewPCG(seed, uint64(id))),
+			})
+			id++
+		}
+		crews = append(crews, cr)
 	}
-	for i := range min(n, len(v.beds)-2, len(villagerNames)) {
-		bed := v.beds[i+2]
-		cr.all = append(cr.all, &villager{
-			ses: &session{player: firstVillager + sim.PlayerID(i)}, crew: cr,
-			name: villagerNames[i], job: farmer, bed: bed, house: rooms.At(bed),
-			rng: rand.New(rand.NewPCG(seed, uint64(i))),
-		})
+	if len(crews) == 2 {
+		crews[0].other, crews[1].other = crews[1], crews[0]
 	}
-	return cr
+	return crews
 }
 
 // dailyFood is about what one person eats in a day, walking a third of it.
@@ -118,28 +144,65 @@ func dailyFood(r playRules) int64 {
 	return cycle*r.Upkeep + cycle*r.StepCost/3
 }
 
-// plan looks into the store and now and then hands out the jobs by what the
-// village is short of: the less food there is the more farmers, and the others
-// bring whatever there is less of.
-func (cr *crew) plan(g ground) {
-	cr.store, _ = g.structure(cr.village.store)
-	cr.people, cr.days = 0, 0
+// planCrews has every crew look into its store, and then hand out jobs knowing
+// what is in the others. The caller holds s.mu.
+func (s *Server) planCrews(g ground) {
+	for _, cr := range s.crews {
+		cr.look(g)
+	}
+	for _, cr := range s.crews {
+		cr.plan(g)
+	}
+}
+
+func (cr *crew) alive() []*villager {
 	var alive []*villager
 	for _, v := range cr.all {
 		if !v.gone() {
 			alive = append(alive, v)
 		}
 	}
-	if cr.people = len(alive); cr.people == 0 {
-		return
-	}
-	if need := dailyFood(g.rules) * int64(cr.people); need > 0 {
+	return alive
+}
+
+// look takes stock.
+func (cr *crew) look(g ground) {
+	cr.store, _ = g.structure(cr.village.store)
+	cr.people, cr.days = len(cr.alive()), 0
+	if need := dailyFood(g.rules) * int64(max(1, cr.people)); need > 0 {
 		cr.days = float64(cr.store.Food) / float64(need)
 	}
-	if g.view.tick < cr.next {
+}
+
+// price is how much food the village gives or takes for a stone. It follows from
+// what is in the store: the scarcer stone is the more, and the scarcer food is the
+// less. Each counts for at most three times and at least a third of what is fair.
+func (cr *crew) price() int64 {
+	scarce := func(have, want float64) float64 { return min(3, max(1./3, want/max(have, 0.01))) }
+	return int64(fairPrice * scarce(float64(cr.store.Stone), stoneWanted) / scarce(cr.days, foodWanted))
+}
+
+// plan now and then hands out the jobs by what the village is short of: the less
+// food there is the more farmers, up to what the field has work for. Someone trades while there is a road, two when
+// the village is badly off, and the others bring whatever there is less of.
+func (cr *crew) plan(g ground) {
+	alive := cr.alive()
+	if len(alive) == 0 || g.view.tick < cr.next {
 		return
 	}
 	cr.next = g.view.tick + 100
+	traders := 0
+	if cr.other != nil {
+		there := cr.other.village.store
+		_, steps, ok := g.search(sim.Position{X: cr.village.store.X + 1, Y: cr.village.store.Y}, 1<<30, func(p sim.Position) bool { return near(p, there, 1) }, false)
+		if cr.road = 0; ok {
+			cr.road, traders = steps, 1
+			if cr.days < 1.5 || cr.store.Stone < 10 {
+				traders = 2
+			}
+		}
+	}
+	traders = min(traders, len(alive)/3)
 	farmers := (len(alive)*4 + 9) / 10
 	switch {
 	case cr.days < 1:
@@ -147,9 +210,19 @@ func (cr *crew) plan(g ground) {
 	case cr.days < 2:
 		farmers = (len(alive)*7 + 9) / 10
 	}
+	if cr.store.Stone >= g.rules.ToolStone {
+		// With tools a few are enough for the whole field, and the others do more
+		// for the village by bringing something to sell.
+		farmers = min(farmers, len(cr.village.plants)/6+1)
+	}
 	wood, stone := cr.store.Wood, cr.store.Stone
+	if !cr.quarries {
+		stone = enough // so nobody goes for it
+	}
 	for i, v := range alive {
 		switch {
+		case i >= len(alive)-traders:
+			v.job = trader
 		case i < farmers || wood >= enough && stone >= enough:
 			v.job = farmer
 		case wood <= stone:
@@ -172,27 +245,23 @@ func (v *villager) sown(p sim.Position) bool {
 	return slices.ContainsFunc(v.crew.all, func(o *villager) bool { return o != v && !o.gone() && o.sowing && o.gap == p })
 }
 
-// stock is what clients are told about the village. The caller holds s.mu.
-func (s *Server) stock() *villageJSON {
-	if s.village == nil {
-		return nil
-	}
-	st := s.state.Structures[s.storeID()]
-	out := &villageJSON{Food: st.Food, Wood: st.Wood, Stone: st.Stone}
-	for _, v := range s.villagers {
-		if !v.gone() {
-			out.People++
+// stock is what clients are told about the villages. The caller holds s.mu.
+func (s *Server) stock() []villageJSON {
+	var out []villageJSON
+	for i, v := range s.villages {
+		st, _ := s.ground().structure(v.store)
+		j := villageJSON{Food: st.Food, Wood: st.Wood, Stone: st.Stone}
+		if i < len(s.crews) {
+			cr := *s.crews[i] // as of now: the crew itself looks before it decides
+			cr.look(s.ground())
+			j.People, j.Price = cr.people, cr.price()
+			if cr.people > 0 {
+				j.Days = int64(cr.days * 10)
+			}
 		}
-	}
-	if need := dailyFood(s.rules) * int64(out.People); need > 0 {
-		out.Days = st.Food * 10 / need
+		out = append(out, j)
 	}
 	return out
-}
-
-func (s *Server) storeID() sim.EntityID {
-	st, _ := s.ground().structure(s.village.store)
-	return st.ID
 }
 
 // gone reports whether the villager has died. Nobody replaces them.
@@ -234,8 +303,8 @@ func (v *villager) decide(g ground) {
 	target, sowing := v.target, v.sowing
 	v.target, v.sowing = 0, false
 	switch {
-	case t.flee() || t.sleep() || t.eat() || t.haul():
-	case v.job != farmer && t.gather():
+	case t.flee() || t.sleep() || t.eat() || t.trade() || t.haul() || t.equip():
+	case (v.job == woodcutter || v.job == quarrier) && t.gather():
 	default:
 		v.target, v.sowing = target, sowing
 		t.farm()
@@ -325,8 +394,10 @@ func (t *turn) flee() bool {
 	if !t.danger || t.starving || t.crew.indoors[t.here] {
 		return false
 	}
+	if t.walk(forage, func(p sim.Position) bool { return t.crew.indoors[p] }) == lost {
+		return false // too far from any: go on
+	}
 	t.say("running for shelter", "a predator is near")
-	t.walk(forage, func(p sim.Position) bool { return t.crew.indoors[p] })
 	return true
 }
 
@@ -338,7 +409,7 @@ func (t *turn) sleep() bool {
 	}
 	left := int(night.Cycle-night.Length) - int(uint64(t.g.view.tick)%uint64(night.Cycle)) // until dark
 	if !t.dark {
-		if left > dusk+forage {
+		if left > dusk+forage+t.crew.road {
 			return false
 		}
 		_, steps, ok := t.g.route(t.here, int(t.g.view.width+t.g.view.height), func(p sim.Position) bool { return slices.Contains(t.house, p) })
@@ -407,6 +478,9 @@ func (t *turn) eat() bool {
 		t.say("eating", "hungry")
 		return true
 	}
+	if t.loaded && !t.starving {
+		return false // on the road, and their food is at home
+	}
 	if t.crew.store.Food > 0 {
 		at := t.walk(forage, t.beside(t.crew.village.store))
 		if at == arrived {
@@ -431,7 +505,7 @@ func (t *turn) eat() bool {
 func (t *turn) haul() bool {
 	c, r := t.me, t.g.rules
 	if c.Food+c.Wood+c.Stone == 0 {
-		t.hauling = false
+		t.hauling, t.bought = false, ""
 	} else if c.Food >= r.FoodCarry*8/10 || c.Wood >= r.Carry || c.Stone >= r.StoneCarry {
 		t.hauling = true
 	}
@@ -450,7 +524,163 @@ func (t *turn) haul() bool {
 		t.say("filling the store", "brought "+load)
 		return true
 	}
-	return t.tell(at, "carrying "+load+" to the store", "the village needs it")
+	why := "the village needs it"
+	if t.bought != "" {
+		load, why = t.boughtWhat(), t.bought
+	}
+	return t.tell(at, "carrying "+load+" to the store", why)
+}
+
+// good is what villages trade in.
+type good string
+
+const (
+	noGood    good = ""
+	foodGood  good = "food"
+	stoneGood good = "stone"
+)
+
+// boughtWhat names what a trader brings home.
+func (t *turn) boughtWhat() string {
+	if t.me.Stone > 0 {
+		return "stone"
+	}
+	return "food"
+}
+
+// worth returns what is worth taking to the other village: what fetches more
+// there than here, if both can spare it. Nobody sells their last day of food.
+func (t *turn) worth() good {
+	here, there := t.crew.price(), t.crew.other.price()
+	switch {
+	case there*4 > here*5 && t.crew.store.Stone >= t.g.rules.StoneCarry && t.crew.other.days > 1:
+		return stoneGood
+	case here*4 > there*5 && t.crew.days > 1 && t.crew.other.store.Stone >= t.g.rules.StoneCarry:
+		return foodGood
+	}
+	return noGood
+}
+
+// trade is a trip to the other village: take a load from the store, swap it there
+// at that village's price, and carry home what it brought.
+func (t *turn) trade() bool {
+	cr, other, r := t.crew, t.crew.other, t.g.rules
+	if other == nil {
+		t.trip, t.loaded = noGood, false
+		return false
+	}
+	if t.trip == noGood {
+		left := int(r.Night.Cycle-r.Night.Length) - int(uint64(t.g.view.tick)%uint64(max(1, r.Night.Cycle)))
+		if t.job != trader || t.hauling || cr.road == 0 || t.hurt || r.Night.On() && left < 2*cr.road+dusk+forage {
+			return false
+		}
+		if t.me.Food+t.me.Wood+t.me.Stone > 0 {
+			t.hauling = true // empty their hands first
+			return false
+		}
+		if t.trip = t.worth(); t.trip == noGood {
+			return false
+		}
+	}
+	home, there := cr.price(), other.price()
+	why := fmt.Sprintf("a stone is worth %.1f food there and %.1f at home", float64(there)/EnergyScale, float64(home)/EnergyScale)
+	mine, got := t.me.Stone, t.me.Food
+	if t.trip == foodGood {
+		mine, got = got, mine
+	}
+	end := func(bought string) bool {
+		t.trip, t.loaded, t.bought = noGood, false, bought
+		t.hauling = t.me.Food+t.me.Stone > 0
+		return t.haul()
+	}
+	if !t.loaded {
+		if mine > 0 {
+			t.loaded = true
+		} else {
+			if t.worth() != t.trip {
+				return end("")
+			}
+			at := t.walk(forage, t.beside(cr.village.store))
+			if at == arrived {
+				t.ses.store = &storeRequest{Target: cr.store.ID}
+				if t.trip == foodGood {
+					n := min(r.FoodCarry, cr.store.Food)
+					t.ses.store.Food = -n
+					cr.store.Food -= n
+				} else {
+					n := min(r.StoneCarry, cr.store.Stone)
+					t.ses.store.Stone = -n
+					cr.store.Stone -= n
+				}
+				t.say("loading "+string(t.trip), why)
+				return true
+			}
+			return t.tell(at, "fetching "+string(t.trip)+" to sell", why)
+		}
+	}
+	if t.loaded && got > 0 {
+		return end("swapped in " + other.village.name)
+	}
+	if mine == 0 {
+		return end("")
+	}
+	at := t.walk(1<<30, t.beside(other.village.store))
+	if at != arrived {
+		wanted := stoneGood
+		if t.trip == stoneGood {
+			wanted = foodGood
+		}
+		return t.tell(at, fmt.Sprintf("going to %s to swap %s for %s", other.village.name, t.trip, wanted), why)
+	}
+	// As many stones as both sides can pay for and the trader can carry.
+	var stones int64
+	if t.trip == stoneGood {
+		stones = min(mine, min(other.store.Food, r.FoodCarry)/there)
+	} else {
+		stones = min(mine/there, other.store.Stone, r.StoneCarry)
+	}
+	if stones == 0 {
+		return end(other.village.name + " had nothing to swap")
+	}
+	food := stones * there
+	if t.trip == stoneGood {
+		t.ses.store = &storeRequest{Target: other.store.ID, Stone: stones, Food: -food}
+		other.store.Stone, other.store.Food = other.store.Stone+stones, other.store.Food-food
+		cr.foodBought, other.stoneBought = cr.foodBought+food, other.stoneBought+stones
+		t.say("swapping stone for food", fmt.Sprintf("%d stone for %d food", stones, food/EnergyScale))
+	} else {
+		t.ses.store = &storeRequest{Target: other.store.ID, Stone: -stones, Food: food}
+		other.store.Stone, other.store.Food = other.store.Stone-stones, other.store.Food+food
+		cr.stoneBought, other.foodBought = cr.stoneBought+stones, other.foodBought+food
+		t.say("swapping food for stone", fmt.Sprintf("%d food for %d stone", food/EnergyScale, stones))
+	}
+	return true
+}
+
+// equip gets a tool for whoever works without one, as long as the store has what
+// it takes.
+func (t *turn) equip() bool {
+	r, c, st := t.g.rules, t.me, &t.crew.store
+	if r.ToolUses == 0 || c.Tool > 0 || t.job == trader {
+		return false
+	}
+	wood, stone := max(0, r.ToolWood-c.Wood), max(0, r.ToolStone-c.Stone)
+	if wood+stone == 0 {
+		t.ses.craft = true
+		t.say("making a tool", "the old one is worn out")
+		return true
+	}
+	if st.Wood < wood || st.Stone < stone {
+		return false
+	}
+	at := t.walk(1<<30, t.beside(t.crew.village.store))
+	if at == arrived {
+		t.ses.store = &storeRequest{Target: st.ID, Wood: -wood, Stone: -stone}
+		st.Wood, st.Stone = st.Wood-wood, st.Stone-stone
+		t.say("taking wood and stone for a tool", "the old one is worn out")
+		return true
+	}
+	return t.tell(at, "fetching wood and stone for a tool", "the old one is worn out")
 }
 
 // gather brings wood from trees or stone from outcrops. Whoever finds none
@@ -565,7 +795,7 @@ func (t *turn) farm() bool {
 	}
 	t.target = 0
 
-	if t.me.Food > 0 && !t.eating {
+	if t.me.Food > 0 && !t.eating && !t.loaded {
 		t.hauling = true
 	}
 	if t.g.view.tick >= t.until {
