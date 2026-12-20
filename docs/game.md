@@ -66,9 +66,9 @@ All of this is in and works; details are in the history file.
 - [Day and night](game-history.md#day-and-night), [water](game-history.md#water), meadows, woods and rocky ground.
 - Wood and [stone](game-history.md#stone), walls, [doors](game-history.md#doors), [beds](game-history.md#rooms-and-beds) and hearths.
 - [Planting](game-history.md#planting) and [cooking](game-history.md#cooking). A person needs a small field to live on, so food is already worth something.
-- [One village](game-history.md#the-village), with nobody living in it.
+- [One village](game-history.md#the-village), with [one farmer](villages-plan.md#steps) living in it.
 
-Missing for a society: villagers, food that can be carried and stored, a way to hand things over, and a world that survives a restart.
+Missing for a society: more villagers with more to do, food that can be carried and stored, a way to hand things over, and a world that survives a restart.
 
 ## Open decisions
 

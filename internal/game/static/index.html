@@ -61,6 +61,7 @@
   #log li.bad { color: var(--bad); }
   #log li .t { color: var(--muted); font-variant-numeric: tabular-nums; margin-right: 6px; }
   .players span { display: inline-block; margin: 0 6px 4px 0; padding: 1px 6px; border-radius: 10px; font-size: 12px; color: #fff; background: var(--other); }
+  #villagers div { font-size: 13px; margin-bottom: 4px; }
   .players span.me { background: var(--me); }
   main { position: relative; overflow: auto; display: flex; padding: 16px; }
   #grid { margin: auto; flex: none; cursor: crosshair; touch-action: none; image-rendering: pixelated; box-shadow: 0 2px 12px rgba(0,0,0,.15); border-radius: 4px; }
@@ -113,6 +114,11 @@
     <div class="muted" id="builds">&nbsp;</div>
     <div class="muted" id="where" style="margin-top:6px">&nbsp;</div>
     <div class="muted" id="home"></div>
+  </section>
+
+  <section id="villagersNearby" style="display:none">
+    <h2>Villagers nearby</h2>
+    <div id="villagers"></div>
   </section>
 
   <section>
@@ -850,6 +856,12 @@ function pointedPrey() {
   return best;
 }
 
+// The villager under the pointer.
+function pointedVillager() {
+  const at = pointedCell();
+  return at && [...creatures.values()].find((o) => o.name && o.x === at.x && o.y === at.y);
+}
+
 // What pressing would do, as sent to the server. The right button never eats.
 function pressFor(c, right) {
   const at = pointedCell(), prey = !right && pointedPrey();
@@ -916,6 +928,8 @@ grid.addEventListener("pointerdown", (ev) => {
   if (ev.button !== 0 && ev.button !== 2) return;
   ev.preventDefault();
   pointAt(ev);
+  const villager = pointedVillager();
+  if (villager) return note(about(villager));
   const c = myCreature(), press = c && pressFor(c, ev.button === 2);
   if (!press) return;
   const trouble = pressTrouble(c, press);
@@ -1082,7 +1096,7 @@ const CAMERA_MS = 110; // time constant of the camera's easing
 
 function readColors() {
   const s = getComputedStyle(document.documentElement);
-  colors = { me: s.getPropertyValue("--me").trim(), other: s.getPropertyValue("--other").trim() };
+  colors = { me: s.getPropertyValue("--me").trim(), other: s.getPropertyValue("--other").trim(), villager: "#ffd479" };
 }
 matchMedia("(prefers-color-scheme: dark)").addEventListener("change", readColors);
 
@@ -1261,7 +1275,7 @@ function draw(now, dt) {
     const f = facing.get(c.id);
     if (c.controller) {
       // A ring on the ground marks a player; yours in your colour.
-      gctx.strokeStyle = c.id === me.creature ? colors.me : colors.other;
+      gctx.strokeStyle = c.id === me.creature ? colors.me : c.name ? colors.villager : colors.other;
       gctx.lineWidth = Math.max(2, cell / 12);
       gctx.beginPath();
       gctx.ellipse(p.x * cell + cell / 2, p.y * cell + cell * 0.84, cell * 0.44, cell * 0.17, 0, 0, Math.PI * 2);
@@ -1289,7 +1303,12 @@ function draw(now, dt) {
         gctx.drawImage(i < c.health ? SPR.heart : SPR.heartLost, p.x * cell + cell / 2 + (i - rules.health / 2) * s, (p.y + 1) * cell, s, s);
       }
     }
-    if (c.controller && cell >= 12) {
+    if (c.name && cell >= 12) {
+      // A villager's name, and above it what they are doing.
+      const x = p.x * cell + cell / 2, y = (p.y - hop) * cell - 3, px = Math.max(9, Math.round(cell / 2.4));
+      outlined(c.name, x, y, px, colors.villager);
+      outlined(c.doing, x, y - px * 1.15, Math.max(9, px * 0.8), "#fff");
+    } else if (c.controller && cell >= 12) {
       const isMe = c.id === me.creature;
       gctx.fillStyle = isMe ? colors.me : colors.other;
       gctx.font = `600 ${Math.max(9, Math.round(cell / 2.2))}px system-ui, sans-serif`;
@@ -1385,11 +1404,22 @@ function updatePanel() {
     banner(token && es && !$("death").classList.contains("on") ? "Finding you a place in the world…" : "");
   }
   // Only players inside your window are known.
-  const players = [...creatures.values()].filter((x) => x.controller).sort((a, b) => a.controller - b.controller);
+  const people = [...creatures.values()].filter((x) => x.name);
+  $("villagersNearby").style.display = people.length ? "" : "none";
+  $("villagers").replaceChildren(...people.map((x) => {
+    const line = document.createElement("div"), who = document.createElement("b");
+    who.textContent = x.name;
+    line.append(who, about(x).slice(x.name.length));
+    return line;
+  }));
+  const players = [...creatures.values()].filter((x) => x.controller && !x.name).sort((a, b) => a.controller - b.controller);
   $("players").innerHTML = players.length
     ? players.map((x) => `<span class="${x.controller === me.player ? "me" : ""}">P${x.controller}</span>`).join("")
     : '<span class="muted" style="background:none;color:var(--muted);padding:0">nobody in sight</span>';
 }
+
+// What a villager is doing and why, as a sentence.
+const about = (v) => `${v.name}, ${v.job}: ${v.doing}, because ${v.why}.`;
 
 function banner(text) {
   $("banner").textContent = text;

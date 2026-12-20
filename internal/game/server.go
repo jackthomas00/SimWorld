@@ -64,6 +64,10 @@ type Options struct {
 	// FullUpdates sends each player their whole window every tick rather
 	// than what changed in it. It exists to measure what changes save.
 	FullUpdates bool
+	// Villagers is how many people the server plays itself (see villagers.go).
+	// They live in the village, so there are none in a world without one, and
+	// no more than it has beds.
+	Villagers int
 }
 
 // DefaultRespawnTicks is 2 seconds at 5 ticks a second.
@@ -84,6 +88,7 @@ type Server struct {
 	mu         sync.Mutex
 	sessions   map[string]*session // by token
 	nextPlayer sim.PlayerID
+	villagers  []*villager
 	subs       map[*subscriber]struct{}
 	view       *tickView      // the latest tick, which new subscribers start from
 	frameTick  sim.Tick       // the tick view shows
@@ -206,6 +211,7 @@ func New(w *sim.World, opts Options) (*Server, error) {
 	s.frameTick, s.state = state.Tick, state
 	s.view = newTickView(s.rules, w.Config(), state, state.Hash())
 	s.homes.update(w.Config(), state)
+	s.villagers = newVillagers(opts.Villagers, village, s.homes.rooms, w.Config().Seed)
 	return s, nil
 }
 
@@ -275,6 +281,7 @@ func (s *Server) Tick() error {
 
 	state := s.world.State()
 	view := newTickView(s.rules, s.world.Config(), state, rec.Hash)
+	view.describe(state, s.villagers) // only ticks change villagers, so no lock
 	built := time.Now()
 
 	s.mu.Lock()
@@ -321,26 +328,59 @@ func (s *Server) collectInputs() sim.TickInputs {
 		case ses.creature == 0:
 			in.Joins = append(in.Joins, sim.Join{Player: ses.player, At: s.spawnCell(g, ses, given)})
 		default:
-			if ses.move != nil {
-				in.Move = append(in.Move, sim.PlayerMove{Player: ses.player, Intent: sim.MoveIntent{ActorID: ses.creature, To: *ses.move}})
-			}
-			if ses.feed != nil && !(ses.move != nil && g.plant(ses.feed.Target)) {
-				in.Feed = append(in.Feed, sim.PlayerFeed{Player: ses.player, Intent: sim.FeedIntent{ActorID: ses.creature, TargetID: ses.feed.Target, Amount: ses.feed.Amount}})
-			}
-			s.keepVillage(ses)
-			if ses.gather != nil {
-				in.Gather = append(in.Gather, sim.PlayerGather{Player: ses.player, Intent: sim.GatherIntent{ActorID: ses.creature, TargetID: ses.gather.Target}})
-			}
-			if ses.build != nil {
-				in.Build = append(in.Build, sim.PlayerBuild{Player: ses.player, Intent: ses.build.intent(ses.creature)})
-			}
-			if ses.plant != nil {
-				in.Plant = append(in.Plant, sim.PlayerPlant{Player: ses.player, Intent: sim.PlantIntent{ActorID: ses.creature, To: *ses.plant}})
-			}
+			s.addIntents(&in, g, ses)
 		}
-		ses.move, ses.feed, ses.gather, ses.build, ses.plant = nil, nil, nil, nil, nil
+		ses.forget()
+	}
+	for _, v := range s.villagers {
+		switch {
+		case v.gone():
+		case v.ses.creature == 0:
+			in.Joins = append(in.Joins, sim.Join{Player: v.ses.player, At: g.freeCell(v.house, given)})
+		default:
+			v.decide(g)
+			s.addIntents(&in, g, v.ses)
+		}
+		v.ses.forget()
 	}
 	return in
+}
+
+// addIntents adds what a session with a person asked for. The caller holds s.mu.
+func (s *Server) addIntents(in *sim.TickInputs, g ground, ses *session) {
+	if ses.move != nil {
+		in.Move = append(in.Move, sim.PlayerMove{Player: ses.player, Intent: sim.MoveIntent{ActorID: ses.creature, To: *ses.move}})
+	}
+	if ses.feed != nil && !(ses.move != nil && g.plant(ses.feed.Target)) {
+		in.Feed = append(in.Feed, sim.PlayerFeed{Player: ses.player, Intent: sim.FeedIntent{ActorID: ses.creature, TargetID: ses.feed.Target, Amount: ses.feed.Amount}})
+	}
+	s.keepVillage(ses)
+	if ses.gather != nil {
+		in.Gather = append(in.Gather, sim.PlayerGather{Player: ses.player, Intent: sim.GatherIntent{ActorID: ses.creature, TargetID: ses.gather.Target}})
+	}
+	if ses.build != nil {
+		in.Build = append(in.Build, sim.PlayerBuild{Player: ses.player, Intent: ses.build.intent(ses.creature)})
+	}
+	if ses.plant != nil {
+		in.Plant = append(in.Plant, sim.PlayerPlant{Player: ses.player, Intent: sim.PlantIntent{ActorID: ses.creature, To: *ses.plant}})
+	}
+}
+
+// forget clears what was asked for, once a tick has taken it.
+func (ses *session) forget() {
+	ses.move, ses.feed, ses.gather, ses.build, ses.plant = nil, nil, nil, nil, nil
+}
+
+// everyone returns the sessions of players and villagers. The caller holds s.mu.
+func (s *Server) everyone() []*session {
+	all := make([]*session, 0, len(s.sessions)+len(s.villagers))
+	for _, ses := range s.sessions {
+		all = append(all, ses)
+	}
+	for _, v := range s.villagers {
+		all = append(all, v.ses)
+	}
+	return all
 }
 
 // keepVillage drops work that would change the village, before the engine sees
@@ -366,8 +406,9 @@ func (s *Server) keepVillage(ses *session) {
 // deaths, departures, and each player's outcomes. The caller
 // holds s.mu.
 func (s *Server) applyReport(report sim.TickReport, state sim.WorldState) {
-	byPlayer := make(map[sim.PlayerID]*session, len(s.sessions))
-	for _, ses := range s.sessions {
+	everyone := s.everyone()
+	byPlayer := make(map[sim.PlayerID]*session, len(everyone))
+	for _, ses := range everyone {
 		ses.outcomes, ses.refused, ses.bites, ses.died, ses.lived = ses.refused, nil, nil, "", 0
 		byPlayer[ses.player] = ses
 	}
@@ -425,7 +466,7 @@ func (s *Server) applyReport(report sim.TickReport, state sim.WorldState) {
 		}
 	}
 
-	for token, ses := range s.sessions {
+	for _, ses := range everyone {
 		if ses.creature != 0 {
 			if c, ok := state.Creatures[ses.creature]; !ok || !c.IsAlive() || c.Controller != ses.player {
 				ses.creature, ses.hold.pressed = 0, nil
@@ -439,7 +480,7 @@ func (s *Server) applyReport(report sim.TickReport, state sim.WorldState) {
 			}
 		}
 		if ses.leaving && ses.creature == 0 {
-			delete(s.sessions, token)
+			delete(s.sessions, ses.token)
 			for sub := range s.subs {
 				if sub.s == ses {
 					close(sub.ch)
