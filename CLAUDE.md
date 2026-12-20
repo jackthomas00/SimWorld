@@ -1,8 +1,16 @@
 # CLAUDE.md
 
-SimWorld is a deterministic ecosystem simulator in Go (plants, herbivores, predators on a grid). The ecosystem is only the workload. The real goals are atomic ticks, reproducible runs, checkpoints and replay, and eventually a world partitioned across workers that gives the same results as a single process.
+SimWorld is a game about a small living world: villages of NPCs farm, trade, go hungry and fight over what they need, and one to eight players are people in it who can change how it goes. It is written in Go, with a browser client. Read [docs/game.md](docs/game.md) first. The next work is the two-village prototype in [docs/villages-plan.md](docs/villages-plan.md).
 
-There are two tracks: the **engine** (everything above, tracked in the roadmap) and a **game**, an MMO built on the engine to learn real-time multiplayer system design. The game track is planned in [docs/game.md](docs/game.md). G1, the first slice, is built: the engine side (creature controllers, player inputs, an input log with replay), the game server and its browser client. G2, people who gather and build, is in progress; see [docs/g2-plan.md](docs/g2-plan.md). G3, doors, farming, terrain, homes and a beginner village, is in progress: doors, planting, water, stone, beds, the beginner village and cooking are in; keeping the world across restarts is next; see [docs/g3-plan.md](docs/g3-plan.md).
+**The goal is a fun game.** The project began as a deterministic, distributed simulation engine. That work is finished and is what the game runs on, but its guarantees are no longer goals. Don't defend them for their own sake, and don't propose engine or infrastructure work the game has no need for.
+
+## How to work on the game
+
+- **Judge a feature by two questions:** does it make the villages more interesting to watch, or give the player a new way to affect them? If neither, say so before building it.
+- **Smallest playable version first.** Get something on screen, look at it, then decide. Remove what turns out dull.
+- **No spec, replay, hash or distributed-run work for new mechanics.** Ordinary tests of what the mechanic does are enough.
+- **NPCs and players follow the same rules**, through the same inputs.
+- **Simple rules before clever AI.** Villagers must be able to show what they are doing and why.
 
 ## Commands
 
@@ -27,16 +35,15 @@ go run ./cmd/simworld-bots -hz 2,5,10 -bots 10,100 -ticks 100   # load test: in-
 go run ./cmd/simworld -resume game-data/<run>/checkpoint-00000000.json -log game-data/<run>/inputs.jsonl -ticks 0 -trace  # replay a game session
 ```
 
-No external dependencies; standard library only (`go 1.25`). The engine stays that way. The game layer is stdlib-only too for now: it uses server-sent events and POST rather than WebSockets (see [docs/game.md](docs/game.md#open-decisions)).
+Standard library only so far (`go 1.25`); the client gets server-sent events and sends POSTs. Ask before adding a dependency.
 
 ## Where things are
 
-- [docs/roadmap.md](docs/roadmap.md): current milestone and what comes next. Read it first.
-- [docs/tick-semantics.md](docs/tick-semantics.md): **the spec**. Phase order, conflict resolution, RNG algorithm, hash and checkpoint guarantees. Each phase has an "Implementation details" section that must match the code.
-- [docs/control-api.md](docs/control-api.md): HTTP endpoints and the scheduler's concurrency model.
-- [docs/ecosystem-tuning.md](docs/ecosystem-tuning.md): how the default rules were chosen. Tuning is parked.
-- [docs/design.md](docs/design.md): long-range design (distributed protocol, partitioning). This is reference material, not what is built today.
-- [docs/game.md](docs/game.md): the game track. Boundaries with the engine, how player input becomes intents, the first slice (G1), and open decisions.
+- [docs/game.md](docs/game.md): **the direction**. What the game is, the order things come in, and open decisions.
+- [docs/villages-plan.md](docs/villages-plan.md): the current plan.
+- [docs/game-history.md](docs/game-history.md): how the existing mechanics work and the measurements behind their settings. Its goals are out of date.
+- [docs/tick-semantics.md](docs/tick-semantics.md): what a tick does, in detail. Useful to look things up in; it describes the engine as of December 2026.
+- From the engine project, for reference only: [docs/roadmap.md](docs/roadmap.md), [docs/control-api.md](docs/control-api.md), [docs/design.md](docs/design.md), [docs/ecosystem-tuning.md](docs/ecosystem-tuning.md). Finished or superseded game plans: [docs/g2-plan.md](docs/g2-plan.md), [docs/g3-plan.md](docs/g3-plan.md).
 
 Code:
 
@@ -74,44 +81,38 @@ Code:
 
 ## Engine and game
 
-- Game code (`internal/game`, `cmd/simworld-game`) imports engine code, never the reverse. No engine package may import `internal/game`.
-- The determinism rules below apply to the engine unchanged. Game-layer choices (input deadlines, dropped inputs, pacing, what each client is sent) live on top of `Step`, never inside it.
-- An engine change the game needs follows the engine's conventions: spec, roadmap, and the hash, checkpoint and rollback tests.
-- Don't make the engine generic ahead of need. The ecosystem is the game world for now, and code moves out of ecosystem-specific types only when the game needs something they cannot express.
+- Game code (`internal/game`, `cmd/simworld-game`) imports engine code (`internal/sim` and the rest), never the reverse.
+- What physically happens in the world (moving, eating, building, handing things over) belongs in `internal/sim`. Who decides to do it, and why, belongs in `internal/game`, villagers included.
+- Change the engine freely when the game needs it. `internal/distrib`, `internal/scheduler`, `internal/api`, `internal/web` and `cmd/simworld-worker` are not used by the game. Keep them compiling; if that gets in the way, propose removing them.
 
 ## Tick pipeline
 
 `Step` takes the write lock, deep-copies the committed state into a **snapshot** (for intent generation) and a **working** copy (for mutation), then runs: external inputs (`StepWith` only: checked against the snapshot, control changes applied to working), aging, then environment (growth, seeding, sprouting, immigration, tree and outcrop growth), then metabolism and people's healing, then intent generation (reads the snapshot S_t, not the post-environment state; generated intents for controlled creatures are dropped and accepted player intents merged in), then movement, feeding, reproduction, work (people's gathering, building and planting), `removeDead`, `Tick+1`, `validateState`, and finally publishes with a single assignment. Any error leaves the committed state untouched.
 
-## Determinism rules (do not break)
+## What to keep working
 
-- Never let Go map iteration order affect results. Iterate `CreatureIDs` / `PlantIDs`, or sort first (`sortedIDs`). ID-slice order is part of the state and is hashed.
-- No `math/rand` or global randomness in simulation code (tests may use it to shuffle inputs). Use `NewDecisionRandom(seed, tick, actor, kind, ordinal)`. Decision-kind IDs in `random.go` are stable; add new ones, never renumber. Actor `0` is the world itself.
-- Each decision consumes a fixed, documented number of draws, whatever the outcome.
-- Resolvers sort intents explicitly (actor ID, then target or destination) and make every tie-break explicit. Lowest actor ID wins conflicts, except in the work phase, where a draw per actor and tick decides so that no player always wins.
-- Rejected births and seedlings do not consume IDs. ID allocation is fully checked before any mutation.
-- Overflow (energy, IDs, tick) is an error that aborts the tick; it must never wrap.
-- `Step` must not call the public getters, because they take the same lock.
-- Intent generation runs on several goroutines when `WithParallelism` is set. `behavior` must stay read-only after `newBehavior`; any cache or scratch buffer must belong to one `generateFor` call, never to the shared index.
+- **A tick finishes or changes nothing.** `Step` works on a copy, and any error leaves the committed state as it was.
+- **Checkpoints save and load the whole world.** A new state field needs handling in `clone`, `validateState` and the checkpoint JSON. `Load` also checks the state's hash, so add the field in `hash.go` too.
+- **Randomness comes from the seed.** In `internal/sim` use `NewDecisionRandom` with a new decision kind, not `math/rand`, and go over `CreatureIDs` / `PlantIDs` or sorted IDs rather than Go maps. This costs little and makes bugs repeatable. Code in `internal/game` may be looser.
+- **Amounts are conserved.** Wood, stone, seeds and food go somewhere or are lost by a rule; they never appear or vanish by accident. Overflow is an error.
+- **Locks:** `Step` must not call the public getters, because they take the same lock. `behavior` is read by several goroutines when `WithParallelism` is set, so it stays read-only after `newBehavior`.
 
-## Tests that guard determinism
+## Old guarantees, and when their tests fail
 
-- `TestStateHashGolden` (`hash_test.go`) pins one hash. **Any change to simulation results fails it.** Update the golden value only for an intended rule change, and say so in the commit.
-- `TestStateHashCoversEveryField`: a new field on `Creature`/`Plant`/`WorldState` must be added to the encoding in `hash.go`, and the hash domain tag's version must be bumped when the layout changes. New state fields also need to be handled in `clone`, `validateState` and the checkpoint JSON in `internal/checkpoint`.
-- `TestDefaultEcosystemCoexists` pins seeds 1, 2, 3 and 5 coexisting with the default rules.
-- Checkpoint resume tests: save after N ticks, load, run M more; the hashes must equal an uninterrupted N+M run.
-- Replay tests (`replay_test.go`, `internal/inputlog`): a session with players replays from a checkpoint plus its input log to the same hash at every tick, and tampered, missing or repeated records are detected.
-- Rollback tests compare the full committed state, not just the tick.
-- `TestControlCommandsDoNotChangeOutcome` (`internal/scheduler`) and the `internal/api` tests check that worlds driven through the scheduler or HTTP match direct runs hash for hash.
+The suite still checks exact replay, pinned hashes, and parallel and distributed runs that match sequential ones. Leave those tests alone while they pass. When game work breaks one:
+
+- A pinned value, such as `TestStateHashGolden`: update it, and say so in the commit.
+- A test that only guards replay, the input log, or parallel and distributed runs: don't bend the game to satisfy it. Propose dropping the test, or the feature behind it, and do so once the user agrees.
+- A test of rollback, checkpoints, validation or a game rule: treat it as a real bug until shown otherwise.
 
 ## Conventions
 
-- When behavior changes, update `docs/tick-semantics.md` (the spec and the implementation details) in the same change. Update `docs/roadmap.md` when a milestone item lands, and `docs/game.md` when a game-track item lands or an open decision there is made.
-- Rules are validated when their phase runs, so invalid rules make `Step` fail rather than panic. `BehaviorRules.Validate` covers the behavior rules.
+- Update `docs/game.md` when the direction changes or an open decision is made, and the current plan when a step lands. Don't add to the history, roadmap or old plans. If a change makes `docs/tick-semantics.md` wrong, fix the lines that are wrong; new mechanics need no section there.
+- Rules are validated when their phase runs, so invalid rules make `Step` fail rather than panic.
 - Worlds built with `WithIntentGenerator` cannot be checkpointed. Use `WithBehavior` for anything that must be saved.
-- Don't re-tune ecosystem weights (`DefaultRules`, `DefaultBehaviorRules`) unless asked. Milestones 2 (hashing, checkpoints, replay), 3 (control API), 4 (parallel intent generation) and 5 (distributed workers) are done; see the roadmap for what is next.
+- `DefaultRules` and `DefaultBehaviorRules` belong to the engine's experiments. Tune the game in `internal/game/world.go` instead.
 - Commit messages: short imperative subject ("Add checkpoint files with hash-verified load and atomic save"), then at most a short paragraph on what changed and why. Plain text only: git and GitHub's commit view don't render HTML or Markdown, so no `<details>` in commits.
-- Pull request descriptions: one or two sentences saying what the PR does, then everything else (how it works, test and benchmark results, spec and roadmap changes, follow-ups) inside a collapsed block:
+- Pull request descriptions: one or two sentences saying what the PR does, then everything else (how it works, test results, follow-ups) inside a collapsed block:
 
   ```markdown
   Adds checkpoint directories so a crashed coordinator resumes from the newest good checkpoint.

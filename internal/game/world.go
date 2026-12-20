@@ -48,7 +48,7 @@ type WorldSettings struct {
 	// PredatorBirthCost what it pays, in game units. At 0 predators never give
 	// birth, and PredatorFloor is how many there are: a new one wanders in for
 	// each that dies. A slow predator rarely starves, so nothing else keeps
-	// their number down (see docs/game.md).
+	// their number down (see docs/game-history.md).
 	PredatorBirthAt, PredatorBirthCost int64
 	// HerbivoreLifespan and PredatorLifespan are the ticks after which each
 	// dies of old age. People do not age.

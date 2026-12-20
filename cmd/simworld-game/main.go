@@ -1,4 +1,4 @@
-// Command simworld-game runs the G1 game server (see docs/game.md): one world
+// Command simworld-game runs the G1 game server (see docs/game-history.md): one world
 // that players join over HTTP, ticking at a fixed rate, with every tick
 // recorded in an input log next to periodic checkpoints.
 //

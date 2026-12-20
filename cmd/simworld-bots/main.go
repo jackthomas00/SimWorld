@@ -4,7 +4,7 @@
 // With -url it targets a running server (cmd/simworld-game). Without it, it
 // starts a fresh in-process server for each run, which allows sweeping tick
 // rates: every combination of -hz and -bots is one run, and each run ends
-// with a markdown table row for docs/game.md.
+// with a markdown table row for docs/game-history.md.
 //
 //	go run ./cmd/simworld-bots -hz 2,5,10 -bots 10,100 -duration 20s
 //	go run ./cmd/simworld-bots -url http://localhost:8090 -bots 50 -latency 40ms -jitter 20ms

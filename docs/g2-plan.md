@@ -1,6 +1,8 @@
 # G2 plan: a person who builds
 
-Status: steps 1 to 6 are done, and step 7, the playtest, is under way. This is the plan for the next slice in [game.md](game.md#next-slice-a-person-who-builds). Every number here is a starting value to be tuned in playtests.
+**A record of finished work.** The current direction is in [game.md](game.md).
+
+Status: steps 1 to 6 are done, and step 7, the playtest, is under way. This is the plan for the next slice in [game-history.md](game-history.md#next-slice-a-person-who-builds). Every number here is a starting value to be tuned in playtests.
 
 **The goal.** You spawn as a person, take wood from trees, and build walls that block everything. Shelters, pens and traps should all work without any of them being a feature.
 
@@ -71,15 +73,15 @@ One commit each. The game stays playable after every step.
 3. **Structures block.** Done. The corner rule in every phase and in the generator, structures in region inputs, and trees in the game world. Sending structures to players and drawing them moved here from step 6, since trees nobody can see would be invisible walls.
    - *Exit:* sequential, parallel and distributed runs match hash for hash in a world full of trees and walls. A creature enclosed by four walls never leaves and cannot be eaten from outside. The sparse-world tests still pass with trees. Met: `blocking_test.go` covers the rules, the shelter and the generators, and `TestDistributedAmongStructuresMatchesSequential` the workers. Trees now count as taken cells in the sparse-world test, so its limit on those went from 25% to 28%; game.md has the numbers.
 4. **People replace player herbivores.** Done: spawning, removal on leaving, diet, being hunted and being feared, with a person sprite and new client texts. Space already eats a herbivore in reach, since hunting needs it.
-   - *Exit:* a scripted session with joins, hunting, a death, a respawn and a leave replays to the same hash at every tick, including from a mid-session checkpoint. Met: `TestReplayReproducesSession`. [game.md](game.md#people) has what playing a person is like in numbers.
+   - *Exit:* a scripted session with joins, hunting, a death, a respawn and a leave replays to the same hash at every tick, including from a mid-session checkpoint. Met: `TestReplayReproducesSession`. [game-history.md](game-history.md#people) has what playing a person is like in numbers.
 5. **Gather and build.** Done, in the engine only: the work phase, its inputs and the drawn tie-break ([spec](tick-semantics.md#work)). Players cannot send them until step 6.
    - *Exit:* a session that gathers, builds and takes down walls replays the same way. Two people who repeatedly contest a cell each win a fair share. Wood is conserved: every unit that leaves a tree or wall ends up with a person, in a wall, or lost by a documented rule. Met: `TestReplayReproducesBuildingSession` and `TestContestedWorkIsFair`. Wood is lost with people who die or leave, and when someone with full arms takes a wall down.
-   Added before step 6, because nobody can build while one bite kills: people have hearts and grazing takes time. Done; see [Hearts and meals](game.md#hearts-and-meals).
-6. **Server and client.** Done; see [Building](game.md#building).
+   Added before step 6, because nobody can build while one bite kills: people have hearts and grazing takes time. Done; see [Hearts and meals](game-history.md#hearts-and-meals).
+6. **Server and client.** Done; see [Building](game-history.md#building).
    - Click a neighboring tree or wall to take wood, and an empty cell to build. The panel shows your wood.
    - Bots gather and build, so load tests cover the new inputs.
    - *Exit:* two browser tabs each build a shelter and see the other's walls. Bytes per player per tick are measured against step 4's baseline at 1000 bots, 1.9 KB. The earlier 0.96 KB was with most bots sharing a few hundred herbivores; people add to the population, and 1000 of them fill a quarter of a 64x64 world. Met: both shelters stood and each tab saw the other's, and building itself adds nothing measurable (2.8 KB with and without it). Hearts had raised the baseline to 2.8, and sending health only for the hurt brought it to 2.4.
-7. **Playtest and tune**, with the results written up in game.md. The first round is done; see [First playtest](game.md#first-playtest). The slower pace, simpler controls, and [day and night](game.md#day-and-night) that came out of it are in. A second round is next.
+7. **Playtest and tune**, with the results written up in game.md. The first round is done; see [First playtest](game-history.md#first-playtest). The slower pace, simpler controls, and [day and night](game-history.md#day-and-night) that came out of it are in. A second round is next.
 
 ## What the playtest should answer
 

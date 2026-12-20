@@ -128,7 +128,7 @@ Occupancy and resource availability are released at the points defined by the ph
 
 ### External Inputs
 
-**Status: implemented. Specified for game slice G1 ([game.md](game.md)); G2 replaced player-controlled herbivores with people.** The scheduler and the HTTP API do not take inputs yet. That comes with the game server.
+**Status: implemented. Specified for game slice G1 ([game-history.md](game-history.md)); G2 replaced player-controlled herbivores with people.** The scheduler and the HTTP API do not take inputs yet. That comes with the game server.
 
 Implementation details (`internal/sim/inputs.go`, `World.StepWith` in `internal/sim/transition.go`):
 - `StepWith(TickInputs)` runs a tick with inputs and returns a `TickReport`. `Step()` is `StepWith` with no inputs.
@@ -199,7 +199,7 @@ Implementation details: `PersonRules` and the candidate cells are in `internal/s
 - Gather and build intents pass these same checks and no others. They are not merged with generated intents, because only players make them. They go straight to the [work](#work) phase, so generators and distributed workers know nothing of them.
 - These checks decide who may act. Whether an action succeeds is decided by the resolvers, exactly as for generated intents: bounds, reach, energy, conflicts, and the rule that all of an actor's duplicate intents of one kind are rejected. A creature that dies in metabolism after its intent was accepted is rejected by the resolvers, as today.
 - **Movement has an adjacency rule for every actor** (implemented; see [Movement](#movement)). The destination must be within Chebyshev distance 1 of the actor's current cell. This stops a player from moving a creature more than one cell per tick. The generator already moved only to neighbors, and the golden hash did not change when the rule landed.
-- Resolver tie-breaks are unchanged in G1. When two players' creatures contest a cell or a plant, the lower creature ID still wins. G1 accepts this. Work, which players do contest directly, has a [drawn order](#work) instead. A fairer rule for the rest is an open decision for the first mechanic in which players fight each other ([game.md](game.md)).
+- Resolver tie-breaks are unchanged in G1. When two players' creatures contest a cell or a plant, the lower creature ID still wins. G1 accepts this. Work, which players do contest directly, has a [drawn order](#work) instead. A fairer rule for the rest is an open decision for the first mechanic in which players fight each other ([game-history.md](game-history.md)).
 
 #### Intent generation and merge
 

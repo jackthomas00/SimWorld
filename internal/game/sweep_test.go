@@ -85,7 +85,7 @@ func measure(w *sim.World, s WorldSettings) sweepStats {
 // player can move, even inside a herd. Before herbivores spread out, 43% of
 // the cells next to one were taken on average; the bound here is 28% at any
 // sample. It was 25% before trees, which the measure counts too: they add 2 to
-// 3 points. See docs/game.md.
+// 3 points. See docs/game-history.md.
 func TestDefaultWorldIsSparse(t *testing.T) {
 	if testing.Short() {
 		t.Skip("runs four 64x64 worlds for 600 ticks")

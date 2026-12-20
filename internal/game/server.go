@@ -1,4 +1,4 @@
-// Package game is the G1 game server (see docs/game.md): players join over
+// Package game is the G1 game server (see docs/game-history.md): players join over
 // HTTP, each controls one person in a live world, and every tick's state
 // is pushed to them as server-sent events.
 //
