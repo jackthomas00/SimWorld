@@ -32,7 +32,7 @@ func (s structureCells) filled(p Position) bool {
 }
 
 // blocks reports whether p keeps a creature of the given kind out: water and
-// every structure do, except a door, which lets people through.
+// every structure do, except doors and beds, which let people in.
 func (s structureCells) blocks(kind EntityKind, p Position) bool {
 	st, ok := s.kinds[p]
 	return ok && !passes(kind, st) || s.water.at(p)
@@ -46,16 +46,16 @@ func (s structureCells) cornerBlocked(kind EntityKind, a, b Position) bool {
 
 // passes reports whether a creature of the given kind may stand in, step
 // through and reach across a structure of kind st: only people, and only
-// through doors.
+// doors and beds.
 func passes(kind EntityKind, st StructureKind) bool {
-	return st == StructureDoor && kind == KindPerson
+	return (st == StructureDoor || st == StructureBed) && kind == KindPerson
 }
 
 // cornerBlocked is the corner rule: b, diagonally next to a, cannot be
 // reached from it when both cells beside the diagonal are filled. Without it,
 // walls that touch only at a corner would leak. It is false for cells that
 // are not diagonal neighbors. What counts as filled depends on who moves: a
-// door is filled for animals and open for people.
+// door or bed is filled for animals and open for people.
 //
 // Every action that reaches a neighboring cell uses this one function, in the
 // phases and in the intent generator.

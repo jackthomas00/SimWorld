@@ -126,18 +126,18 @@ func TestStructuresBlockBirths(t *testing.T) {
 	}
 }
 
-// Plants and immigrants never land on structures, even when they leave only
-// one free cell.
+// Plants and immigrants never land on structures, even when little is free.
 func TestPlacementAvoidsStructures(t *testing.T) {
-	config := WorldConfig{Width: 4, Height: 4, RegionWidth: 4, RegionHeight: 4, Seed: 3}
+	config := WorldConfig{Width: 20, Height: 20, RegionWidth: 20, RegionHeight: 20, Seed: 3}
 	rules := DefaultRules()
 	rules.Environment.SproutAttempts = 100
-	rules.Immigration.Herbivore = Immigration{Floor: 5, PerTick: 100, Energy: 10}
+	rules.Immigration.Herbivore = Immigration{Floor: 500, PerTick: 100, Energy: 10}
 	w := NewWorld("placement", config, WithRules(rules))
+	// One free cell, and a strip just too big to be a room.
 	open := pos(1, 1)
-	for y := range int32(4) {
-		for x := range int32(4) {
-			if p := pos(x, y); p != open {
+	for y := range int32(20) {
+		for x := range int32(20) {
+			if p := pos(x, y); p != open && y < 14 {
 				w.AddStructure(Structure{Kind: StructureTree, Position: p, Wood: 1})
 			}
 		}
@@ -149,8 +149,20 @@ func TestPlacementAvoidsStructures(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if s := w.State(); len(s.Plants) != 1 || len(s.Creatures) != 1 {
-		t.Fatalf("%d plants and %d creatures, want 1 of each", len(s.Plants), len(s.Creatures))
+	s := w.State()
+	plants := 0
+	for _, p := range s.Plants {
+		if p.Position.Y < 14 {
+			plants++
+		}
+	}
+	if plants != 1 || len(s.Creatures) < 50 {
+		t.Fatalf("%d plants among the trees and %d creatures, want 1 and about 100", plants, len(s.Creatures))
+	}
+	for _, c := range s.Creatures {
+		if c.Position.Y < 14 {
+			t.Fatalf("creature %d appeared among the trees at %v", c.ID, c.Position)
+		}
 	}
 }
 
@@ -255,7 +267,7 @@ func wetWoodedWorld(t testing.TB, size int32, seed uint64, density int, water Wa
 			continue
 		}
 		held[p] = true
-		st := Structure{Kind: StructureKind(1 + n%4), Position: p, Wood: 3}
+		st := Structure{Kind: StructureKind(1 + n%6), Position: p, Wood: 3}
 		if st.Kind == StructureOutcrop {
 			st.Wood, st.Stone = 0, 3
 		}

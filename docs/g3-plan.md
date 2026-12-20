@@ -1,6 +1,6 @@
 # G3 plan: a home worth keeping
 
-Status: steps 1 and 2, doors and planting, are done. Steps 4 and 5, water and stone, are done too, ahead of step 3, a playtest of doors and farming, which is next. This follows [G2](g2-plan.md), whose first playtest found that eating and building walls is all there is, and whose plan named doors and farming as next ([First playtest](game.md#first-playtest)). Every number here is a starting value to be tuned in playtests.
+Status: everything is built but step 7, keeping the world across restarts, which is next. The playtests, steps 3 and 10, are still to be played. This follows [G2](g2-plan.md), whose first playtest found that eating and building walls is all there is, and whose plan named doors and farming as next ([First playtest](game.md#first-playtest)). Every number here is a starting value to be tuned in playtests.
 
 **The goal.** A shelter becomes a home: you walk in and out through a door, grow food beside it, keep animals in a pen that feeds itself if you look after it, and respawn in your own bed. New players start in a small village instead of alone in the open. Terrain gives places a reason to be settled.
 
@@ -74,10 +74,10 @@ Herbivores eat what grows in a pen, and a planted plant that is eaten to nothing
 
 The target for step 9 is that one person lives off a small field, 4 to 6 plants to start with. A sealed farm stays safe, but it has to be a farm.
 
-**Not by slowing plants down.** At half speed one plant still covers one person, and every barren pen dies. The rule has to be about people only: a raw plant gives them less than it gives an animal, and a cooked meal gives more, which is a reason to build a hearth. Two things to settle first:
+**Not by slowing plants down.** At half speed one plant still covers one person, and every barren pen dies. The rule has to be about people only: a raw plant gives them less than it gives an animal, and a cooked meal gives more, which is a reason to build a hearth. Two things had to be settled first, and were in step 9:
 
-- Cooking probably means carrying food, which this slice otherwise leaves out.
-- New players live on wild plants. They must not starve before they have a field, so the village needs a plot that feeds them, or hunting has to be enough.
+- **Cooking does not mean carrying food.** A plant eaten next to a hearth counts as cooked. So the hearth goes into the field, and there is no new item.
+- **New players do not starve before they have a field.** The village plot feeds at least 8 people without anyone replanting it, prey is as filling as before, and scripted players who live in the wild and never plant hardly ever starve.
 
 ### Water in the distributed workers
 
@@ -112,14 +112,14 @@ One commit each. The game stays playable after every step.
    - *Exit:* sequential, parallel and distributed runs match on a map with water. The sparse-world and pace tests still pass. Water covers a stated share of the map and does not cut it into pieces a person cannot cross. Met: `water_test.go`, the generator agreement tests and `TestDistributedAmongStructuresMatchesSequential` run with water. It covers 4% to 15% of the world on average over seeds (about 9%), and all land is one piece.
 5. **Stone.** Done. Rocky ground from the seed, outcrops on it, gathering and carrying stone, and its sprites.
    - *Exit:* sequential, parallel and distributed runs match, and a session that gathers stone replays hash for hash. Stone is conserved, as wood is. Measured over 12 seeds: how far the nearest outcrop is from a meadow, and how often scripted players die on the way there and back. Met: `rock_test.go` covers rock, outcrops, gathering, conservation and replay, and the generator agreement tests and `TestDistributedAmongStructuresMatchesSequential` scatter outcrops too. An outcrop is 15 steps from a meadow in the middle case, and 7% of trips started in the morning end in death, against 24% of trips started at any time. See [Stone](game.md#stone).
-6. **Rooms and beds.** Room detection in the game layer, the bed kind, which costs stone and wood, and joins at your bed.
-   - *Exit:* you die, and the next person starts at your bed while it stands inside a room. Breaking the room open, or the bed, sends you back to a random spawn. Room detection costs a measured amount per tick at 1000 bots.
+6. **Rooms and beds.** Done, ahead of the playtest in step 3. Room detection, the bed kind, which costs stone and wood, and joins at your bed.
+   - *Exit:* you die, and the next person starts at your bed while it stands inside a room. Breaking the room open, or the bed, sends you back to a random spawn. Room detection costs a measured amount per tick at 1000 bots. Met: `TestPlayersWakeUpInTheirBed` covers all of it over HTTP, and `TestWakingUpReplays` replays it. With 1024 players who each have a bed in a room, finding the rooms takes about 6 ms in a tick in which something was built or taken down, and 0.1 ms in any other. Detection ended up in the engine package and not the game layer, because the tick needs it too: immigrants could appear inside a closed home, which broke the rule that home is safe. See [Rooms and beds](game.md#rooms-and-beds).
 7. **Keeping the world.** `cmd/simworld-game` resumes from the newest checkpoint and log, and sessions reconnect to the people they had if they come back in time.
    - *Exit:* kill the server mid-session and start it again: every wall, door, bed and plant is where it was, and the hash matches an uninterrupted run up to the last logged tick.
-8. **The beginner village.** Placed at world creation, the protected zone, and spawning there for players without a bed.
-   - *Exit:* a new player's first night is spent inside the village. No input, from a player or a bot, removes a village structure. Load tests show no change in bytes per player.
-9. **Food worth farming.** Raw plants feed people less, and cooking makes up for it. Settle the two questions [above](#safe-at-home-but-food-is-too-cheap) first.
-   - *Exit:* measured over 12 seeds, a person sealed in with a field of the target size lives for 6 days, and one with a single plant does not. Pens do as well as in step 2, because nothing changes for animals. A new player who plants nothing still survives the first day.
+8. **The beginner village.** Done, ahead of step 7, which it does not need. Placed at world creation, the protected zone, and spawning there for players without a bed.
+   - *Exit:* a new player's first night is spent inside the village. No input, from a player or a bot, removes a village structure. Load tests show no change in bytes per player. Met, but for the load with few bots on a small map: `TestTheFirstNightIsSafe` leaves ten new players standing in each of six worlds, and all live through the first night unhurt. `TestTheVillageIsProtected` covers the zone. 1000 bots on 200x200 get 1.39 KB each per tick with and without a village; 100 bots on 64x64 get about 22% more with one, because half of them start on one screen. Builds inside the village are refused too, which the plan did not say: a wall there could shut new players in or fill the houses they start in. See [The village](game.md#the-village).
+9. **Food worth farming.** Done. Raw plants feed people less, and cooking makes up for it. Settle the two questions [above](#safe-at-home-but-food-is-too-cheap) first.
+   - *Exit:* measured over 12 seeds, a person sealed in with a field of the target size lives for 6 days, and one with a single plant does not. Pens do as well as in step 2, because nothing changes for animals. A new player who plants nothing still survives the first day. Met: sealed in, 5 plants, or 3 with a hearth, keep someone three quarters full for all 6 days on every seed, and one plant does neither (`TestFieldsFeedOnePerson`). Pens live as long as before. A new player lives through the first day without eating at all (`TestTheFirstNightIsSafe`). See [Cooking](game.md#cooking).
 10. **Playtest and tune**, with the results in game.md.
 
 ## What the playtest should answer

@@ -17,10 +17,17 @@ func TestValidateStateRejectsInvalidStructures(t *testing.T) {
 		want   string
 	}{
 		{"valid", func(*WorldState, *Structure) {}, ""},
-		{"unknown kind", func(_ *WorldState, st *Structure) { st.Kind = 5 }, "unknown kind"},
+		{"unknown kind", func(_ *WorldState, st *Structure) { st.Kind = 7 }, "unknown kind"},
 		{"outcrop", func(_ *WorldState, st *Structure) { st.Kind, st.Wood, st.Stone = StructureOutcrop, 0, 5 }, ""},
 		{"outcrop without stone", func(_ *WorldState, st *Structure) { st.Kind, st.Wood = StructureOutcrop, 0 }, "must hold stone"},
 		{"outcrop with wood", func(_ *WorldState, st *Structure) { st.Kind, st.Stone = StructureOutcrop, 5 }, "must hold stone"},
+		{"bed", func(_ *WorldState, st *Structure) { st.Kind, st.Stone = StructureBed, 5 }, ""},
+		{"bed without its wood", func(_ *WorldState, st *Structure) { st.Kind, st.Wood, st.Stone = StructureBed, 0, 5 }, ""},
+		{"hearth", func(_ *WorldState, st *Structure) { st.Kind, st.Stone = StructureHearth, 5 }, ""},
+		{"empty hearth", func(_ *WorldState, st *Structure) { st.Kind, st.Wood = StructureHearth, 0 }, "must hold wood or stone"},
+		{"empty bed", func(_ *WorldState, st *Structure) { st.Kind, st.Wood = StructureBed, 0 }, "must hold wood or stone"},
+		{"bed with negative stone", func(_ *WorldState, st *Structure) { st.Kind, st.Stone = StructureBed, -1 }, "must hold wood or stone"},
+		{"bed on an animal", func(_ *WorldState, st *Structure) { st.Kind, st.Position = StructureBed, pos(1, 0) }, "living creature 3 is inside structure 10"},
 		{"tree with stone", func(_ *WorldState, st *Structure) { st.Stone = 5 }, "must hold wood"},
 		{"negative stone carried", func(s *WorldState, _ *Structure) { c := s.Creatures[1]; c.Stone = -1; s.Creatures[1] = c }, "negative stone"},
 		{"no wood", func(_ *WorldState, st *Structure) { st.Wood = 0 }, "must hold wood"},

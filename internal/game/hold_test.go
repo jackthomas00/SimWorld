@@ -449,3 +449,57 @@ func TestStoneAndWoodHaveTheirOwnRoom(t *testing.T) {
 		}
 	}
 }
+
+// A plant too small to feed anyone raw is left to grow, and beside a hearth it
+// is food already. The hearth itself stands in the way and takes both wood and
+// stone.
+func TestEatingBesideAHearth(t *testing.T) {
+	me, plant, next := at(5, 5), at(4, 5), at(6, 5)
+	raw := groundWith(nil, nil, map[sim.Position]int64{plant: 8})
+	cooked := groundWith(nil, map[sim.Position]sim.StructureKind{next: sim.StructureHearth}, map[sim.Position]int64{plant: 8})
+	raw.rules.RawShare, raw.rules.CookedShare = 12, 25
+	cooked.rules.RawShare, cooked.rules.CookedShare = 12, 25
+	raw.rules.Bite, cooked.rules.Bite = 225, 225
+	if f := raw.food(me, 0); f != nil {
+		t.Errorf("eats %+v raw, for nothing", f)
+	}
+	if f := cooked.food(me, 0); f == nil {
+		t.Error("does not eat beside the hearth")
+	}
+	if !cooked.blocked(next) {
+		t.Error("walks through a hearth")
+	}
+	press := pressRequest{Kind: pressHearth, X: next.X, Y: next.Y}
+	if _, build := raw.work(me, sim.Creature{Wood: 4, Stone: 6}, press); build == nil || build.intent(1).Kind != sim.StructureHearth {
+		t.Errorf("pressing for a hearth: %+v", build)
+	}
+	if _, build := raw.work(me, sim.Creature{Wood: 4, Stone: 5}, press); build != nil {
+		t.Error("built a hearth for too little stone")
+	}
+}
+
+// A bed takes both wood and stone, people walk onto it, and the use key leaves
+// it alone.
+func TestPressingForABed(t *testing.T) {
+	me, next := at(5, 5), at(6, 5)
+	press := pressRequest{Kind: pressBed, X: next.X, Y: next.Y}
+	for _, tt := range []struct {
+		wood, stone int64
+		want        bool
+	}{{4, 8, true}, {3, 8, false}, {4, 7, false}} {
+		gather, build := groundWith(nil, nil, nil).work(me, sim.Creature{Wood: tt.wood, Stone: tt.stone}, press)
+		if gather != nil || (build != nil) != tt.want || build != nil && build.intent(1).Kind != sim.StructureBed {
+			t.Errorf("with %d wood and %d stone: %v, %v", tt.wood, tt.stone, gather, build)
+		}
+	}
+	g := groundWith(nil, map[sim.Position]sim.StructureKind{next: sim.StructureBed}, nil)
+	if _, build := g.work(me, sim.Creature{Wood: 9, Stone: 9}, press); build != nil {
+		t.Error("built a bed on a bed")
+	}
+	if to, ok := g.step(me, 1, 0); !ok || to != next {
+		t.Errorf("walking onto a bed: %v, %v", to, ok)
+	}
+	if f := g.material(me, sim.Creature{}); f != nil {
+		t.Error("the use key takes a bed apart")
+	}
+}

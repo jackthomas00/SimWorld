@@ -31,7 +31,7 @@ type holdRequest struct {
 }
 
 // pressRequest asks to eat something, to take wood from what stands in a cell,
-// to build a wall or a door there, or to plant a seed. The client says which when the button goes down,
+// to build something there, or to plant a seed. The client says which when the button goes down,
 // and it stays that way: a server that judged by what is in the cell would
 // build a wall where a felled tree stood, and take down each wall it had just
 // built. Food is named by ID instead of by cell, because prey moves.
@@ -46,6 +46,8 @@ const (
 	pressGather = "gather"
 	pressBuild  = "build" // a wall
 	pressDoor   = "door"
+	pressBed    = "bed"
+	pressHearth = "hearth"
 	pressPlant  = "plant"
 	pressEat    = "eat"
 )
@@ -53,13 +55,13 @@ const (
 func (h holdRequest) validate() error {
 	if p := h.Press; p != nil {
 		switch p.Kind {
-		case pressGather, pressBuild, pressDoor, pressPlant:
+		case pressGather, pressBuild, pressDoor, pressBed, pressHearth, pressPlant:
 		case pressEat:
 			if p.Target == 0 {
 				return errors.New("hold: eating needs a target")
 			}
 		default:
-			return errors.New("hold: press kind must be gather, build, door, plant or eat")
+			return errors.New("hold: press kind must be gather, build, door, bed, hearth, plant or eat")
 		}
 	}
 	if h.DX < -1 || h.DX > 1 || h.DY < -1 || h.DY > 1 {
@@ -120,6 +122,8 @@ type ground struct {
 	view  *tickView
 	state sim.WorldState
 	rules playRules
+	// village is nil in a world without one.
+	village *village
 }
 
 func (g ground) in(p sim.Position) []viewEntity {
@@ -143,14 +147,18 @@ func (g ground) has(p sim.Position, kind viewKind) bool {
 // and walk around, as opposed to what they build.
 func (g ground) natural(p sim.Position) bool {
 	st, ok := g.structure(p)
-	return ok && (st.Kind == sim.StructureTree || st.Kind == sim.StructureOutcrop)
+	return ok && natural(st.Kind)
+}
+
+func natural(kind sim.StructureKind) bool {
+	return kind == sim.StructureTree || kind == sim.StructureOutcrop
 }
 
 // blocked reports whether p keeps a person out: water does, and any structure
-// but a door.
+// but a door or a bed.
 func (g ground) blocked(p sim.Position) bool {
 	st, ok := g.structure(p)
-	return ok && st.Kind != sim.StructureDoor || g.view.water(p)
+	return ok && st.Kind != sim.StructureDoor && st.Kind != sim.StructureBed || g.view.water(p)
 }
 
 // cornerClosed is the engine's corner rule, for a person.
@@ -228,8 +236,27 @@ func (g ground) reaches(a, b sim.Position) bool {
 	return false
 }
 
+// cooks reports whether a person at p eats plants cooked: the engine's rule
+// (hearthBeside in internal/sim/feeding.go).
+func (g ground) cooks(p sim.Position) bool {
+	for dy := int32(-1); dy <= 1; dy++ {
+		for dx := int32(-1); dx <= 1; dx++ {
+			q := sim.Position{X: p.X + dx, Y: p.Y + dy}
+			if st, ok := g.structure(q); ok && st.Kind == sim.StructureHearth && !g.cornerClosed(p, q) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// gain is what a person at p gets from a bite of a plant.
+func (g ground) gain(p sim.Position, bite int64) int64 {
+	return sim.FeedingRules{RawShare: g.rules.RawShare, CookedShare: g.rules.CookedShare}.PlantGain(bite, g.cooks(p))
+}
+
 // meal is a person at p eating target: a herbivore they can strike, or a bite
-// of a plant next to them. It is nil when they cannot.
+// of a plant next to them. A plant too small to feed them is left to grow. It is nil when they cannot.
 func (g ground) meal(p sim.Position, target sim.EntityID) *feedRequest {
 	if c, ok := g.state.Creatures[target]; ok {
 		if c.Kind == sim.KindHerbivore && g.reaches(p, c.Position) {
@@ -238,7 +265,7 @@ func (g ground) meal(p sim.Position, target sim.EntityID) *feedRequest {
 		return nil
 	}
 	plant, ok := g.state.Plants[target]
-	if n := min(plant.Energy, g.rules.Bite); ok && n > 0 && near(p, plant.Position, 1) && !g.cornerClosed(p, plant.Position) {
+	if n := min(plant.Energy, g.rules.Bite); ok && near(p, plant.Position, 1) && !g.cornerClosed(p, plant.Position) && g.gain(p, n) > 0 {
 		return &feedRequest{Target: target, Amount: n}
 	}
 	return nil
@@ -306,7 +333,7 @@ func (g ground) structure(p sim.Position) (sim.Structure, bool) {
 }
 
 // work turns a press on a cell into a gather or a build for person c, who will
-// stand at p. Walls and doors come down with full arms; trees and outcrops need
+// stand at p. What people built comes down with full arms; trees and outcrops need
 // room for what they give. It returns neither when there is
 // nothing to do there, or not any more: a press goes on after the tree is
 // gone and the wall stands. The client says why when the button goes down.
@@ -320,6 +347,8 @@ func (g ground) work(p sim.Position, c sim.Creature, w pressRequest) (*gatherReq
 		return nil, nil
 	}
 	switch {
+	case w.Kind == pressGather && g.village.owns(to), w.Kind != pressGather && g.village.covers(to):
+		return nil, nil // keepVillage would refuse it; the client has said so
 	case w.Kind == pressGather && filled && st.Kind == sim.StructureTree && c.Wood >= g.rules.Carry,
 		w.Kind == pressGather && filled && st.Kind == sim.StructureOutcrop && c.Stone >= g.rules.StoneCarry:
 		return nil, nil
@@ -329,6 +358,10 @@ func (g ground) work(p sim.Position, c sim.Creature, w pressRequest) (*gatherReq
 		return nil, &buildRequest{X: to.X, Y: to.Y}
 	case w.Kind == pressDoor && !filled && g.rules.DoorWood > 0 && c.Wood >= g.rules.DoorWood:
 		return nil, &buildRequest{X: to.X, Y: to.Y, Door: true}
+	case w.Kind == pressBed && !filled && g.rules.BedWood+g.rules.BedStone > 0 && c.Wood >= g.rules.BedWood && c.Stone >= g.rules.BedStone:
+		return nil, &buildRequest{X: to.X, Y: to.Y, Bed: true}
+	case w.Kind == pressHearth && !filled && g.rules.HearthWood+g.rules.HearthStone > 0 && c.Wood >= g.rules.HearthWood && c.Stone >= g.rules.HearthStone:
+		return nil, &buildRequest{X: to.X, Y: to.Y, Hearth: true}
 	}
 	return nil, nil
 }

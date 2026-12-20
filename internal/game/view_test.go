@@ -108,7 +108,7 @@ func decodeViewEvent(t *testing.T, event []byte) viewEventJSON {
 var testPlayRules = newPlayRules(sim.DefaultRules(), sim.DefaultBehaviorRules())
 
 func TestPlayRulesFollowTheWorld(t *testing.T) {
-	want := playRules{Bite: 3, Upkeep: 1, StepCost: 1, Full: 40, Strike: 1, Carry: 10, WallWood: 2, DoorWood: 3, StoneCarry: 10, SeedCarry: 5, Health: 1, Sense: sim.DefaultBehaviorRules().SenseRadius, Weak: 5, Stages: [2]int64{10, 17}, sated: 30}
+	want := playRules{Bite: 3, Upkeep: 1, StepCost: 1, Full: 40, Strike: 1, Carry: 10, WallWood: 2, DoorWood: 3, StoneCarry: 10, BedWood: 4, BedStone: 8, HearthWood: 4, HearthStone: 6, RawShare: 100, CookedShare: 100, PlantGrowth: 1, SeedCarry: 5, Health: 1, Sense: sim.DefaultBehaviorRules().SenseRadius, Weak: 5, Stages: [2]int64{10, 17}, sated: 30}
 	if testPlayRules != want {
 		t.Fatalf("default rules: %+v, want %+v", testPlayRules, want)
 	}
@@ -131,7 +131,7 @@ func TestPlayRulesFollowTheWorld(t *testing.T) {
 	s := DefaultWorldSettings()
 	want = playRules{
 		Bite: s.PersonBite, Upkeep: s.PersonUpkeep, StepCost: s.StepCost, Full: s.PersonFull,
-		Night: s.Night, Strike: s.PersonStrike, Carry: s.Work.Carry, WallWood: s.Work.WallWood, DoorWood: s.Work.DoorWood, SeedCarry: s.Work.SeedCarry, TreeWood: s.TreeWood, StoneCarry: s.Work.StoneCarry, OutcropStone: s.OutcropStone,
+		Night: s.Night, Strike: s.PersonStrike, Carry: s.Work.Carry, WallWood: s.Work.WallWood, DoorWood: s.Work.DoorWood, BedWood: s.Work.BedWood, BedStone: s.Work.BedStone, HearthWood: s.Work.HearthWood, HearthStone: s.Work.HearthStone, RawShare: s.RawShare, CookedShare: s.CookedShare, PlantGrowth: s.PlantGrowth, SeedCarry: s.Work.SeedCarry, TreeWood: s.TreeWood, StoneCarry: s.Work.StoneCarry, OutcropStone: s.OutcropStone,
 		Health: s.PersonHealth, HealAt: s.HealAt, Sense: 3,
 		Weak: s.HerbivoreNewborn, Stages: [2]int64{10 * EnergyScale, 17 * EnergyScale},
 	}

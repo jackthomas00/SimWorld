@@ -75,6 +75,7 @@ type Server struct {
 	opts    Options
 	rules   playRules   // never changes
 	terrain terrainJSON // never changes
+	village *village    // never changes; nil in a world without one
 	log     *inputlog.Writer
 
 	closeOnce sync.Once
@@ -87,6 +88,7 @@ type Server struct {
 	view       *tickView      // the latest tick, which new subscribers start from
 	frameTick  sim.Tick       // the tick view shows
 	state      sim.WorldState // the same tick, for turning held keys into moves; read-only
+	homes      homes          // the rooms of state
 	stats      Stats
 
 	// Updated by stream goroutines as they encode and send events.
@@ -113,12 +115,14 @@ type session struct {
 	plant  *sim.Position
 	hold   holding
 
+	bed     sim.EntityID // the bed this player built last, zero without one
 	grazing sim.EntityID // the plant eaten last, which the eat key sticks to
 	born    sim.Tick     // when the person appeared
 	rejoin  sim.Tick     // after a death, the first tick to join again in
 
 	// What happened to this player in the last tick.
 	outcomes []outcomeJSON
+	refused  []outcomeJSON // inputs that never reached the engine, for the next outcomes
 	bites    []biteJSON
 	died     string
 	lived    sim.Tick // with died, how long the person lasted
@@ -167,6 +171,13 @@ func New(w *sim.World, opts Options) (*Server, error) {
 	if err != nil {
 		return nil, fmt.Errorf("game: %w", err)
 	}
+	village, err := villageOf(cp.Config, cp.Rules.Environment.Fertility, cp.State)
+	if err != nil {
+		return nil, fmt.Errorf("game: %w", err)
+	}
+	if village != nil {
+		terrain.Village = &village.zone
+	}
 	log, err := inputlog.Create(filepath.Join(opts.Dir, LogFile), w.ID())
 	if err != nil {
 		return nil, fmt.Errorf("game: %w", err)
@@ -186,6 +197,7 @@ func New(w *sim.World, opts Options) (*Server, error) {
 		opts:     opts,
 		rules:    newPlayRules(cp.Rules, behavior),
 		terrain:  terrain,
+		village:  village,
 		log:      log,
 		sessions: map[string]*session{},
 		subs:     map[*subscriber]struct{}{},
@@ -193,6 +205,7 @@ func New(w *sim.World, opts Options) (*Server, error) {
 	state := w.State()
 	s.frameTick, s.state = state.Tick, state
 	s.view = newTickView(s.rules, w.Config(), state, state.Hash())
+	s.homes.update(w.Config(), state)
 	return s, nil
 }
 
@@ -268,8 +281,9 @@ func (s *Server) Tick() error {
 	defer s.mu.Unlock()
 	s.applyReport(report, state)
 	s.view, s.frameTick, s.state = view, tick, state
+	s.homes.update(s.world.Config(), state)
 	for sub := range s.subs {
-		if !sub.send(push{view, sub.s.creature, youEvent(sub.s, tick)}) {
+		if !sub.send(push{view, sub.s.creature, s.youEvent(sub.s)}) {
 			s.stats.DroppedEvents++
 		}
 	}
@@ -287,7 +301,8 @@ func (s *Server) Tick() error {
 // Idle sessions leave. The caller holds s.mu.
 func (s *Server) collectInputs() sim.TickInputs {
 	var in sim.TickInputs
-	g := ground{view: s.view, state: s.state, rules: s.rules}
+	g := ground{view: s.view, state: s.state, rules: s.rules, village: s.village}
+	given := map[sim.Position]bool{} // cells joins of this tick already name
 	for _, ses := range s.sessions {
 		if ses.streams == 0 {
 			ses.hold.letGo()
@@ -304,7 +319,7 @@ func (s *Server) collectInputs() sim.TickInputs {
 		case ses.creature == 0 && s.frameTick < ses.rejoin:
 			// Just died: still reading why.
 		case ses.creature == 0:
-			in.Joins = append(in.Joins, sim.Join{Player: ses.player})
+			in.Joins = append(in.Joins, sim.Join{Player: ses.player, At: s.spawnCell(g, ses, given)})
 		default:
 			if ses.move != nil {
 				in.Move = append(in.Move, sim.PlayerMove{Player: ses.player, Intent: sim.MoveIntent{ActorID: ses.creature, To: *ses.move}})
@@ -312,6 +327,7 @@ func (s *Server) collectInputs() sim.TickInputs {
 			if ses.feed != nil && !(ses.move != nil && g.plant(ses.feed.Target)) {
 				in.Feed = append(in.Feed, sim.PlayerFeed{Player: ses.player, Intent: sim.FeedIntent{ActorID: ses.creature, TargetID: ses.feed.Target, Amount: ses.feed.Amount}})
 			}
+			s.keepVillage(ses)
 			if ses.gather != nil {
 				in.Gather = append(in.Gather, sim.PlayerGather{Player: ses.player, Intent: sim.GatherIntent{ActorID: ses.creature, TargetID: ses.gather.Target}})
 			}
@@ -327,13 +343,32 @@ func (s *Server) collectInputs() sim.TickInputs {
 	return in
 }
 
+// keepVillage drops work that would change the village, before the engine sees
+// it. The caller holds s.mu.
+func (s *Server) keepVillage(ses *session) {
+	refuse := func(input, why string, target sim.EntityID) {
+		ses.refused = append(ses.refused, outcomeJSON{Input: input, Result: why, Target: target})
+	}
+	if ses.gather != nil {
+		st, ok := s.state.Structures[ses.gather.Target]
+		if ok && !natural(st.Kind) && s.village.owns(st.Position) {
+			refuse("gather", refusedVillageGather, st.ID)
+			ses.gather = nil
+		}
+	}
+	if ses.build != nil && s.village.covers(sim.Position{X: ses.build.X, Y: ses.build.Y}) {
+		refuse("build", refusedVillageBuild, 0)
+		ses.build = nil
+	}
+}
+
 // applyReport updates sessions from a committed tick: new and removed people,
 // deaths, departures, and each player's outcomes. The caller
 // holds s.mu.
 func (s *Server) applyReport(report sim.TickReport, state sim.WorldState) {
 	byPlayer := make(map[sim.PlayerID]*session, len(s.sessions))
 	for _, ses := range s.sessions {
-		ses.outcomes, ses.bites, ses.died, ses.lived = nil, nil, "", 0
+		ses.outcomes, ses.refused, ses.bites, ses.died, ses.lived = ses.refused, nil, nil, "", 0
 		byPlayer[ses.player] = ses
 	}
 	note := func(player sim.PlayerID, kind, result string, happened bool) {
@@ -372,10 +407,14 @@ func (s *Server) applyReport(report sim.TickReport, state sim.WorldState) {
 		if ses := byPlayer[o.Input.Player]; ses != nil {
 			last := &ses.outcomes[len(ses.outcomes)-1]
 			last.Target, last.Gained = o.Input.Intent.TargetID, o.Gained
+			last.Stone = o.Gained > 0 && s.state.Structures[last.Target].Wood == 0
 		}
 	}
 	for _, o := range report.Build {
 		note(o.Input.Player, "build", o.Reason(), o.Succeeded())
+		if ses := byPlayer[o.Input.Player]; ses != nil && o.Succeeded() && o.Input.Intent.Kind == sim.StructureBed {
+			ses.bed = bedAt(state, o.Input.Intent.To)
+		}
 	}
 	for _, o := range report.Plant {
 		note(o.Input.Player, "plant", o.Reason(), o.Succeeded())
@@ -479,9 +518,10 @@ func worldJSON(config sim.WorldConfig, state sim.WorldState, hash sim.StateHash)
 	return data, nil
 }
 
-// youEvent encodes the per-player part of a tick's push.
-func youEvent(ses *session, tick sim.Tick) []byte {
-	data, _ := json.Marshal(youJSON{Tick: tick, Player: ses.player, Creature: ses.creature, Outcomes: ses.outcomes, Bites: ses.bites, Died: ses.died, Lived: ses.lived})
+// youEvent encodes the per-player part of the latest tick's push. The caller
+// holds s.mu.
+func (s *Server) youEvent(ses *session) []byte {
+	data, _ := json.Marshal(youJSON{Tick: s.frameTick, Player: ses.player, Creature: ses.creature, Outcomes: ses.outcomes, Bites: ses.bites, Died: ses.died, Lived: ses.lived, Bed: s.bedOf(ses)})
 	return sseEvent("you", data)
 }
 

@@ -100,6 +100,6 @@ func DefaultRules() Rules {
 			Predator:  BirthRules{EnergyCost: 50, OffspringEnergy: 25, OffspringHealth: 1},
 		},
 		People: PersonRules{Energy: 30, Health: 1, Bite: 3, Full: 40, SpawnClearance: 5},
-		Work:   WorkRules{Gather: 1, Carry: 10, WallWood: 2, DoorWood: 3, StoneCarry: 10, SeedCarry: 5, SeedBite: 3, SeedlingEnergy: 1},
+		Work:   WorkRules{Gather: 1, Carry: 10, WallWood: 2, DoorWood: 3, StoneCarry: 10, BedWood: 4, BedStone: 8, HearthWood: 4, HearthStone: 6, SeedCarry: 5, SeedBite: 3, SeedlingEnergy: 1},
 	}
 }

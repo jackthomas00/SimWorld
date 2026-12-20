@@ -86,6 +86,22 @@ type FeedingRules struct {
 	// neighboring cells, and 2, the most allowed, one cell farther where
 	// nothing solid is in between. Plants are always eaten from next to them.
 	PersonStrike int32
+	// RawShare is the percentage of a plant bite's energy that a person gets,
+	// and CookedShare the same next to a hearth. The rest is lost. Both must be
+	// between 0 and 100, and 0 means all of it. Animals always get all.
+	RawShare, CookedShare int64
+}
+
+// PlantGain is what a person gets from a bite of a plant, rounded down.
+func (r FeedingRules) PlantGain(bite int64, cooked bool) int64 {
+	share := r.RawShare
+	if cooked {
+		share = r.CookedShare
+	}
+	if share == 0 {
+		return bite
+	}
+	return bite/100*share + bite%100*share/100
 }
 
 func (r FeedingRules) validate() error {
@@ -97,6 +113,11 @@ func (r FeedingRules) validate() error {
 	}
 	if r.PersonStrike < 0 || r.PersonStrike > 2 {
 		return fmt.Errorf("a person's strike must reach between 0 and 2 cells: %d", r.PersonStrike)
+	}
+	for _, share := range []int64{r.RawShare, r.CookedShare} {
+		if share < 0 || share > 100 {
+			return fmt.Errorf("what people get of a plant must be between 0 and 100 percent: %d", share)
+		}
 	}
 	return nil
 }
@@ -166,7 +187,7 @@ func resolveFeeding(
 		if o.Result != FeedAccepted {
 			continue
 		}
-		gained, err := applyFeedIntent(state, o.Intent, rules)
+		gained, err := applyFeedIntent(state, structures, o.Intent, rules)
 		if err != nil {
 			return FeedingResult{}, err
 		}
@@ -260,21 +281,24 @@ func hunts(kind, prey EntityKind) bool {
 
 // applyFeedIntent applies an intent that validateFeedIntent accepted and
 // returns the energy the actor gained.
-func applyFeedIntent(state *WorldState, intent FeedIntent, rules FeedingRules) (int64, error) {
+func applyFeedIntent(state *WorldState, structures structureCells, intent FeedIntent, rules FeedingRules) (int64, error) {
 	actor := state.Creatures[intent.ActorID]
 
 	var gained int64
 	if plant, isPlant := state.Plants[intent.TargetID]; isPlant {
 		gained = intent.Amount
+		if actor.Kind == KindPerson {
+			gained = rules.PlantGain(intent.Amount, structures.hearthBeside(actor.Position))
+		}
 		if err := checkEnergyHeadroom(actor, gained, rules.EnergyCost); err != nil {
 			return 0, err
 		}
-		taken, err := plant.Consume(gained)
+		taken, err := plant.Consume(intent.Amount)
 		if err != nil {
 			return 0, fmt.Errorf("consume plant %d: %w", intent.TargetID, err)
 		}
-		if taken != gained {
-			return 0, fmt.Errorf("plant %d yielded %d energy, want %d", intent.TargetID, taken, gained)
+		if taken != intent.Amount {
+			return 0, fmt.Errorf("plant %d yielded %d energy, want %d", intent.TargetID, taken, intent.Amount)
 		}
 		state.Plants[intent.TargetID] = plant
 	} else if prey := state.Creatures[intent.TargetID]; prey.Kind == KindPerson && prey.Health > 1 {
@@ -303,6 +327,17 @@ func applyFeedIntent(state *WorldState, intent FeedIntent, rules FeedingRules) (
 	}
 	state.Creatures[intent.ActorID] = actor
 	return gained, nil
+}
+
+// hearthBeside reports whether a person at p can reach a hearth.
+func (s structureCells) hearthBeside(p Position) bool {
+	for _, o := range neighborOffsets {
+		q := Position{X: p.X + o[0], Y: p.Y + o[1]}
+		if s.kinds[q] == StructureHearth && !s.cornerBlocked(KindPerson, p, q) {
+			return true
+		}
+	}
+	return false
 }
 
 // checkEnergyHeadroom rejects a meal that would overflow the actor's energy.

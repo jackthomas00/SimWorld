@@ -143,10 +143,12 @@ func TestSurvival(t *testing.T) {
 	const size, ticks, each = 64, 6000, 4
 	noNight := DefaultWorldSettings()
 	noNight.Night = sim.NightRules{}
+	richFood := DefaultWorldSettings() // as before step 9 of docs/g3-plan.md
+	richFood.PersonBite, richFood.RawShare, richFood.CookedShare = EnergyScale, 100, 100
 	settings := []struct {
 		name string
 		s    WorldSettings
-	}{{"default", DefaultWorldSettings()}, {"no nights", noNight}}
+	}{{"default", DefaultWorldSettings()}, {"no nights", noNight}, {"rich food", richFood}}
 	players := []player{
 		{name: "stands still"},
 		{name: "eats, ignores predators", eats: true},
@@ -270,10 +272,10 @@ func TestSurvival(t *testing.T) {
 			wg.Wait()
 			lived, deaths, eaten, atNight, prey, predators, herbivores, samples, dark := sums[0], sums[1], sums[2], sums[3], sums[4], sums[5], sums[6], sums[7], sums[8]
 			light := lived - dark
-			fmt.Printf("%-36s %-10s lives %5.0f ticks, eaten %4.2f times a day and %4.2f a night (of 1200 and 300 ticks), %4.1f strikes at prey per 1000 ticks, %3d predators, %3d herbivores\n",
+			fmt.Printf("%-36s %-10s lives %5.0f ticks, eaten %4.2f times a day and %4.2f a night (of 1200 and 300 ticks), starved %4.2f times in 1500, %4.1f strikes at prey per 1000 ticks, %3d predators, %3d herbivores\n",
 				p.name, set.name, float64(lived)/float64(max(deaths, 1)),
 				1200*float64(eaten-atNight)/float64(max(light, 1)), 300*float64(atNight)/float64(max(dark, 1)),
-				1000*float64(prey)/float64(lived), predators/samples, herbivores/samples)
+				1500*float64(deaths-eaten)/float64(lived), 1000*float64(prey)/float64(lived), predators/samples, herbivores/samples)
 		}
 	}
 }

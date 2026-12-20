@@ -66,7 +66,7 @@ func slaughter(w *sim.World, keep int) (*sim.World, int, error) {
 
 // TestFarms is a tuning tool, not a test: with FARM=1 it prints how long
 // penned herbivores live off what is planted for them, and how long someone
-// sealed in with a farm does. Nothing else is in these worlds: that walls keep
+// sealed in with a field of each size does. Nothing else is in these worlds: that walls keep
 // predators out is tested in internal/sim.
 //
 //	FARM=1 go test ./internal/game -run TestFarms -v
@@ -185,69 +185,260 @@ func TestFarms(t *testing.T) {
 	}
 
 	for _, meadow := range []bool{false, true} {
-		for _, cells := range []int32{2, 3} {
-			for _, carried := range []int64{0, 1, 10} {
-				for _, growth := range []int64{growth, growth / 2} {
-					if meadow && growth != DefaultWorldSettings().PlantGrowth {
-						continue
-					}
-					row(func() string {
-						var mu sync.Mutex
-						var lived, survived int
-						var energy int64
-						each(func(seed uint64) {
-							w, inside := farmWorld(t, seed, meadow, growth, cells, 1)
-							cp, err := w.Checkpoint()
-							if err != nil {
-								t.Error(err)
-								return
-							}
-							rules := newPlayRules(cp.Rules, *cp.Behavior)
-							me := w.AddCreature(sim.Creature{
-								Kind: sim.KindPerson, Controller: 1, Position: inside[0], Seeds: carried,
-								Energy: cp.Rules.People.Energy, Health: cp.Rules.People.Health,
-							})
-							ses := &session{player: 1, creature: me}
-							ticks := 0
-							var last int64
-							for ; ticks < farmDays*day; ticks++ {
-								state := w.State()
-								c, ok := state.Creatures[me]
-								if !ok {
-									break
-								}
-								last = c.Energy
-								g := ground{view: newTickView(rules, w.Config(), state, sim.StateHash{}), state: state, rules: rules}
-								ses.hold.now = holdRequest{Use: c.Energy < rules.Full*3/4, Press: &pressRequest{Kind: pressPlant, X: inside[1].X, Y: inside[1].Y}}
-								ses.move, ses.feed, ses.gather, ses.build, ses.plant = nil, nil, nil, nil, nil
-								g.act(ses)
-								var in sim.TickInputs
-								if ses.feed != nil {
-									in.Feed = []sim.PlayerFeed{{Player: 1, Intent: sim.FeedIntent{ActorID: me, TargetID: ses.feed.Target, Amount: ses.feed.Amount}}}
-								}
-								if ses.plant != nil {
-									in.Plant = []sim.PlayerPlant{{Player: 1, Intent: sim.PlantIntent{ActorID: me, To: *ses.plant}}}
-								}
-								if _, err := w.StepWith(in); err != nil {
-									t.Error(err)
-									return
-								}
-							}
-							mu.Lock()
-							defer mu.Unlock()
-							lived += ticks
-							if ticks == farmDays*day {
-								survived++
-								energy += last
-							}
-						})
-						return fmt.Sprintf("sealed in %d cells on %s ground with %2d seeds, growth %d: %2d of %d live through %d days, at %3.0f%% full; average %5.0f ticks\n",
-							cells, soil[meadow], carried, growth, survived, seeds, farmDays,
-							100*float64(energy)/float64(max(1, survived))/float64(DefaultWorldSettings().PersonFull), float64(lived)/seeds)
+		for _, hearth := range []bool{false, true} {
+			for plants := 0; plants <= 7; plants++ {
+				row(func() string {
+					var mu sync.Mutex
+					var lived, survived int
+					var energy int64
+					each(func(seed uint64) {
+						ticks, last := liveOffField(t, seed, DefaultWorldSettings(), meadow, hearth, plants, farmDays*day)
+						mu.Lock()
+						defer mu.Unlock()
+						lived += ticks
+						if ticks == farmDays*day {
+							survived++
+							energy += last
+						}
 					})
-				}
+					return fmt.Sprintf("sealed in on %s ground with %d plants, hearth %-5v: %2d of %d live through %d days, at %3.0f%% full; average %5.0f ticks\n",
+						soil[meadow], plants, hearth, survived, seeds, farmDays,
+						100*float64(energy)/float64(max(1, survived))/float64(DefaultWorldSettings().PersonFull), float64(lived)/seeds)
+				})
 			}
 		}
 	}
 	rows.Wait()
+}
+
+// liveOffField seals a person in on one cell with a field around it, of up to 7
+// plants that start as seedlings, and returns how many of the ticks they live
+// and the energy they have left. They eat when they are less than three quarters
+// full and plant a seed wherever a plant is gone. The other cells around them
+// are walls.
+func liveOffField(t *testing.T, seed uint64, s WorldSettings, meadow, hearth bool, plants, ticks int) (int, int64) {
+	w, inside := farmWorld(t, seed, meadow, s.PlantGrowth, 3, 3)
+	cp, err := w.Checkpoint()
+	if err != nil {
+		t.Error(err)
+		return 0, 0
+	}
+	cp.Rules.Feeding.RawShare, cp.Rules.Feeding.CookedShare, cp.Rules.People.Bite = s.RawShare, s.CookedShare, s.PersonBite
+	if w, err = sim.Restore(cp); err != nil {
+		t.Error(err)
+		return 0, 0
+	}
+	middle := inside[4]
+	var field []sim.Position
+	for _, p := range inside {
+		switch {
+		case p == middle:
+		case len(field) < plants:
+			field = append(field, p)
+			w.AddPlant(sim.Plant{Position: p, Energy: s.Work.SeedlingEnergy, Health: 1})
+		case hearth:
+			hearth = false
+			w.AddStructure(sim.Structure{Kind: sim.StructureHearth, Position: p, Wood: s.Work.HearthWood, Stone: s.Work.HearthStone})
+		default:
+			w.AddStructure(sim.Structure{Kind: sim.StructureWall, Position: p, Wood: s.Work.WallWood})
+		}
+	}
+	rules := newPlayRules(cp.Rules, *cp.Behavior)
+	me := w.AddCreature(sim.Creature{
+		Kind: sim.KindPerson, Controller: 1, Position: middle, Energy: cp.Rules.People.Energy, Health: cp.Rules.People.Health,
+	})
+	ses := &session{player: 1, creature: me}
+	var last int64
+	for tick := range ticks {
+		state := w.State()
+		c, ok := state.Creatures[me]
+		if !ok {
+			return tick, 0
+		}
+		last = c.Energy
+		g := ground{view: newTickView(rules, w.Config(), state, sim.StateHash{}), state: state, rules: rules}
+		ses.hold.now = holdRequest{Use: c.Energy < rules.Full*3/4}
+		for _, p := range field {
+			if !g.has(p, viewPlant) {
+				ses.hold.now.Press = &pressRequest{Kind: pressPlant, X: p.X, Y: p.Y}
+				break
+			}
+		}
+		ses.move, ses.feed, ses.gather, ses.build, ses.plant = nil, nil, nil, nil, nil
+		g.act(ses)
+		var in sim.TickInputs
+		if ses.feed != nil {
+			in.Feed = []sim.PlayerFeed{{Player: 1, Intent: sim.FeedIntent{ActorID: me, TargetID: ses.feed.Target, Amount: ses.feed.Amount}}}
+		}
+		if ses.plant != nil {
+			in.Plant = []sim.PlayerPlant{{Player: 1, Intent: sim.PlantIntent{ActorID: me, To: *ses.plant}}}
+		}
+		if _, err := w.StepWith(in); err != nil {
+			t.Error(err)
+			return tick, 0
+		}
+	}
+	return ticks, last
+}
+
+// TestFieldCandidates is a tuning tool, not a test: with FIELD=1 it prints how
+// many days someone lives off fields of each size for several settings.
+//
+//	FIELD=1 go test ./internal/game -run TestFieldCandidates -v
+func TestFieldCandidates(t *testing.T) {
+	if os.Getenv("FIELD") == "" {
+		t.Skip("set FIELD=1")
+	}
+	defer debug.SetGCPercent(debug.SetGCPercent(800))
+	const seeds = 4 // nothing in a sealed barren field is random but the IDs
+	s := DefaultWorldSettings()
+	day := int(s.Night.Cycle)
+	slots := make(chan struct{}, max(1, runtime.GOMAXPROCS(0)-2))
+	for _, bite := range []int64{EnergyScale, 3 * EnergyScale} {
+		for _, share := range []int64{10, 12, 15, 25, 30} {
+			s := s
+			s.PersonBite, s.RawShare, s.CookedShare = bite, share, share
+			var days [8]float64
+			var wg sync.WaitGroup
+			var mu sync.Mutex
+			for plants := range days {
+				for seed := uint64(1); seed <= seeds; seed++ {
+					wg.Add(1)
+					go func() {
+						defer wg.Done()
+						slots <- struct{}{}
+						defer func() { <-slots }()
+						ticks, _ := liveOffField(t, seed, s, false, false, plants, farmDays*day)
+						mu.Lock()
+						defer mu.Unlock()
+						days[plants] += float64(ticks) / float64(day) / seeds
+					}()
+				}
+			}
+			wg.Wait()
+			fmt.Printf("bite %3d, %2d%%: days lived with 0 to 7 plants %.1f\n", bite, share, days)
+		}
+	}
+}
+
+// TestFieldsFeedOnePerson pins what a field is worth (docs/g3-plan.md, step 9):
+// sealed in with 5 plants, or with 3 and a hearth, someone lives on and stays
+// well fed. With a single plant they starve, hearth or not.
+func TestFieldsFeedOnePerson(t *testing.T) {
+	seeds := uint64(12)
+	if testing.Short() {
+		seeds = 1
+	}
+	s := DefaultWorldSettings()
+	all := farmDays * int(s.Night.Cycle)
+	for seed := uint64(1); seed <= seeds; seed++ {
+		for _, tt := range []struct {
+			plants int
+			hearth bool
+			lives  bool
+		}{{5, false, true}, {3, true, true}, {1, false, false}, {1, true, false}} {
+			t.Run(fmt.Sprintf("seed %d, %d plants, hearth %v", seed, tt.plants, tt.hearth), func(t *testing.T) {
+				t.Parallel()
+				ticks, energy := liveOffField(t, seed, s, false, tt.hearth, tt.plants, all)
+				if lives := ticks == all; lives != tt.lives || lives && energy < s.PersonFull/2 {
+					t.Errorf("lived %d of %d ticks, with %d energy left", ticks, all, energy)
+				}
+			})
+		}
+	}
+}
+
+// TestVillagePlot is a tuning tool, not a test: with PLOT=1 it prints how well
+// people live who stand in the village's plot for 3 days and eat from it, with
+// and without planting again what they ate up.
+//
+//	PLOT=1 go test ./internal/game -run TestVillagePlot -v
+func TestVillagePlot(t *testing.T) {
+	if os.Getenv("PLOT") == "" {
+		t.Skip("set PLOT=1")
+	}
+	const seeds, days = 6, 3
+	s := DefaultWorldSettings()
+	slots := make(chan struct{}, max(1, runtime.GOMAXPROCS(0)-2))
+	for _, people := range []int{2, 4, 8} {
+		for _, plants := range []bool{false, true} {
+			var wg sync.WaitGroup
+			var mu sync.Mutex
+			var alive [days]int
+			var full float64
+			for seed := uint64(1); seed <= seeds; seed++ {
+				wg.Add(1)
+				go func() {
+					defer wg.Done()
+					slots <- struct{}{}
+					defer func() { <-slots }()
+					w, v := villageWorld(t, seed)
+					cp, err := w.Checkpoint()
+					if err != nil {
+						t.Error(err)
+						return
+					}
+					rules := newPlayRules(cp.Rules, *cp.Behavior)
+					var all []*session
+					for i := range people {
+						// Two rows across the plot, the ones by the hearth first.
+						p := at(v.zone.X+6+[]int32{-1, 1, -4, 4}[i%4], v.zone.Y+6+2*int32(i/4))
+						if i/4 == 0 {
+							p.Y++
+						}
+						all = append(all, &session{player: sim.PlayerID(i + 1), creature: w.AddCreature(sim.Creature{
+							Kind: sim.KindPerson, Controller: sim.PlayerID(i + 1), Position: p, Energy: s.PersonEnergy, Health: s.PersonHealth,
+						})})
+					}
+					var left [days]int
+					var sum float64
+					for tick := range days * int(s.Night.Cycle) {
+						state := w.State()
+						g := ground{view: newTickView(rules, w.Config(), state, sim.StateHash{}), state: state, rules: rules, village: v}
+						var in sim.TickInputs
+						for _, ses := range all {
+							c, ok := state.Creatures[ses.creature]
+							if !ok {
+								continue
+							}
+							if (tick+1)%int(s.Night.Cycle) == 0 {
+								left[tick/int(s.Night.Cycle)]++
+							}
+							if tick == days*int(s.Night.Cycle)-1 {
+								sum += float64(c.Energy) / float64(s.PersonFull)
+							}
+							ses.hold.now = holdRequest{Use: c.Energy < s.PersonFull*3/4}
+							for _, p := range v.plants {
+								if plants && near(p, c.Position, 1) && g.planting(c.Position, c.Seeds, pressRequest{X: p.X, Y: p.Y}) != nil {
+									ses.hold.now.Press = &pressRequest{Kind: pressPlant, X: p.X, Y: p.Y}
+									break
+								}
+							}
+							ses.move, ses.feed, ses.gather, ses.build, ses.plant = nil, nil, nil, nil, nil
+							g.act(ses)
+							if ses.feed != nil {
+								in.Feed = append(in.Feed, sim.PlayerFeed{Player: ses.player, Intent: sim.FeedIntent{ActorID: c.ID, TargetID: ses.feed.Target, Amount: ses.feed.Amount}})
+							}
+							if ses.plant != nil {
+								in.Plant = append(in.Plant, sim.PlayerPlant{Player: ses.player, Intent: sim.PlantIntent{ActorID: c.ID, To: *ses.plant}})
+							}
+						}
+						if _, err := w.StepWith(in); err != nil {
+							t.Error(err)
+							return
+						}
+					}
+					mu.Lock()
+					defer mu.Unlock()
+					for d := range left {
+						alive[d] += left[d]
+					}
+					full += sum
+				}()
+			}
+			wg.Wait()
+			fmt.Printf("%d people in the plot, planting %-5v: alive after each day %2d of %d, %3.0f%% full at the end\n",
+				people, plants, alive, people*seeds, 100*full/float64(max(1, alive[days-1])))
+		}
+	}
 }

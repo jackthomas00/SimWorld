@@ -74,7 +74,7 @@ type WorldSettings struct {
 	Outcrops     int
 	OutcropStone int64
 	// Work is how fast people gather wood and stone, how much they carry and
-	// what a wall and a door cost, and what seeds bring.
+	// what each thing they build costs, and what seeds bring.
 	Work sim.WorkRules
 	// AlarmRadius is how near another herbivore must be for its fright of a
 	// predator to spread. Zero disables it.
@@ -97,11 +97,16 @@ type WorldSettings struct {
 	PersonFleeRadius int32
 	// PersonStrike is how far a person can reach a herbivore, 1 or 2 cells.
 	PersonStrike int32
+	// Village builds the beginner village, where there is room for it.
+	Village bool
 	// PersonHealth is how many bites kill a person, and BiteEvery how many
 	// ticks a predator takes between two. A wounded person heals one every
 	// HealEvery ticks while they have at least HealAt energy.
 	PersonHealth, BiteEvery, HealEvery int32
 	HealAt                             int64
+	// RawShare is the percentage of a plant's energy that feeds a person who
+	// eats it, and CookedShare the same next to a hearth.
+	RawShare, CookedShare int64
 }
 
 // DefaultWorldSettings are the settings cmd/simworld-game serves.
@@ -159,14 +164,16 @@ func DefaultWorldSettings() WorldSettings {
 		// close a shelter. A door costs a wall and a half, so three walls and
 		// a door take 9: still one tree.
 		Work: sim.WorkRules{Gather: 1, Carry: 10, WallWood: 2, DoorWood: 3, StoneCarry: 10,
-			// A whole bite gives a seed, so a meal from half full to full fills
-			// your pockets twice. A seedling is a third of a bite: it has to
-			// grow before it feeds anyone.
+			// Most of what you can carry from one trip to the rocks.
+			BedWood: 4, BedStone: 8, HearthWood: 4, HearthStone: 6,
+			// Nearly every bite gives a seed, so one meal fills your pockets. A
+			// seedling holds less than a seed takes: it has to grow before it
+			// gives one back.
 			SeedCarry: 10, SeedBite: EnergyScale, SeedlingEnergy: EnergyScale / 3},
 		// A person lives as a herbivore does, and can hunt as well as graze.
-		// Going from half full to full takes 20 bites, 4 seconds in which you
-		// stand still.
-		PersonEnergy: 30 * EnergyScale, PersonUpkeep: 1, PersonBite: EnergyScale, PersonFull: 40 * EnergyScale,
+		// Going from half full to full takes 56 bites of raw plants, 11 seconds
+		// in which you stand still, or 27 beside a hearth.
+		PersonEnergy: 30 * EnergyScale, PersonUpkeep: 1, PersonBite: 3 * EnergyScale, PersonFull: 40 * EnergyScale,
 		// Predators see 3 cells, so one 6 away is neither a surprise nor
 		// already hunting you.
 		SpawnClearance: 6,
@@ -175,10 +182,13 @@ func DefaultWorldSettings() WorldSettings {
 		// A hunter who reacts 2 ticks late catches a herbivore in 5 ticks on
 		// average and 12 in the slowest tenth. If prey ran only at 2 cells, it
 		// would be 3 and 6, and with a reach of 1 it is 13 and 30.
-		PersonFleeRadius: 3, PersonStrike: 2,
+		PersonFleeRadius: 3, PersonStrike: 2, Village: true,
 		// A lone predator needs 8 ticks from its first bite to its third, 1.6
 		// seconds at 5 ticks a second. Healing one takes 10 seconds.
 		PersonHealth: 3, BiteEvery: 4, HealEvery: 50, HealAt: 20 * EnergyScale,
+		// Someone sitting at home lives off 4 or 5 plants, or 2 or 3 with a
+		// hearth among them. At 100 one plant fed two people.
+		RawShare: 12, CookedShare: 25,
 	}
 }
 
@@ -208,6 +218,7 @@ func NewWorld(seed uint64, size int32, s WorldSettings) (*sim.World, error) {
 		Bite: s.PersonBite, Full: s.PersonFull, SpawnClearance: s.SpawnClearance,
 	}
 	rules.Feeding.PersonBiteEvery, rules.Feeding.PersonStrike = s.BiteEvery, s.PersonStrike
+	rules.Feeding.RawShare, rules.Feeding.CookedShare = s.RawShare, s.CookedShare
 	rules.Work = s.Work
 	rules.Movement.EnergyCost = s.StepCost
 	rules.Reproduction.Herbivore.EnergyCost = s.HerbivoreBirthCost
@@ -241,7 +252,11 @@ func NewWorld(seed uint64, size int32, s WorldSettings) (*sim.World, error) {
 	behavior.HerbivoreEscapeSteps = s.EscapeSteps
 	behavior.Stroll = s.Stroll
 	behavior.Night = s.Night
-	return sim.NewPopulatedWorld(fmt.Sprintf("game-seed-%d", seed), config, initial, sim.WithRules(rules), sim.WithBehavior(behavior))
+	w, err := sim.NewPopulatedWorld(fmt.Sprintf("game-seed-%d", seed), config, initial, sim.WithRules(rules), sim.WithBehavior(behavior))
+	if err != nil || !s.Village {
+		return w, err
+	}
+	return buildVillage(w, s)
 }
 
 // scaleEnergy converts every amount of energy in the engine's default rules

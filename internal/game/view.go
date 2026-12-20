@@ -66,6 +66,17 @@ type playRules struct {
 	// take, and OutcropStone what a new outcrop holds.
 	StoneCarry   int64 `json:"stoneCarry"`
 	OutcropStone int64 `json:"outcropStone"`
+	// BedWood and BedStone are what a bed costs, both 0 when there are none.
+	BedWood  int64 `json:"bedWood"`
+	BedStone int64 `json:"bedStone"`
+	// HearthWood and HearthStone are the same for a hearth. RawShare is the
+	// percentage of a bite of a plant that feeds a person, rounded down, and
+	// CookedShare the same next to a hearth.
+	HearthWood  int64 `json:"hearthWood"`
+	HearthStone int64 `json:"hearthStone"`
+	RawShare    int64 `json:"rawShare"`
+	CookedShare int64 `json:"cookedShare"`
+	PlantGrowth int64 `json:"plantGrowth"` // the energy a plant gains in a tick
 	// SeedCarry is the most seeds a person holds, 0 when there is no planting.
 	SeedCarry int64 `json:"seedCarry"`
 	// Night is when predators sense you from farther away, and hunt you even
@@ -100,11 +111,24 @@ func newPlayRules(rules sim.Rules, behavior sim.BehaviorRules) playRules {
 	if work.Gather == 0 {
 		work = sim.WorkRules{}
 	}
+	share := func(percent int64) int64 { // 0 is the engine's way to say all
+		if percent == 0 {
+			return 100
+		}
+		return percent
+	}
 	return playRules{
 		Strike:       max(1, rules.Feeding.PersonStrike),
 		Carry:        work.Carry,
 		WallWood:     work.WallWood,
 		DoorWood:     work.DoorWood,
+		BedWood:      work.BedWood,
+		BedStone:     work.BedStone,
+		HearthWood:   work.HearthWood,
+		HearthStone:  work.HearthStone,
+		RawShare:     share(rules.Feeding.RawShare),
+		CookedShare:  share(rules.Feeding.CookedShare),
+		PlantGrowth:  rules.Environment.PlantGrowth,
 		SeedCarry:    work.SeedCarry,
 		TreeWood:     rules.Trees.Wood,
 		StoneCarry:   work.StoneCarry,
@@ -135,6 +159,9 @@ type terrainJSON struct {
 	// Rock is the same for rocky ground, where nothing grows by itself and
 	// outcrops stand.
 	Rock []byte `json:"rock,omitempty"`
+	// Village is where the beginner village is. Inside it nobody builds, and
+	// nobody takes apart what stands there, except trees and outcrops.
+	Village *zoneJSON `json:"village,omitempty"`
 }
 
 func newTerrain(config sim.WorldConfig, ground sim.FertilityRules) (terrainJSON, error) {

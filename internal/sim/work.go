@@ -21,11 +21,13 @@ type GatherIntent struct {
 	TargetID EntityID `json:"target"`
 }
 
-// BuildIntent asks the actor to build a wall or a door on a cell next to them.
+// BuildIntent asks the actor to build a wall, door, bed or hearth on a cell
+// next to them.
 type BuildIntent struct {
 	ActorID EntityID `json:"actor"`
 	To      Position `json:"to"`
-	// Kind is StructureWall or StructureDoor. Zero means a wall.
+	// Kind is StructureWall, StructureDoor, StructureBed or StructureHearth.
+	// Zero means a wall.
 	Kind StructureKind `json:"kind,omitempty"`
 }
 
@@ -35,8 +37,8 @@ func (i BuildIntent) built() StructureKind {
 	switch i.Kind {
 	case 0, StructureWall:
 		return StructureWall
-	case StructureDoor:
-		return StructureDoor
+	case StructureDoor, StructureBed, StructureHearth:
+		return i.Kind
 	}
 	return 0
 }
@@ -66,6 +68,12 @@ type WorkRules struct {
 	// StoneCarry is the most stone a person can hold, apart from their wood.
 	// Zero means nobody can take any. It must be non-negative.
 	StoneCarry int64
+	// BedWood and BedStone are what a bed costs, and what it then holds. Beds
+	// cannot be built when both are zero. They must be non-negative and at most
+	// Carry and StoneCarry.
+	BedWood, BedStone int64
+	// HearthWood and HearthStone are the same for a hearth.
+	HearthWood, HearthStone int64
 	// SeedCarry is the most seeds a person can hold. Zero means a world
 	// without seeds or planting. It must be non-negative, and the two fields
 	// below are checked only when it is positive.
@@ -101,6 +109,15 @@ func (r WorkRules) validate() error {
 	}
 	if r.StoneCarry < 0 {
 		return fmt.Errorf("stone carried must be non-negative: %d", r.StoneCarry)
+	}
+	for _, kind := range []StructureKind{StructureBed, StructureHearth} {
+		wood, stone := r.cost(kind)
+		if wood < 0 || stone < 0 {
+			return fmt.Errorf("what a %s costs must be non-negative: %d wood and %d stone", kind, wood, stone)
+		}
+		if r.Carry < wood || r.StoneCarry < stone {
+			return fmt.Errorf("wood and stone carried (%d and %d) must be at least what a %s costs (%d and %d)", r.Carry, r.StoneCarry, kind, wood, stone)
+		}
 	}
 	if r.SeedCarry < 0 {
 		return fmt.Errorf("seeds carried must be non-negative: %d", r.SeedCarry)
@@ -142,18 +159,25 @@ const (
 	WorkRejectedPlant
 	WorkRejectedWater
 	WorkRejectedStoneMax
+	WorkRejectedNotEnoughStone
+	WorkRejectedNoBeds
+	WorkRejectedNoHearths
 )
 
-// cost is what a structure of the given kind costs to build, or zero when it
-// cannot be built.
-func (r WorkRules) cost(kind StructureKind) int64 {
+// cost is what a structure of the given kind costs to build, in wood and
+// stone. Both are zero when it cannot be built.
+func (r WorkRules) cost(kind StructureKind) (wood, stone int64) {
 	switch kind {
 	case StructureWall:
-		return r.WallWood
+		return r.WallWood, 0
 	case StructureDoor:
-		return r.DoorWood
+		return r.DoorWood, 0
+	case StructureBed:
+		return r.BedWood, r.BedStone
+	case StructureHearth:
+		return r.HearthWood, r.HearthStone
 	}
-	return 0
+	return 0, 0
 }
 
 func (r WorkRejection) String() string {
@@ -180,6 +204,12 @@ func (r WorkRejection) String() string {
 		return "cannot carry more wood"
 	case WorkRejectedStoneMax:
 		return "cannot carry more stone"
+	case WorkRejectedNotEnoughStone:
+		return "not enough stone"
+	case WorkRejectedNoBeds:
+		return "this world has no beds"
+	case WorkRejectedNoHearths:
+		return "this world has no hearths"
 	case WorkRejectedOutOfBounds:
 		return "cell is out of bounds"
 	case WorkRejectedOccupied:
@@ -189,7 +219,7 @@ func (r WorkRejection) String() string {
 	case WorkRejectedNotEnoughWood:
 		return "not enough wood"
 	case WorkRejectedUnknownKind:
-		return "only walls and doors can be built"
+		return "that cannot be built"
 	case WorkRejectedNoDoors:
 		return "this world has no doors"
 	case WorkRejectedNoPlanting:
@@ -217,10 +247,10 @@ type workIntents struct {
 type WorkOutcome struct {
 	ActorID EntityID
 	Result  WorkRejection
-	// Gained is what a gather brought the actor: stone from an outcrop, and
-	// wood from anything else.
+	// Gained is what a gather brought the actor: stone from an outcrop, or a bed or
+	// hearth without wood, and wood from anything else.
 	Gained int64
-	// Lost is wood that left a wall and was not carried off, because the
+	// Lost is what left something built and was not carried off, because the
 	// actor had no room for it.
 	Lost int64
 }
@@ -340,7 +370,7 @@ func resolveWork(config WorldConfig, state *WorldState, work workIntents, rules 
 				break
 			}
 			holds, carried, carry := &target.Wood, &actor.Wood, rules.Carry
-			if target.Kind == StructureOutcrop {
+			if target.Wood == 0 { // an outcrop, or a bed or hearth whose wood is gone
 				holds, carried, carry = &target.Stone, &actor.Stone, rules.StoneCarry
 			}
 			taken := min(rules.Gather, *holds)
@@ -357,7 +387,7 @@ func resolveWork(config WorldConfig, state *WorldState, work workIntents, rules 
 			*holds -= taken
 			target.Version++
 			state.Structures[target.ID] = target
-			if *holds == 0 {
+			if target.Wood == 0 && target.Stone == 0 {
 				delete(state.Structures, target.ID)
 				state.StructureIDs = slices.DeleteFunc(state.StructureIDs, func(id EntityID) bool { return id == target.ID })
 				delete(structures.kinds, target.Position)
@@ -391,16 +421,17 @@ func resolveWork(config WorldConfig, state *WorldState, work workIntents, rules 
 			if err := checkIDAllocation(state, 1); err != nil {
 				return WorkResult{}, fmt.Errorf("%s: %w", kind, err)
 			}
-			cost := rules.cost(kind)
+			wood, stone := rules.cost(kind)
 			id := state.NextEntity
 			state.NextEntity++
 			if state.Structures == nil {
 				state.Structures = make(map[EntityID]Structure)
 			}
-			state.Structures[id] = Structure{ID: id, Kind: kind, Position: to, Wood: cost}
+			state.Structures[id] = Structure{ID: id, Kind: kind, Position: to, Wood: wood, Stone: stone}
 			state.StructureIDs = append(state.StructureIDs, id)
 			structures.kinds[to] = kind
-			actor.Wood -= cost
+			actor.Wood -= wood
+			actor.Stone -= stone
 			actor.Version++
 			state.Creatures[actor.ID] = actor
 			// What grew there is destroyed, and removed with the dead.
@@ -481,11 +512,18 @@ func validateBuild(
 	rules WorkRules,
 ) WorkRejection {
 	to, kind := intent.To, intent.built()
+	wood, stone := rules.cost(kind)
 	_, occupied := occupancy[to]
 	switch {
 	case kind == 0:
 		return WorkRejectedUnknownKind
-	case rules.cost(kind) == 0:
+	case wood == 0 && stone == 0:
+		switch kind {
+		case StructureBed:
+			return WorkRejectedNoBeds
+		case StructureHearth:
+			return WorkRejectedNoHearths
+		}
 		return WorkRejectedNoDoors
 	case !to.InBounds(config.Width, config.Height):
 		return WorkRejectedOutOfBounds
@@ -499,8 +537,10 @@ func validateBuild(
 		return WorkRejectedOccupied
 	case structures.cornerBlocked(actor.Kind, actor.Position, to):
 		return WorkRejectedCorner
-	case actor.Wood < rules.cost(kind):
+	case actor.Wood < wood:
 		return WorkRejectedNotEnoughWood
+	case actor.Stone < stone:
+		return WorkRejectedNotEnoughStone
 	}
 	return WorkAccepted
 }

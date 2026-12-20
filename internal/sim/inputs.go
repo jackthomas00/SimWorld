@@ -13,6 +13,9 @@ import (
 // Join asks the engine to place a new person for the player.
 type Join struct {
 	Player PlayerID `json:"player"`
+	// At, when it is not nil, is where they should appear: a free cell or a bed
+	// nobody is in. Where they cannot, they are placed as if it were nil.
+	At *Position `json:"at,omitempty"`
 }
 
 // Release removes the player's person from the world, with what they carry.
@@ -264,7 +267,9 @@ func (in TickInputs) Canonical() TickInputs {
 		Build:    slices.Clone(in.Build),
 		Plant:    slices.Clone(in.Plant),
 	}
-	slices.SortStableFunc(out.Joins, func(a, b Join) int { return cmp.Compare(a.Player, b.Player) })
+	slices.SortStableFunc(out.Joins, func(a, b Join) int {
+		return cmp.Or(cmp.Compare(a.Player, b.Player), compareCells(a.At, b.At))
+	})
 	slices.SortStableFunc(out.Releases, func(a, b Release) int { return cmp.Compare(a.Player, b.Player) })
 	slices.SortStableFunc(out.Move, func(a, b PlayerMove) int {
 		return cmp.Or(
@@ -306,6 +311,19 @@ func (in TickInputs) Canonical() TickInputs {
 		)
 	})
 	return out
+}
+
+// compareCells orders no cell first and then by X and Y.
+func compareCells(a, b *Position) int {
+	switch {
+	case a == nil && b == nil:
+		return 0
+	case a == nil:
+		return -1
+	case b == nil:
+		return 1
+	}
+	return cmp.Or(cmp.Compare(a.X, b.X), cmp.Compare(a.Y, b.Y))
 }
 
 // anyControlled reports whether some creature in state has a controller.
@@ -356,8 +374,9 @@ func applyInputs(
 		changes[r.Player]++
 	}
 
-	// A join names no cell: each valid one gets a free cell of S_t by a seeded
-	// draw, so two joins in one tick never contend for one.
+	// Each valid join gets a free cell of S_t, the one it names or else one by a
+	// seeded draw. They are served in player order, and a cell that is given is
+	// gone for the rest.
 	var cells *spawnCells
 	var spawned []Creature
 	for i, j := range in.Joins {
@@ -379,7 +398,14 @@ func applyInputs(
 			// The ordinal is the join's index among all of the tick's joins,
 			// so a join's draw never depends on the others' verdicts.
 			rng := NewDecisionRandom(config.Seed, snapshot.Tick, 0, DecisionKindPersonSpawn, uint64(i))
-			at, ok := cells.take(rng.Uint32())
+			draw := rng.Uint32()
+			var at Position
+			ok := j.At != nil && cells.claim(*j.At)
+			if ok {
+				at = *j.At
+			} else {
+				at, ok = cells.take(draw)
+			}
 			if !ok {
 				o.Result = InputRejectedNoFreeCell
 				break

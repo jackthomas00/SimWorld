@@ -51,6 +51,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 		latency  = fs.Duration("latency", 0, "one-way latency added to each direction")
 		radii    = fs.String("radius", "7", "in-process only: view radii to run, e.g. -1,7 (-1 sends the whole world)")
 		fullUpd  = fs.Bool("full-updates", false, "in-process only: send whole windows every tick instead of changes")
+		village  = fs.Bool("village", true, "in-process only: build the beginner village, where players without a bed start")
 		jitter   = fs.Duration("jitter", 0, "up to this much extra latency per message")
 	)
 	if err := fs.Parse(args); err != nil {
@@ -86,7 +87,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	if *url != "" {
 		explicit := map[string]bool{}
 		fs.Visit(func(f *flag.Flag) { explicit[f.Name] = true })
-		for _, name := range []string{"hz", "size", "ticks", "radius", "full-updates"} {
+		for _, name := range []string{"hz", "size", "ticks", "radius", "full-updates", "village"} {
 			if explicit[name] {
 				return usage("-%s sets up the in-process server; it cannot be used with -url", name)
 			}
@@ -120,7 +121,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 				}
 				target, finish := *url, func() error { return nil }
 				if target == "" {
-					target, finish, err = serve(ctx, *seed, int32(*size), hz, game.Options{ViewRadius: radius, FullUpdates: *fullUpd})
+					target, finish, err = serve(ctx, *seed, int32(*size), *village, hz, game.Options{ViewRadius: radius, FullUpdates: *fullUpd})
 					if err != nil {
 						fmt.Fprintln(stderr, err)
 						return 1
@@ -166,8 +167,10 @@ func run(args []string, stdout, stderr io.Writer) int {
 
 // serve starts a fresh in-process game server recording to a temporary
 // directory. finish stops it and removes the recording.
-func serve(ctx context.Context, seed uint64, size int32, hz float64, opts game.Options) (string, func() error, error) {
-	w, err := game.DefaultWorld(seed, size)
+func serve(ctx context.Context, seed uint64, size int32, village bool, hz float64, opts game.Options) (string, func() error, error) {
+	settings := game.DefaultWorldSettings()
+	settings.Village = village
+	w, err := game.NewWorld(seed, size, settings)
 	if err != nil {
 		return "", nil, err
 	}

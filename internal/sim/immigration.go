@@ -57,7 +57,7 @@ func (r ImmigrationRules) validate() error {
 // Each arrival draws exactly two values, X then Y, from the kind's stream
 // (actor 0, DecisionKindImmigration, the kind as ordinal) and lands on that
 // cell unless a structure, a living creature, or an earlier arrival this
-// tick, holds it.
+// tick, holds it, or it is in a closed room.
 // Like seedlings, arrivals are selected first and created only after their
 // IDs are proven free, in selection order.
 func applyImmigration(config WorldConfig, state *WorldState, rules ImmigrationRules) error {
@@ -73,6 +73,7 @@ func applyImmigration(config WorldConfig, state *WorldState, rules ImmigrationRu
 		return err
 	}
 	structures := newStructureCells(config, state)
+	var rooms *Rooms
 	living := map[EntityKind]int64{}
 	for _, id := range state.CreatureIDs {
 		if c := state.Creatures[id]; c.IsAlive() {
@@ -101,6 +102,14 @@ func applyImmigration(config WorldConfig, state *WorldState, rules ImmigrationRu
 			y := rng.Uint32() % uint32(config.Height)
 			to := Position{X: int32(x), Y: int32(y)}
 			if _, taken := occupancy[to]; taken || structures.filled(to) {
+				continue
+			}
+			// They wander in, and nobody wanders into a closed room. Without
+			// this a predator would now and then appear inside someone's home.
+			if rooms == nil {
+				rooms = newRooms(config, structures)
+			}
+			if len(structures.kinds) > 0 && rooms.At(to) != nil {
 				continue
 			}
 			occupancy[to] = 0

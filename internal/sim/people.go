@@ -1,6 +1,9 @@
 package sim
 
-import "fmt"
+import (
+	"fmt"
+	"slices"
+)
 
 // PersonRules configure people, the creatures players control. A person
 // exists only while a player controls it: a join places one and a release
@@ -94,6 +97,7 @@ func takesTurn(tick Tick, id EntityID, every int32) bool {
 // with. clear ones have no living predator within the clearance.
 type spawnCells struct {
 	clear, near []Position
+	beds        map[Position]bool // beds nobody is in: only for a join that names one
 }
 
 func newSpawnCells(config WorldConfig, state WorldState, clearance int32) *spawnCells {
@@ -102,6 +106,7 @@ func newSpawnCells(config WorldConfig, state WorldState, clearance int32) *spawn
 		nearby
 		taken
 	)
+	s := &spawnCells{beds: map[Position]bool{}}
 	world := worldRect(config)
 	width := int(config.Width)
 	marks := make([]uint8, width*int(config.Height))
@@ -122,8 +127,12 @@ func newSpawnCells(config WorldConfig, state WorldState, clearance int32) *spawn
 		}
 	}
 	for _, id := range state.StructureIDs {
-		p := state.Structures[id].Position
-		marks[int(p.Y)*width+int(p.X)] = taken
+		st := state.Structures[id]
+		at := int(st.Position.Y)*width + int(st.Position.X)
+		if st.Kind == StructureBed && marks[at] != taken {
+			s.beds[st.Position] = true
+		}
+		marks[at] = taken
 	}
 
 	if water := waterFor(config); water != nil {
@@ -134,7 +143,6 @@ func newSpawnCells(config WorldConfig, state WorldState, clearance int32) *spawn
 		}
 	}
 
-	s := &spawnCells{}
 	for i, m := range marks {
 		p := Position{X: int32(i % width), Y: int32(i / width)}
 		switch m {
@@ -145,6 +153,22 @@ func newSpawnCells(config WorldConfig, state WorldState, clearance int32) *spawn
 		}
 	}
 	return s
+}
+
+// claim takes p for a person whose join names it: a free cell or a free bed. It
+// reports false when p is neither.
+func (s *spawnCells) claim(p Position) bool {
+	if s.beds[p] {
+		delete(s.beds, p)
+		return true
+	}
+	for _, list := range []*[]Position{&s.clear, &s.near} {
+		if i := slices.Index(*list, p); i >= 0 {
+			*list = slices.Delete(*list, i, i+1)
+			return true
+		}
+	}
+	return false
 }
 
 // take removes and returns the cell a draw picks: from the clear cells while

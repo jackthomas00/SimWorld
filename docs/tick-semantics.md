@@ -20,17 +20,21 @@ These rules define the initial single-process implementation. Distributed execut
 
 ### Structures and wood
 
-A structure fills a whole cell. It is a tree, a wall, a door or an outcrop, and has an entity ID. An outcrop holds a positive amount of stone and no wood, and every other kind a positive amount of wood and no stone. A creature carries a non-negative amount of each.
+A structure fills a whole cell. It is a tree, a wall, a door, an outcrop, a bed or a hearth, and has an entity ID. An outcrop holds a positive amount of stone and no wood, a bed or hearth non-negative amounts of both that are not both zero, and every other kind a positive amount of wood and no stone. A creature carries a non-negative amount of each.
 
 - Structures are stored in their own ID slice and map, like creatures and plants, and share the world's entity IDs.
-- At commit, no two structures share a cell, and no living creature or living plant is in a structure's cell, with one exception: a door's cell may hold one living person.
+- At commit, no two structures share a cell, and no living creature or living plant is in a structure's cell, with one exception: the cell of a door or a bed may hold one living person.
 
 **Doors** are walls that let people through. For a person, a door is an empty cell: they may step into it and stand in it, step diagonally past it, and reach or strike across it. For every animal, a door is a wall. So a person standing in a doorway can be bitten from outside, and one behind the door cannot. Nothing is placed, born, grown or built in a door's cell, whoever moves.
 
+**Beds** block exactly as doors do. Two things set them apart: a [join](#external-inputs) may place a person in one, and they do not close a [room](#rooms).
+
+**Hearths** block everyone, as walls do, and close rooms. People who eat plants next to one get [more out of them](#feeding).
+
 **Structures block.** The rules, which every phase and the intent generator share:
 
-- **Filled cells.** Nothing moves into, is born into, arrives in or grows in a structure's cell, except a person moving into a door.
-- **The corner rule.** A cell diagonally next to another cannot be reached from it when both cells beside the diagonal hold structures that block the one reaching: any structure for an animal, and any but a door for a person. This applies to moving, eating (plants and prey), giving birth and work. Without it, walls that touch only at a corner would leak. With it, four walls around one cell are a closed shelter, and so are three walls and a door.
+- **Filled cells.** Nothing moves into, is born into, arrives in or grows in a structure's cell, except a person moving into a door or a bed.
+- **The corner rule.** A cell diagonally next to another cannot be reached from it when both cells beside the diagonal hold structures that block the one reaching: any structure for an animal, and any but a door or a bed for a person. This applies to moving, eating (plants and prey), giving birth and work. Without it, walls that touch only at a corner would leak. With it, four walls around one cell are a closed shelter, and so are three walls and a door.
 - Seeds are the exception to the corner rule: a plant may seed past a closed corner, but never into a structure's cell.
 - Structures are not creatures, so they do not count toward crowd limits or herbivore spacing.
 - Creatures sense over structures and do not plan a way around them. They do ignore food in a neighboring cell behind a closed corner; otherwise they would stand next to it and starve.
@@ -38,11 +42,19 @@ A structure fills a whole cell. It is a tree, a wall, a door or an outcrop, and 
 
 Each phase uses the structures in the working state, and the generator those in S_t. Structures change when trees grow, before movement, and in the [work](#work) phase, after every phase that they block. A wall built or taken down in tick T therefore first matters to movement and eating in T+1.
 
+#### Rooms
+
+A cell is in a **room** when no animal could walk out of it: the cells an animal could reach from there, step by step and past no closed corner, are at most `MaxRoom` (100). Structures, water and the edge of the world close a room, and beds do not, so that a bed on open ground is in none. Creatures and plants do not matter. A doorway is part of no room.
+
+Rooms are derived and not state. The tick uses them for one thing: immigrants do not arrive in one, because an animal that could not have walked in has not wandered in, and a closed home would otherwise get a predator inside now and then. In a world of at most `MaxRoom` land cells with any structure, the open world itself is a room, and nothing arrives.
+
+Implementation details: `Rooms` in `internal/sim/rooms.go`. `Rooms.At` searches breadth first from the cell and gives up past the limit. Immigration looks only at the cells it drew, and only in worlds with structures.
+
 **Trees** (`Rules.Trees`, off by default). `NewPopulatedWorld` starts with `Floor` trees. While fewer stand, `min(PerTick, Floor - standing)` cells are tried each tick, after immigration. Each attempt draws exactly two values, X then Y, from one stream (actor `0`, decision kind `10`, ordinal `0`). A tree with `Wood` wood grows there unless a structure, a living creature, a living plant or an earlier attempt holds the cell. With a fertility map, trees grow only on barren cells, so they stay out of the meadows. They never grow on rock.
 
 **Outcrops** (`Rules.Outcrops`, off by default) are kept standing in the same way, right after trees, with their own stream (decision kind `17`) and `Stone` stone in each. They stand only on [rocky ground](#rock), so a world without rock has none. Nobody can build one.
 
-Implementation details: `Structure` and `Creature.Wood` in `internal/sim/entity.go`, `cornerBlocked`, `structureCells` and `structureGrowth` (trees and outcrops) in `internal/sim/structures.go`, `validateStructures` in `internal/sim/validate.go`. `structureCells.filled` (any structure) decides placement and building, and `structureCells.blocks` and `structureCells.cornerBlocked`, which take the mover's kind, decide moving and reaching; `passes` holds the one exception, people through doors. `GenerateRegion` accepts a person in a door's cell and rejects any other creature in a structure's cell. Initial trees use the initial placement stream with ordinal `3` and initial outcrops with ordinal `4`, so a world without them is placed as before.
+Implementation details: `Structure` and `Creature.Wood` in `internal/sim/entity.go`, `cornerBlocked`, `structureCells` and `structureGrowth` (trees and outcrops) in `internal/sim/structures.go`, `validateStructures` in `internal/sim/validate.go`. `structureCells.filled` (any structure) decides placement and building, and `structureCells.blocks` and `structureCells.cornerBlocked`, which take the mover's kind, decide moving and reaching; `passes` holds the one exception, people in doors and beds. `GenerateRegion` accepts a person in the cell of a door or a bed and rejects any other creature in a structure's cell. Initial trees use the initial placement stream with ordinal `3` and initial outcrops with ordinal `4`, so a world without them is placed as before.
 
 
 ### Water
@@ -163,11 +175,12 @@ Control changes are checked in canonical order:
 
 - A player may submit at most one control change (a join or a release) per tick. If a player submits more, all of that player's control changes are rejected. This guards against a caller that sends contradictory inputs. It is not a rule for contention between players.
 - A join is valid if the player ID is nonzero and the player controls no creature in S_t.
-- **A join names no cell, so players never contend for one.** The engine places a person for each valid join:
-  - The candidate cells are those with no living creature and no structure in S_t. A plant does not matter. They form two lists, each starting in row-major order: cells with no living predator within `PersonRules.SpawnClearance` (Chebyshev distance), and the rest.
-  - Valid joins are served in canonical order (ascending player ID). Each draws exactly one value from its spawn stream: world seed, S_t's tick, actor `0`, decision kind `11`, and as ordinal the join's index among all of the tick's joins in canonical order, counting from `0`.
-  - The join takes the cell at index `draw mod length` of the first list while it has cells, and then of the second. The list's last cell takes the place of the one removed. Two joins in one tick therefore never get the same cell.
-  - The draw is taken even when no cell remains. Such a join is rejected as "no free cell for a new person". That is the only case where ID order matters.
+- **A join may name a cell** (`Join.At`). The person is placed there if the cell is in bounds and dry and holds no living creature and no structure in S_t, or if it holds a bed and no living creature. Otherwise, or without a name, the engine picks the cell. Naming one is a wish, so it is never a reason to reject a join, and `SpawnClearance` does not apply to it. What cells players may wish for is up to whoever submits the joins. For each valid join:
+  - The cells the engine picks from are those with no living creature and no structure in S_t. A plant does not matter. They form two lists, each starting in row-major order: cells with no living predator within `PersonRules.SpawnClearance` (Chebyshev distance), and the rest. A bed is in neither: a person is placed in one only by name.
+  - Valid joins are served in canonical order (ascending player ID). Each draws exactly one value from its spawn stream: world seed, S_t's tick, actor `0`, decision kind `11`, and as ordinal the join's index among all of the tick's joins in canonical order, counting from `0`. It draws also when it gets the cell it names, so its name does not change its own stream or anyone else's.
+  - A join that names a cell takes it out of the lists, or takes the bed. One served later that names the same cell is placed by its draw.
+  - Any other join takes the cell at index `draw mod length` of the first list while it has cells, and then of the second. The list's last cell takes the place of the one removed. Two joins in one tick therefore never get the same cell.
+  - The draw is taken even when no cell remains. Such a join is rejected as "no free cell for a new person". ID order matters only here and when two joins name the same cell.
   - A person starts with `PersonRules.Energy` energy, `PersonRules.Health` health, no wood, age `0` and version `0`. IDs are allocated in the same order, before anything else in the tick allocates one, and proven free first: a failed allocation aborts the tick. Rejected joins consume no ID.
   - In a world whose `PersonRules.Energy` is `0`, every join is rejected as "this world takes no people".
 - A release is valid if the player controls a person in S_t. The person dies at once: they neither act nor hold their cell in that tick, nobody can eat them, and cleanup removes them.
@@ -232,7 +245,7 @@ Implementation details:
 
 Implemented.
 
-This is the history of the state layout. The current hash domain tag is `simworld/state/v5` and the current checkpoint `Format` is `14`. Formats 4 to 10 changed the rules stored beside the state (in 4 people came and `AgingRules.SpareControlled` went; 5 added `Rules.Work`; 6 added people's health and healing and `FeedingRules.PersonBiteEvery`; 7 added `FeedingRules.PersonStrike`; 8 added `BehaviorRules.Night`; 9 added `WorkRules.DoorWood`; 10 added `BehaviorRules.HerbivoreEscapeSteps` and `BehaviorRules.Stroll`), not the state's layout, so the hash tag and the golden hash stayed. Doors are a new value of a structure's kind, which the hash already covers. Input logs moved to format 2 with checkpoint format 4, because a join now means something else and player births are gone, to format 3 with 5, for gather and build inputs, to format 4 with 9, for the kind a build asks for, to format 5 with 11, for plant inputs, to format 6 with 13, and to format 7 with 14, because logs hold state hashes.
+This is the history of the state layout. The current hash domain tag is `simworld/state/v5` and the current checkpoint `Format` is `16`. Formats 4 to 10 changed the rules stored beside the state (in 4 people came and `AgingRules.SpareControlled` went; 5 added `Rules.Work`; 6 added people's health and healing and `FeedingRules.PersonBiteEvery`; 7 added `FeedingRules.PersonStrike`; 8 added `BehaviorRules.Night`; 9 added `WorkRules.DoorWood`; 10 added `BehaviorRules.HerbivoreEscapeSteps` and `BehaviorRules.Stroll`), not the state's layout, so the hash tag and the golden hash stayed. Doors are a new value of a structure's kind, which the hash already covers. Input logs moved to format 2 with checkpoint format 4, because a join now means something else and player births are gone, to format 3 with 5, for gather and build inputs, to format 4 with 9, for the kind a build asks for, to format 5 with 11, for plant inputs, to format 6 with 13, to format 7 with 14, because logs hold state hashes, and to format 8 with 15, for the cell a join may name. Beds changed the layout no more than doors did: checkpoint format 15 marks the new kind and `WorkRules.BedWood` and `BedStone`, and the worker protocol moved to 14 for the kind. Hearths did the same: checkpoint format 16 marks the kind, `WorkRules.HearthWood` and `HearthStone` and `FeedingRules.RawShare` and `CookedShare`, with worker protocol 15.
 
 Checkpoint format 13 and input log format 6 changed no layout. They mark the change to how random streams are derived (see [Deterministic Randomness](#deterministic-randomness)): an older file would load, but its world would not go on as it did, and its log would not replay. The worker protocol (12) and the region task hash (v11) moved for the same reason. The golden hash changed because every simulation result did.
 
@@ -325,6 +338,7 @@ Implementation details (`resolveFeeding` in `internal/sim/feeding.go`):
 - Reach: the target must be in the actor's cell or one of its eight neighbors (Chebyshev distance at most 1). With `FeedingRules.PersonStrike` at `2`, a person also reaches prey at distance 2, if some cell between them holds no structure but perhaps a door, and neither step through it crosses a closed corner. "Between" means inside the rectangle the two span, so a strike never goes around a wall; creatures do not block it. Otherwise it is rejected as a blocked corner. Plants and predators keep a reach of 1. `0`, the default, and `1` mean neighbors only, and any other value fails the tick.
 - Each accepted intent charges a flat `FeedingRules.EnergyCost`, which must be non-negative. The actor needs strictly more energy than the cost, so feeding never kills the creature that feeds. Rejected intents are free.
 - Plant intents carry a positive `Amount`. The plant must hold at least that much energy; a plant drained to zero is depleted.
+- What a person gets of a plant: the plant gives up the whole `Amount`, and the person gains `FeedingRules.RawShare` percent of it, rounded down, or `CookedShare` percent when a hearth stands in one of their eight neighboring cells and not past a closed corner. The rest is lost. `0`, the default, means all of it, and a share outside 0 to 100 fails the tick. A bite so small that it rounds to nothing is accepted and gains nothing. Seeds go by the whole bite. Where the plant stands does not matter, only where the person does. Herbivores always get all of a plant, and people all of their prey.
 - Prey is consumed whole: the eater gains all of the prey's current energy, including anything the prey ate earlier in the same phase, and the prey dies.
 - Wounds: an accepted bite on a person with more than one health takes one health and nothing else. The person keeps their energy and can still act, and the predator gains nothing, though it pays `EnergyCost`. Several predators may bite one person in a tick. With one health left, a person is prey like any other. `DefaultRules` gives people one health, so there every bite kills.
 - Bite spacing: when `FeedingRules.PersonBiteEvery` is `n` > 1, a predator can bite people only in ticks where `(tick + predator ID) mod n` is `0`, with each term reduced mod `n` first so the sum cannot overflow. At other times the intent is rejected as "between bites", checked last. `0`, the default, and `1` mean every tick; a negative value fails the tick. Other prey is not affected. The generator does not know about the spacing: a predator next to a person keeps trying, and so stays there.
@@ -362,9 +376,9 @@ Implementation details (`resolveReproduction` in `internal/sim/reproduction.go`)
 
 ### Work
 
-People take wood and stone from structures, build walls and doors with wood, and plant seeds. `WorkRules` (`Rules.Work`) sets the most wood or stone taken in one action (`Gather`), the most a person can carry (`Carry`), what a wall costs (`WallWood`) and what a door costs (`DoorWood`; `0` means doors cannot be built, and it may not exceed `Carry`). A `Gather` of `0` turns the phase off, and every gather, build and planting is rejected. `DefaultRules` has `1`, `10`, `2` and `3`, which change nothing in a world without people.
+People take wood and stone from structures, build walls and doors with wood and beds and hearths with both, and plant seeds. `WorkRules` (`Rules.Work`) sets the most wood or stone taken in one action (`Gather`), the most a person can carry (`Carry`), what a wall costs (`WallWood`) and what a door costs (`DoorWood`; `0` means doors cannot be built, and it may not exceed `Carry`). A `Gather` of `0` turns the phase off, and every gather, build and planting is rejected. `DefaultRules` has `1`, `10`, `2` and `3`, which change nothing in a world without people.
 
-`StoneCarry` is the most stone a person can carry, apart from their wood; with `0` nobody can take any. `DefaultRules` has `10`. Nothing costs stone yet.
+`StoneCarry` is the most stone a person can carry, apart from their wood; with `0` nobody can take any. `DefaultRules` has `10`. A bed costs `BedWood` wood and `BedStone` stone, at most what a person can carry of each, and cannot be built when both are `0`. `HearthWood` and `HearthStone` are the same for a hearth. `DefaultRules` has `4` and `8` for a bed and `4` and `6` for a hearth.
 
 Three more fields are about seeds: the most a person can carry (`SeedCarry`; `0` means a world without seeds or planting, and the other two are then not checked), the smallest bite of a plant that gives one (`SeedBite`), and what a planted seedling starts with (`SeedlingEnergy`). `SeedlingEnergy` must be positive and less than `SeedBite`: otherwise eating a fresh seedling would give back its seed, and planting and eating in turn would be food from nothing. `DefaultRules` has `5`, `3` and `1`.
 
@@ -376,10 +390,11 @@ Three more fields are about seeds: the most a person can carry (`SeedCarry`; `0`
 
 - The structure must stand in a neighboring cell and not past a [closed corner](#structures-and-wood).
 - The person gets `min(Gather, what the structure holds, the room they have for it)`. With no room for wood, a tree cannot be gathered from, and with none for stone, an outcrop cannot.
-- A wall or door gives up `min(Gather, its wood)` however much room the person has, and what they cannot carry is lost. Otherwise someone with full arms could be walled in for good.
-- A structure with nothing left is removed at once, so a later action in the same phase may build there. Anyone may take down any wall or door, also the door they stand in, which leaves them standing on open ground.
+- A bed or hearth gives up its wood first, and stone once it has no wood.
+- What people built gives up `min(Gather, what it holds)` however much room the person has, and what they cannot carry is lost. Otherwise someone with full arms could be walled in for good.
+- A structure with nothing left is removed at once, so a later action in the same phase may build there. Anyone may take down anything built, also the door or bed they stand in, which leaves them standing on open ground.
 
-**Building** puts a wall or a door on a cell. `BuildIntent.Kind` says which: `StructureWall`, or `0`, means a wall, and `StructureDoor` a door. Any other kind is rejected, and so is a door where `DoorWood` is `0`. The structure holds what it costs, `WallWood` or `DoorWood`, and the person pays that much:
+**Building** puts a wall, a door, a bed or a hearth on a cell. `BuildIntent.Kind` says which: `StructureWall`, or `0`, means a wall, `StructureDoor` a door, `StructureBed` a bed and `StructureHearth` a hearth. Any other kind is rejected, and so is one this world has no price for. The structure holds what it costs, and the person pays that much:
 
 - The cell must be in bounds, next to the actor and not past a closed corner, with no structure and no living creature in it, the actor included.
 - Living plants in the cell are destroyed.
@@ -395,7 +410,7 @@ Three more fields are about seeds: the most a person can carry (`SeedCarry`; `0`
 
 **Seeds are conserved.** They enter only with bites, and leave only by being planted or with people who die or leave.
 
-**Wood is conserved.** It enters the world only in new trees. It leaves only with people who die or leave, and from walls and doors taken down by someone without room for it.
+**Wood is conserved.** It enters the world only in new trees. It leaves only with people who die or leave, and from what people built when it is taken down by someone without room for it. The same goes for stone, which enters with outcrops.
 
 Implementation details: `gainSeeds` and `resolveWork` in `internal/sim/work.go`. Outcomes are in `TickReport.Gather`, `TickReport.Build` and `TickReport.Plant`. `TestContestedWorkIsFair` checks the shares of two and three people contesting a cell or the last wood of a tree, and `TestReplayReproducesBuildingSession` accounts for all wood and seeds after every tick of a session and replays it.
 
@@ -558,7 +573,7 @@ Implementation details (`World.Step` in `internal/sim/transition.go`):
   - `NewPopulatedWorld` places initial plants only on fertile cells (the first `InitialPlants` fertile cells of its shuffled order) and fails if there are too few. Plants already on a cell keep growing whatever its fertility.
 - Environment, immigration (`internal/sim/immigration.go`): `Rules.Immigration` gives each creature kind a population floor, so a kind that dies out comes back the way sprouting brings back plants. It is off when both floors are `0`, the default. Otherwise:
   - Kinds are handled herbivores first, then predators. A kind's living creatures are counted after plants are placed (creatures that died of age this tick do not count). If fewer than `Floor` are alive, `min(PerTick, Floor - living)` arrivals are tried.
-  - Each kind has one stream per tick (seed tuple: world seed, S_t's tick, `0`, `9`, the kind's `EntityKind` value), and each arrival draws exactly two values: X is the first modulo `Width`, Y the second modulo `Height`. The arrival lands there unless a living creature, or an earlier arrival this tick, holds the cell; then it is skipped and not retried. Plants and dead creatures do not block it.
+  - Each kind has one stream per tick (seed tuple: world seed, S_t's tick, `0`, `9`, the kind's `EntityKind` value), and each arrival draws exactly two values: X is the first modulo `Width`, Y the second modulo `Height`. The arrival lands there unless a living creature, a structure, water or an earlier arrival this tick holds the cell, or the cell is in a [room](#rooms); then it is skipped and not retried. Plants and dead creatures do not block it.
   - ID allocation for every selected arrival is checked before any is created, as for seedlings. Arrivals are then created in selection order with the next IDs, so a tick's immigrants get IDs after its seedlings and sprouts and before its births. An immigrant has the kind's `Energy`, health `1`, age `0`, version `0` and no controller.
   - Immigrants pay metabolism in the tick they arrive, and they are not visible to that tick's intent generation, which reads S_t.
   - `Floor` must be non-negative; when it is positive, `PerTick` must be between `1` and `MaxImmigrantsPerTick` (1024) and `Energy` positive.

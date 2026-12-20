@@ -493,7 +493,7 @@ Someone sealed in by walls with a farm:
 | Barren | 1 or 2 | 1 or 10 | all, three quarters full |
 | Meadow | 1 or 2 | any | all, three quarters full |
 
-- **A sealed farm makes food too cheap.** One seed in one free cell feeds a person for good. A plant grows by 2 a tick and a person uses 1. On a meadow this was already so without seeds.
+- **A sealed farm makes food too cheap.** (Fixed since: see [Cooking](#cooking).) One seed in one free cell feeds a person for good. A plant grows by 2 a tick and a person uses 1. On a meadow this was already so without seeds.
 - **Slower growth on barren ground, the plan's first fix, does not work at half speed.** One plant then still covers one person exactly, and every barren pen is dead by the fourth day. So nothing was changed. Being safe at home is intended; the plan is to give people reasons to leave it and to make food worth farming ([G3 plan](g3-plan.md#safe-at-home-but-food-is-too-cheap)).
 
 ### Livelier animals
@@ -627,6 +627,50 @@ So the trip is short and fairly safe for someone who watches the clock, and dang
 | The same, sheltering at night: average life | 2690 ticks | 2795 ticks |
 
 Rock takes land from the meadows, so there are fewer herbivores. Nights in the open came out somewhat deadlier; people who shelter were not affected.
+
+### Rooms and beds
+
+A bed costs 4 wood and 8 stone ([g3-plan.md](g3-plan.md), step 6). The bed you built last is yours, and while it stands in a closed room your next person wakes up in it.
+
+- **A room is what no animal can walk out of**: walls, doors, water, trees and the world's edge close it, up to 100 cells ([spec](tick-semantics.md#rooms)). The client says when your bed is in one, when the room is opened and when it is closed again.
+- **Someone in your bed** is no problem: you appear on the nearest free cell of the room. With the room full, you appear anywhere, as without a bed.
+- **Whose bed it is** is known only to the session. The server sends the engine a join that names a cell, and the recording holds that cell. Beds have no owner, so anyone can lie in yours or take it apart.
+- **Animals no longer arrive in closed rooms.** Before this, a herbivore or predator that wandered into the world could land inside a home.
+- **E goes round five things** now: wall, door, bed, hearth, plant, and the keys 1 to 5 pick one at once. The panel says how far your bed is and in which direction.
+- **Bots** build a bed whenever they carry enough for one.
+
+Dying costs less with a bed: you lose what you carry and a few seconds, and wake up three quarters full. Whether that makes starving at home a way to eat is for the playtest to answer.
+
+### The village
+
+Every new world has a village ([g3-plan.md](g3-plan.md), step 8): three houses with two beds each on a street, and a walled plot with 30 plants. Players without a bed of their own start there, also after a death: in a bed, or else elsewhere indoors, or else in the plot. That is room for 51; when it is full, people appear anywhere, as before.
+
+- **No animal gets in.** The houses and the plot are closed rooms with doors. A new player who does nothing at all lives through the first night.
+- **Nobody takes it apart, and nobody builds in it.** The server drops such inputs before the engine sees them and tells the player why (`keepVillage` in `village.go`). It goes by place and not by player, so bots obey it too. Trees that grow there may be cut, and anyone may eat and plant in the plot.
+- **Where it is follows from the seed** (`findVillage`): dry ground without rock, with as much meadow as possible and water nearby. Of 40 seeds all have one, 38 within 6 steps of water and 36 on nine tenths meadow. A server that loads a checkpoint finds it again by looking there, so nothing about it is stored. A world too small for one has none.
+- **It is built in the game layer**, into the finished world and before the first tick. What was placed on its ground makes way.
+- **The client** draws its ground as trodden earth, and the panel says which way it is until you have a bed.
+- **Load:** 1000 bots on 200x200 get 1.39 KB each per tick with and without it. 100 bots on 64x64 get about 1.7 KB instead of 1.4, because half of them start on one screen. `simworld-bots -village=false` leaves it out.
+
+### Cooking
+
+A plant used to give a person all of its energy, so one plant fed two people for good. Now a person gets 12% of what they bite off, and 25% next to a hearth ([g3-plan.md](g3-plan.md), step 9; [spec](tick-semantics.md#feeding)). Animals still get everything, so herds and pens did not change, and prey is now by far the most filling food.
+
+- **A hearth costs 4 wood and 6 stone** and blocks like a wall. Whoever eats a plant while standing next to one eats it cooked. Nothing is carried: the hearth belongs in the middle of the field. The village has one in its plot.
+- **Bites are three times as big** (225 energy), so that a meal does not take all day: 11 seconds from half full to full on raw plants, 5 at a hearth.
+- **A plant too small to feed anyone is left to grow.** The use key skips it and the client says why.
+
+How long someone lives who is sealed in with a field that starts as seedlings, over 12 seeds and 6 days on barren ground (`FARM=1 go test ./internal/game -run TestFarms -v`):
+
+| Plants | 1 | 2 | 3 | 4 | 5 | 6 |
+| --- | --- | --- | --- | --- | --- | --- |
+| Raw | 1.5 days | 2.5 | 3.8 | all 6, but losing weight | all 6, 75% full | all 6, 76% full |
+| With a hearth | 1.5 days | all 6, 75% full | all 6, 76% full | all 6 | all 6 | all 6 |
+
+This is for someone who sits still. Walking costs as much again, so a person who is out half the day needs half as many plants more. On a meadow, one plant fewer does.
+
+- **The village plot** keeps 8 people three quarters full for 3 days, the longest and most that was measured, whether or not they replant (`PLOT=1`, 6 seeds).
+- **In the wild**, over 12 seeds with four scripted players each (`SURVIVAL=1`, which compares with the old food as "rich food"), those who eat starve at most 0.02 times a day, as before. A hunter who shelters at night lives 3234 ticks against 3468, and one who does not 1617 against 1654.
 
 ## Later, roughly in order
 

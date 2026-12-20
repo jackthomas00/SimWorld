@@ -214,6 +214,7 @@ const (
 	structureTree    = 1
 	structureDoor    = 3
 	structureOutcrop = 4
+	structureBed     = 5
 )
 
 // doorOdds is how many of the things a bot builds are doors, one in so many,
@@ -291,6 +292,10 @@ type bot struct {
 	bite, hungry    int64
 	carry, wallWood int64 // zero when the world has no building
 	doorWood        int64 // zero when the world has no doors
+	bedWood         int64 // with bedStone, zero when the world has no beds
+	bedStone        int64
+	hearthWood      int64 // the same for hearths
+	hearthStone     int64
 	stoneCarry      int64 // zero when the world has no stone
 	// From /game/terrain: a bit per cell, set where there is water.
 	water      []byte
@@ -393,9 +398,13 @@ func (b *bot) readRules(ctx context.Context) error {
 		Bite int64 `json:"bite"`
 		Full int64 `json:"full"`
 
-		Carry    int64 `json:"carry"`
-		WallWood int64 `json:"wallWood"`
-		DoorWood int64 `json:"doorWood"`
+		Carry       int64 `json:"carry"`
+		WallWood    int64 `json:"wallWood"`
+		DoorWood    int64 `json:"doorWood"`
+		BedWood     int64 `json:"bedWood"`
+		BedStone    int64 `json:"bedStone"`
+		HearthWood  int64 `json:"hearthWood"`
+		HearthStone int64 `json:"hearthStone"`
 
 		StoneCarry int64 `json:"stoneCarry"`
 	}
@@ -404,6 +413,8 @@ func (b *bot) readRules(ctx context.Context) error {
 	}
 	b.bite, b.hungry = r.Bite, b.cfg.Hungry
 	b.carry, b.wallWood, b.doorWood = r.Carry, r.WallWood, r.DoorWood
+	b.bedWood, b.bedStone = r.BedWood, r.BedStone
+	b.hearthWood, b.hearthStone = r.HearthWood, r.HearthStone
 	b.stoneCarry = r.StoneCarry
 	if b.hungry == 0 {
 		b.hungry = r.Full * 3 / 4
@@ -623,13 +634,13 @@ func (b *bot) decide(ctx context.Context, tick uint64) {
 			predators = append(predators, at)
 		}
 	}
-	// What keeps a person out: water, and every structure but a door. A door's cell is
-	// free to walk into, but not to build on.
+	// What keeps a person out: water, and every structure but a door or a
+	// bed. Their cells are free to walk into, but not to build on.
 	filled := make(map[position]bool, len(b.structures))
 	built := make(map[position]bool, len(b.structures))
 	for _, s := range b.structures {
 		built[position{s.X, s.Y}] = true
-		filled[position{s.X, s.Y}] = s.Kind != structureDoor
+		filled[position{s.X, s.Y}] = s.Kind != structureDoor && s.Kind != structureBed
 	}
 	for dy := int32(-1); dy <= 1; dy++ {
 		for dx := int32(-1); dx <= 1; dx++ {
@@ -680,7 +691,7 @@ func (b *bot) decide(ctx context.Context, tick uint64) {
 			}
 		}
 		// What it can gather from with the lowest ID in reach: a tree or
-		// outcrop it has room for, or a wall or door if boxed in.
+		// outcrop it has room for, or anything built if boxed in.
 		gathers := func(s structure) bool {
 			switch s.Kind {
 			case structureTree:
@@ -719,9 +730,16 @@ func (b *bot) decide(ctx context.Context, tick uint64) {
 				break
 			}
 			at := ground[b.rng.IntN(len(ground))]
-			door := b.doorWood > 0 && me.Wood >= b.doorWood && b.rng.IntN(doorOdds) == 0
+			build := map[string]any{"x": at.X, "y": at.Y}
+			if b.hearthStone > 0 && me.Wood >= b.hearthWood && me.Stone >= b.hearthStone && b.rng.IntN(2) == 0 {
+				build["hearth"] = true
+			} else if b.bedStone > 0 && me.Wood >= b.bedWood && me.Stone >= b.bedStone {
+				build["bed"] = true
+			} else if b.doorWood > 0 && me.Wood >= b.doorWood && b.rng.IntN(doorOdds) == 0 {
+				build["door"] = true
+			}
 			kind = "build"
-			input = map[string]any{"build": map[string]any{"x": at.X, "y": at.Y, "door": door}}
+			input = map[string]any{"build": build}
 		case len(predators) > 0:
 			// Keep only the cells farthest from the nearest predator.
 			safety := func(p position) int32 {

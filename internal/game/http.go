@@ -47,7 +47,7 @@ type structureJSON struct {
 	Kind sim.StructureKind `json:"kind"`
 	X    int32             `json:"x"`
 	Y    int32             `json:"y"`
-	// Wood and Stone are what it holds. One of them is zero and left out.
+	// Wood and Stone are what it holds. Zero is left out.
 	Wood  int64 `json:"wood,omitempty"`
 	Stone int64 `json:"stone,omitempty"`
 }
@@ -63,6 +63,17 @@ type youJSON struct {
 	Died string `json:"died,omitempty"`
 	// Lived is how many ticks that person lasted.
 	Lived sim.Tick `json:"lived,omitempty"`
+	// Bed is where the player's next person appears, if it is in a room.
+	Bed *bedJSON `json:"bed,omitempty"`
+}
+
+// bedJSON is the bed a player built last, while it stands.
+type bedJSON struct {
+	X int32 `json:"x"`
+	Y int32 `json:"y"`
+	// Safe is whether it is in a closed room. Their next person appears there
+	// only then.
+	Safe bool `json:"safe,omitempty"`
 }
 
 // biteJSON is a predator biting this player's person.
@@ -81,6 +92,8 @@ type outcomeJSON struct {
 	// or stone it brought.
 	Target sim.EntityID `json:"target,omitempty"`
 	Gained int64        `json:"gained,omitempty"`
+	// Stone is whether a gather brought stone and not wood.
+	Stone bool `json:"stone,omitempty"`
 }
 
 type joinJSON struct {
@@ -101,18 +114,25 @@ type gatherRequest struct {
 	Target sim.EntityID `json:"target"`
 }
 
-// buildRequest names the cell to build on, and whether a door goes there
-// instead of a wall.
+// buildRequest names the cell to build on, and whether something other than
+// a wall goes there.
 type buildRequest struct {
-	X    int32 `json:"x"`
-	Y    int32 `json:"y"`
-	Door bool  `json:"door,omitempty"`
+	X      int32 `json:"x"`
+	Y      int32 `json:"y"`
+	Door   bool  `json:"door,omitempty"`
+	Bed    bool  `json:"bed,omitempty"`
+	Hearth bool  `json:"hearth,omitempty"`
 }
 
 func (b buildRequest) intent(actor sim.EntityID) sim.BuildIntent {
 	kind := sim.StructureWall
-	if b.Door {
+	switch {
+	case b.Door:
 		kind = sim.StructureDoor
+	case b.Bed:
+		kind = sim.StructureBed
+	case b.Hearth:
+		kind = sim.StructureHearth
 	}
 	return sim.BuildIntent{ActorID: actor, To: sim.Position{X: b.X, Y: b.Y}, Kind: kind}
 }
@@ -213,6 +233,10 @@ func (s *Server) handleInput(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, errors.New("input has more than one gather, build or plant"))
 		return
 	}
+	if b := req.Build; b != nil && (b.Door && b.Bed || b.Door && b.Hearth || b.Bed && b.Hearth) {
+		writeError(w, http.StatusBadRequest, errors.New("build names more than one thing"))
+		return
+	}
 	if req.Hold != nil {
 		if err := req.Hold.validate(); err != nil {
 			writeError(w, http.StatusBadRequest, err)
@@ -269,7 +293,7 @@ func (s *Server) handleSession(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnauthorized, errNoSession)
 		return
 	}
-	writeJSON(w, http.StatusOK, youJSON{Tick: s.frameTick, Player: ses.player, Creature: ses.creature})
+	writeJSON(w, http.StatusOK, youJSON{Tick: s.frameTick, Player: ses.player, Creature: ses.creature, Bed: s.bedOf(ses)})
 }
 
 func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
@@ -299,7 +323,7 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 	}
 	sub := &subscriber{s: ses, ch: make(chan push, 1)}
 	// Start with the latest tick, so a reloaded page has its window at once.
-	sub.ch <- push{s.view, ses.creature, youEvent(ses, s.frameTick)}
+	sub.ch <- push{s.view, ses.creature, s.youEvent(ses)}
 	s.subs[sub] = struct{}{}
 	ses.streams++
 	s.mu.Unlock()
