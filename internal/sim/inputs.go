@@ -50,6 +50,12 @@ type PlayerPlant struct {
 	Intent PlantIntent `json:"intent"`
 }
 
+// PlayerStore is an intent a player submits to use a store.
+type PlayerStore struct {
+	Player PlayerID    `json:"player"`
+	Intent StoreIntent `json:"intent"`
+}
+
 // TickInputs holds every external input for one tick. Order within each list
 // does not matter: inputs are sorted into canonical order before checking.
 type TickInputs struct {
@@ -60,12 +66,13 @@ type TickInputs struct {
 	Gather   []PlayerGather `json:"gather,omitempty"`
 	Build    []PlayerBuild  `json:"build,omitempty"`
 	Plant    []PlayerPlant  `json:"plant,omitempty"`
+	Store    []PlayerStore  `json:"store,omitempty"`
 }
 
 func (in TickInputs) empty() bool {
 	return len(in.Joins) == 0 && len(in.Releases) == 0 &&
 		len(in.Move) == 0 && len(in.Feed) == 0 &&
-		len(in.Gather) == 0 && len(in.Build) == 0 && len(in.Plant) == 0
+		len(in.Gather) == 0 && len(in.Build) == 0 && len(in.Plant) == 0 && len(in.Store) == 0
 }
 
 // InputResult says whether an input was accepted, and why not.
@@ -142,7 +149,7 @@ type IntentOutcome[T any, R interface {
 	// Phase is the resolver's verdict. It means something only when Result is
 	// InputAccepted: an intent that fails the checks never reaches its phase.
 	Phase R
-	// Gained is the energy a feeding brought or the wood or stone a gather did, and
+	// Gained is the energy a feeding brought or the wood, stone or food a gather did, and
 	// zero for anything else.
 	Gained int64
 }
@@ -177,6 +184,7 @@ type TickReport struct {
 	Gather   []IntentOutcome[PlayerGather, WorkRejection]
 	Build    []IntentOutcome[PlayerBuild, WorkRejection]
 	Plant    []IntentOutcome[PlayerPlant, WorkRejection]
+	Store    []IntentOutcome[PlayerStore, WorkRejection]
 	// Bites are what predators did to people, in the order it happened. They
 	// are the one part of the report that answers no input.
 	Bites []Bite
@@ -253,6 +261,11 @@ func (r *TickReport) addWork(result WorkResult) {
 			o.Phase = verdicts[o.Input.Intent.ActorID].Result
 		}
 	}
+	for i := range r.Store {
+		if o := &r.Store[i]; o.Accepted() {
+			o.Phase = verdicts[o.Input.Intent.ActorID].Result
+		}
+	}
 }
 
 // Canonical returns a sorted copy of in, the order inputs are checked in and
@@ -266,6 +279,7 @@ func (in TickInputs) Canonical() TickInputs {
 		Gather:   slices.Clone(in.Gather),
 		Build:    slices.Clone(in.Build),
 		Plant:    slices.Clone(in.Plant),
+		Store:    slices.Clone(in.Store),
 	}
 	slices.SortStableFunc(out.Joins, func(a, b Join) int {
 		return cmp.Or(cmp.Compare(a.Player, b.Player), compareCells(a.At, b.At))
@@ -307,6 +321,16 @@ func (in TickInputs) Canonical() TickInputs {
 			cmp.Compare(a.Intent.ActorID, b.Intent.ActorID),
 			cmp.Compare(a.Intent.To.X, b.Intent.To.X),
 			cmp.Compare(a.Intent.To.Y, b.Intent.To.Y),
+			cmp.Compare(a.Player, b.Player),
+		)
+	})
+	slices.SortStableFunc(out.Store, func(a, b PlayerStore) int {
+		return cmp.Or(
+			cmp.Compare(a.Intent.ActorID, b.Intent.ActorID),
+			cmp.Compare(a.Intent.StoreID, b.Intent.StoreID),
+			cmp.Compare(a.Intent.Food, b.Intent.Food),
+			cmp.Compare(a.Intent.Wood, b.Intent.Wood),
+			cmp.Compare(a.Intent.Stone, b.Intent.Stone),
 			cmp.Compare(a.Player, b.Player),
 		)
 	})
@@ -477,7 +501,7 @@ func applyInputs(
 	for _, f := range in.Feed {
 		o := IntentOutcome[PlayerFeed, FeedRejection]{Input: f, Result: mayAct(f.Player, f.Intent.ActorID)}
 		_, plant := snapshot.Plants[f.Intent.TargetID]
-		if o.Accepted() && plant && f.Intent.Amount > people.Bite {
+		if o.Accepted() && (plant || f.Intent.TargetID == f.Intent.ActorID) && f.Intent.Amount > people.Bite {
 			o.Result = InputRejectedBiteTooLarge
 		}
 		if o.Accepted() && people.Full > 0 && snapshot.Creatures[f.Intent.ActorID].Energy >= people.Full {
@@ -510,6 +534,13 @@ func applyInputs(
 			work.plant = append(work.plant, p.Intent)
 		}
 		report.Plant = append(report.Plant, o)
+	}
+	for _, u := range in.Store {
+		o := IntentOutcome[PlayerStore, WorkRejection]{Input: u, Result: mayAct(u.Player, u.Intent.ActorID)}
+		if o.Accepted() {
+			work.store = append(work.store, u.Intent)
+		}
+		report.Store = append(report.Store, o)
 	}
 	return report, accepted, work, nil
 }

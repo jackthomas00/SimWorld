@@ -55,6 +55,8 @@ type WorldSettings struct {
 	HerbivoreLifespan, PredatorLifespan uint32
 	// PlantGrowth is the energy each plant gains per tick, in game units.
 	PlantGrowth int64
+	// PlantMax is the energy at which a plant is ripe and stops growing.
+	PlantMax int64
 	// SproutEnergy is what a plant that comes up by itself on a meadow holds,
 	// in game units. It is most of what herbivores live on, so it sets how
 	// many there are.
@@ -97,8 +99,10 @@ type WorldSettings struct {
 	PersonFleeRadius int32
 	// PersonStrike is how far a person can reach a herbivore, 1 or 2 cells.
 	PersonStrike int32
-	// Village builds the beginner village, where there is room for it.
-	Village bool
+	// Village builds the beginner village, where there is room for it, and
+	// StoreFood is the food in its store at the start, in game units.
+	Village   bool
+	StoreFood int64
 	// PersonHealth is how many bites kill a person, and BiteEvery how many
 	// ticks a predator takes between two. A wounded person heals one every
 	// HealEvery ticks while they have at least HealAt energy.
@@ -142,6 +146,9 @@ func DefaultWorldSettings() WorldSettings {
 		// At the engine's 10 one plant fed about five herbivores forever, so
 		// only predators held their numbers down.
 		PlantGrowth: 2,
+		// A seedling is ripe after 15 minutes of nobody touching it, so a field
+		// that nobody harvests is worth no more tomorrow.
+		PlantMax: 24 * EnergyScale,
 		// Two bites. At the engine's five there were about 400 herbivores on
 		// 64x64, over twice as many as now, and they left half the plants.
 		SproutEnergy: 2 * EnergyScale,
@@ -169,7 +176,11 @@ func DefaultWorldSettings() WorldSettings {
 			// Nearly every bite gives a seed, so one meal fills your pockets. A
 			// seedling holds less than a seed takes: it has to grow before it
 			// gives one back.
-			SeedCarry: 10, SeedBite: EnergyScale, SeedlingEnergy: EnergyScale / 3},
+			SeedCarry: 10, SeedBite: EnergyScale, SeedlingEnergy: EnergyScale / 3,
+			// A ripe plant takes 72 ticks to bring in and gives 360 food, about a
+			// fifth of what a person eats in a day. Ten people eat three quarters
+			// of what a whole field of 40 gives.
+			Harvest: 25, HarvestShare: 20, HarvestSeeds: 2, FoodCarry: 20 * EnergyScale},
 		// A person lives as a herbivore does, and can hunt as well as graze.
 		// Going from half full to full takes 56 bites of raw plants, 11 seconds
 		// in which you stand still, or 27 beside a hearth.
@@ -183,6 +194,8 @@ func DefaultWorldSettings() WorldSettings {
 		// average and 12 in the slowest tenth. If prey ran only at 2 cells, it
 		// would be 3 and 6, and with a reach of 1 it is 13 and 30.
 		PersonFleeRadius: 3, PersonStrike: 2, Village: true,
+		// A day and a half for ten people.
+		StoreFood: 400 * EnergyScale,
 		// A lone predator needs 8 ticks from its first bite to its third, 1.6
 		// seconds at 5 ticks a second. Healing one takes 10 seconds.
 		PersonHealth: 3, BiteEvery: 4, HealEvery: 50, HealAt: 20 * EnergyScale,
@@ -229,7 +242,8 @@ func NewWorld(seed uint64, size int32, s WorldSettings) (*sim.World, error) {
 		behavior.PredatorReproduceAt = math.MaxInt64
 	}
 	rules.Environment.Fertility = s.Fertility
-	rules.Environment.PlantGrowth = s.PlantGrowth
+	rules.Environment.PlantGrowth, rules.Environment.PlantMax = s.PlantGrowth, s.PlantMax
+	rules.Environment.RoomsStayBare = true
 	rules.Environment.SproutEnergy = s.SproutEnergy
 	rules.Reproduction.Herbivore.CrowdLimit = s.HerbivoreCrowdLimit
 	rules.Reproduction.Predator.CrowdLimit = s.PredatorCrowdLimit

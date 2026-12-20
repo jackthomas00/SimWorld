@@ -9,12 +9,13 @@ import (
 
 // FeedIntent asks the actor to eat the entity identified by TargetID. Entity
 // IDs are unique across creature and plant stores, so the target's kind is
-// determined by which store holds it.
+// determined by which store holds it. A person who names themselves eats of the
+// food they carry.
 type FeedIntent struct {
 	ActorID  EntityID `json:"actor"`
 	TargetID EntityID `json:"target"`
-	// Amount is the energy requested from a plant. It must be positive for
-	// plant targets and is ignored for prey, which is consumed whole. A
+	// Amount is the energy requested from a plant or from carried food. It must
+	// be positive for those and is ignored for prey, which is consumed whole. A
 	// person with more than one health is only wounded.
 	Amount int64 `json:"amount"`
 }
@@ -36,6 +37,7 @@ const (
 	FeedRejectedInsufficientFood
 	FeedRejectedCorner
 	FeedRejectedBetweenBites
+	FeedRejectedNoFood
 )
 
 func (r FeedRejection) String() string {
@@ -66,6 +68,8 @@ func (r FeedRejection) String() string {
 		return "structures block the corner"
 	case FeedRejectedBetweenBites:
 		return "between bites"
+	case FeedRejectedNoFood:
+		return "not carrying that much food"
 	default:
 		return fmt.Sprintf("FeedRejection(%d)", uint8(r))
 	}
@@ -192,7 +196,7 @@ func resolveFeeding(
 			return FeedingResult{}, err
 		}
 		o.Gained = gained
-		if target := state.Creatures[o.Intent.TargetID]; target.Kind == KindPerson {
+		if target := state.Creatures[o.Intent.TargetID]; target.Kind == KindPerson && target.ID != o.Intent.ActorID {
 			bites = append(bites, Bite{
 				Predator: o.Intent.ActorID, Person: target.ID, Player: target.Controller, Killed: !target.IsAlive(),
 			})
@@ -214,6 +218,16 @@ func validateFeedIntent(state *WorldState, structures structureCells, intent Fee
 	}
 	if actor.Energy <= rules.EnergyCost {
 		return FeedRejectedInsufficientEnergy
+	}
+
+	if intent.TargetID == actor.ID && actor.Kind == KindPerson {
+		switch {
+		case intent.Amount <= 0:
+			return FeedRejectedInvalidAmount
+		case actor.Food < intent.Amount:
+			return FeedRejectedNoFood
+		}
+		return FeedAccepted
 	}
 
 	if plant, isPlant := state.Plants[intent.TargetID]; isPlant {
@@ -285,7 +299,13 @@ func applyFeedIntent(state *WorldState, structures structureCells, intent FeedIn
 	actor := state.Creatures[intent.ActorID]
 
 	var gained int64
-	if plant, isPlant := state.Plants[intent.TargetID]; isPlant {
+	if intent.TargetID == actor.ID {
+		gained = intent.Amount
+		if err := checkEnergyHeadroom(actor, gained, rules.EnergyCost); err != nil {
+			return 0, err
+		}
+		actor.Food -= gained
+	} else if plant, isPlant := state.Plants[intent.TargetID]; isPlant {
 		gained = intent.Amount
 		if actor.Kind == KindPerson {
 			gained = rules.PlantGain(intent.Amount, structures.hearthBeside(actor.Position))

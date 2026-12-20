@@ -503,3 +503,36 @@ func TestPressingForABed(t *testing.T) {
 		t.Error("the use key takes a bed apart")
 	}
 }
+
+// A press on a plant to gather harvests it, until no more can be carried. The
+// use key eats carried food before plants, but prey before both.
+func TestHarvestingAndEatingCarriedFood(t *testing.T) {
+	me := at(5, 5)
+	g := groundWith(map[sim.Position]sim.EntityKind{me: sim.KindPerson}, nil, map[sim.Position]int64{at(5, 4): 9})
+	g.rules.FoodCarry = 100
+	var id sim.EntityID
+	for id = range g.state.Creatures {
+	}
+	act := func(food int64, h holdRequest) *session {
+		c := g.state.Creatures[id]
+		c.Food = food
+		g.state.Creatures[id] = c
+		ses := &session{creature: id}
+		ses.hold.now = h
+		g.act(ses)
+		return ses
+	}
+	press := holdRequest{Press: &pressRequest{Kind: pressGather, X: 5, Y: 4}}
+	if ses := act(0, press); ses.gather == nil || ses.gather.Target != g.plantAt(at(5, 4)) {
+		t.Errorf("harvest = %+v", ses.gather)
+	}
+	if ses := act(100, press); ses.gather != nil {
+		t.Errorf("harvests with full arms: %+v", ses.gather)
+	}
+	if ses := act(30, holdRequest{Use: true}); ses.feed == nil || ses.feed.Target != id || ses.feed.Amount != 30 {
+		t.Errorf("eats %+v, want the 30 carried", ses.feed)
+	}
+	if ses := act(0, holdRequest{Use: true}); ses.feed == nil || ses.feed.Target != g.plantAt(at(5, 4)) {
+		t.Errorf("eats %+v, want the plant", ses.feed)
+	}
+}

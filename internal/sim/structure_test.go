@@ -17,7 +17,7 @@ func TestValidateStateRejectsInvalidStructures(t *testing.T) {
 		want   string
 	}{
 		{"valid", func(*WorldState, *Structure) {}, ""},
-		{"unknown kind", func(_ *WorldState, st *Structure) { st.Kind = 7 }, "unknown kind"},
+		{"unknown kind", func(_ *WorldState, st *Structure) { st.Kind = 8 }, "unknown kind"},
 		{"outcrop", func(_ *WorldState, st *Structure) { st.Kind, st.Wood, st.Stone = StructureOutcrop, 0, 5 }, ""},
 		{"outcrop without stone", func(_ *WorldState, st *Structure) { st.Kind, st.Wood = StructureOutcrop, 0 }, "must hold stone"},
 		{"outcrop with wood", func(_ *WorldState, st *Structure) { st.Kind, st.Stone = StructureOutcrop, 5 }, "must hold stone"},

@@ -67,7 +67,7 @@ func TestStateHashDiffersAcrossSeeds(t *testing.T) {
 // alters simulation results, intended or not. If the change was intended,
 // update the constant and say why in the commit message.
 func TestStateHashGolden(t *testing.T) {
-	const want = "e672f19902556a825db6ee99853fe5477f79422e33e2ca9c40e2fc9886307e86"
+	const want = "80c0e55af70cd220717777d0531879fdc650b6cad9521cc739afec3a2d7a5911"
 
 	w := hashedWorld(t, 24, 42)
 	for tick := 1; tick <= 200; tick++ {
@@ -145,6 +145,7 @@ func TestStateHashCoversEveryField(t *testing.T) {
 		{"creature wood", func(s *WorldState) { creature(s, func(c *Creature) { c.Wood++ }) }},
 		{"creature stone", func(s *WorldState) { creature(s, func(c *Creature) { c.Stone++ }) }},
 		{"creature seeds", func(s *WorldState) { creature(s, func(c *Creature) { c.Seeds++ }) }},
+		{"creature food", func(s *WorldState) { creature(s, func(c *Creature) { c.Food++ }) }},
 		{"creature version", func(s *WorldState) { creature(s, func(c *Creature) { c.Version++ }) }},
 		{"plant removed", func(s *WorldState) { s.PlantIDs = nil }},
 		{"plant x", func(s *WorldState) { plant(s, func(p *Plant) { p.Position.X++ }) }},
@@ -160,6 +161,7 @@ func TestStateHashCoversEveryField(t *testing.T) {
 		{"structure y", func(s *WorldState) { structure(s, func(st *Structure) { st.Position.Y++ }) }},
 		{"structure wood", func(s *WorldState) { structure(s, func(st *Structure) { st.Wood++ }) }},
 		{"structure stone", func(s *WorldState) { structure(s, func(st *Structure) { st.Stone++ }) }},
+		{"structure food", func(s *WorldState) { structure(s, func(st *Structure) { st.Food++ }) }},
 		{"structure version", func(s *WorldState) { structure(s, func(st *Structure) { st.Version++ }) }},
 		// The same IDs moved between the creature and plant lists must not
 		// collide, which the length prefixes guarantee.

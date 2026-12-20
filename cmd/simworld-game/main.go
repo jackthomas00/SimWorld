@@ -29,7 +29,7 @@ func main() {
 	hz := flag.Float64("hz", 5, "ticks per second")
 	cpEvery := flag.Int("checkpoint-every", 100, "ticks between checkpoints")
 	syncEvery := flag.Int("sync-every", 1, "ticks between input log syncs (a crash loses at most this many)")
-	villagers := flag.Int("villagers", 1, "people in the village whom the server plays")
+	villagers := flag.Int("villagers", 10, "people in the village whom the server plays")
 	flag.Parse()
 	if flag.NArg() > 0 {
 		fmt.Fprintf(os.Stderr, "unexpected arguments: %v\n", flag.Args())

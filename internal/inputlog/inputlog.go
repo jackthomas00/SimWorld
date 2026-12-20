@@ -27,8 +27,9 @@ import (
 // Format is the file format version. Bump it whenever a line changes shape or
 // a type it embeds changes its JSON encoding, or when old logs would no longer
 // replay, as when format 6 changed the random streams and format 7 the state
-// hash. Format 8 added the cell a join may name.
-const Format = 8
+// hash. Format 8 added the cell a join may name, and
+// format 9 stores.
+const Format = 9
 
 var (
 	ErrFormat = errors.New("unsupported input log format")

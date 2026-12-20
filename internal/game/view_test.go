@@ -131,7 +131,7 @@ func TestPlayRulesFollowTheWorld(t *testing.T) {
 	s := DefaultWorldSettings()
 	want = playRules{
 		Bite: s.PersonBite, Upkeep: s.PersonUpkeep, StepCost: s.StepCost, Full: s.PersonFull,
-		Night: s.Night, Strike: s.PersonStrike, Carry: s.Work.Carry, WallWood: s.Work.WallWood, DoorWood: s.Work.DoorWood, BedWood: s.Work.BedWood, BedStone: s.Work.BedStone, HearthWood: s.Work.HearthWood, HearthStone: s.Work.HearthStone, RawShare: s.RawShare, CookedShare: s.CookedShare, PlantGrowth: s.PlantGrowth, SeedCarry: s.Work.SeedCarry, TreeWood: s.TreeWood, StoneCarry: s.Work.StoneCarry, OutcropStone: s.OutcropStone,
+		Night: s.Night, Strike: s.PersonStrike, Carry: s.Work.Carry, WallWood: s.Work.WallWood, DoorWood: s.Work.DoorWood, BedWood: s.Work.BedWood, BedStone: s.Work.BedStone, HearthWood: s.Work.HearthWood, HearthStone: s.Work.HearthStone, RawShare: s.RawShare, CookedShare: s.CookedShare, PlantGrowth: s.PlantGrowth, SeedCarry: s.Work.SeedCarry, FoodCarry: s.Work.FoodCarry, HarvestShare: s.Work.HarvestShare, TreeWood: s.TreeWood, StoneCarry: s.Work.StoneCarry, OutcropStone: s.OutcropStone,
 		Health: s.PersonHealth, HealAt: s.HealAt, Sense: 3,
 		Weak: s.HerbivoreNewborn, Stages: [2]int64{10 * EnergyScale, 17 * EnergyScale},
 	}

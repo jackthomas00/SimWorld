@@ -52,6 +52,10 @@ type Creature struct {
 	// Seeds is how many seeds the creature carries. It is never negative.
 	Seeds int64 `json:"seeds"`
 
+	// Food is how much harvested food the creature carries, in the energy it
+	// gives whoever eats it. It is never negative.
+	Food int64 `json:"food"`
+
 	// Incremented whenever this creature's committed state changes.
 	Version uint64 `json:"version"`
 }
@@ -88,6 +92,10 @@ const (
 	// StructureHearth blocks everyone. People who eat a plant next to one eat it
 	// cooked: see FeedingRules.CookedShare.
 	StructureHearth
+	// StructureStore blocks everyone and holds food, wood and stone that people
+	// put in and take out (StoreIntent). It may be empty. Nobody can build one or
+	// take one down.
+	StructureStore
 )
 
 func (k StructureKind) String() string {
@@ -104,6 +112,8 @@ func (k StructureKind) String() string {
 		return "bed"
 	case StructureHearth:
 		return "hearth"
+	case StructureStore:
+		return "store"
 	default:
 		return fmt.Sprintf("StructureKind(%d)", uint8(k))
 	}
@@ -111,7 +121,7 @@ func (k StructureKind) String() string {
 
 // Structure is something that fills a whole cell: no living creature, living
 // plant or other structure shares it, except a person in a door or bed. It holds
-// materials, and one with none left does not exist.
+// materials, and one with none left does not exist, except a store.
 type Structure struct {
 	ID       EntityID      `json:"id"`
 	Kind     StructureKind `json:"kind"`
@@ -123,14 +133,24 @@ type Structure struct {
 	Wood  int64 `json:"wood"`
 	Stone int64 `json:"stone"`
 
+	// Food is how much food a store holds, in the energy it gives whoever eats
+	// it. Every other kind holds none.
+	Food int64 `json:"food"`
+
 	// Incremented whenever this structure's committed state changes.
 	Version uint64 `json:"version"`
 }
 
 // stocked reports whether the structure holds what its kind has to: some stone
 // and no wood for an outcrop, some of either for a bed or hearth, and some wood and no
-// stone for any other.
+// stone for any other. A store may hold nothing, and only it holds food.
 func (s Structure) stocked() bool {
+	if s.Kind == StructureStore {
+		return s.Wood >= 0 && s.Stone >= 0 && s.Food >= 0
+	}
+	if s.Food != 0 {
+		return false
+	}
 	switch s.Kind {
 	case StructureOutcrop:
 		return s.Stone > 0 && s.Wood == 0

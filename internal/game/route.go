@@ -10,7 +10,11 @@ var neighbors = [8][2]int32{{0, -1}, {1, 0}, {0, 1}, {-1, 0}, {1, -1}, {1, 1}, {
 // water and structures go. Everything that looks for a way asks this one
 // function, so a rule on who may use a door belongs here.
 func (g ground) canPass(a, b sim.Position) bool {
-	return b.InBounds(g.view.width, g.view.height) && !g.blocked(b) && !g.cornerClosed(a, b)
+	return g.view.canPass(a, b)
+}
+
+func (v *tickView) canPass(a, b sim.Position) bool {
+	return b.InBounds(v.width, v.height) && !v.blocked(b) && !v.cornerClosed(a, b)
 }
 
 // route finds the shortest way on foot from a cell to the nearest one that is a
@@ -37,18 +41,19 @@ func (g ground) search(from sim.Position, limit int, goal func(sim.Position) boo
 		at, first sim.Position
 		steps     int
 	}
-	seen := make([]bool, int(g.view.width)*int(g.view.height))
-	seen[cellOf(from, g.view.width)] = true
+	v := g.view
+	seen := make([]bool, len(v.solid))
+	seen[cellOf(from, v.width)] = true
 	queue := []reached{{at: from}}
 	for i := 0; i < len(queue) && queue[i].steps < limit; i++ {
 		r := queue[i]
 		for _, d := range neighbors {
 			p := sim.Position{X: r.at.X + d[0], Y: r.at.Y + d[1]}
-			if !p.InBounds(g.view.width, g.view.height) || seen[cellOf(p, g.view.width)] ||
-				!g.canPass(r.at, p) || around && g.has(p, viewCreature) {
+			if !p.InBounds(v.width, v.height) || seen[cellOf(p, v.width)] ||
+				!v.canPass(r.at, p) || around && v.crowded[cellOf(p, v.width)] {
 				continue
 			}
-			seen[cellOf(p, g.view.width)] = true
+			seen[cellOf(p, v.width)] = true
 			first := r.first
 			if r.steps == 0 {
 				first = p

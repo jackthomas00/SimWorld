@@ -29,6 +29,9 @@ type EnvironmentRules struct {
 	// PlantGrowth is added to every living plant each tick. It must be
 	// non-negative. Depleted plants do not regrow.
 	PlantGrowth int64
+	// PlantMax is the energy at which a plant stops growing. It must be
+	// non-negative, and 0 means it never does.
+	PlantMax int64
 
 	// SeedThreshold enables seeding when positive: after growth, every living
 	// plant with at least this much energy places one seedling on a
@@ -53,6 +56,10 @@ type EnvironmentRules struct {
 	// Fertility limits seedlings and sprouts to fertile cells. The zero value
 	// disables it, so every cell is fertile.
 	Fertility FertilityRules
+
+	// RoomsStayBare keeps seedlings and sprouts out of closed rooms (Rooms), so
+	// a walled field grows only what people plant in it.
+	RoomsStayBare bool
 }
 
 // AgingRules sets each kind's lifespan in ticks; zero means no limit. At the

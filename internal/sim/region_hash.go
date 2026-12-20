@@ -18,10 +18,10 @@ func (d Digest) String() string {
 
 // Domain tags. Bump a version whenever its layout changes. The region task's
 // also covers how intents follow from the task: v11 has the layout of v10, but
-// random streams are derived differently, and v12 has stone in the creature and
-// structure encodings.
+// random streams are derived differently, v12 has stone in the creature and
+// structure encodings, and v13 food.
 const (
-	regionTaskDomain = "simworld/region-task/v12"
+	regionTaskDomain = "simworld/region-task/v13"
 	intentsDomain    = "simworld/intents/v1"
 )
 

@@ -45,6 +45,8 @@
     background: var(--bg); color: var(--ink); font: inherit; cursor: pointer;
   }
   button:hover { border-color: var(--muted); }
+  button:disabled { opacity: .4; cursor: default; }
+  .store { display: none; grid-template-columns: 1fr auto auto; gap: 6px; align-items: center; margin-top: 8px; font-size: 13px; }
   .big { font-size: 22px; font-weight: 600; font-variant-numeric: tabular-nums; }
   .muted { color: var(--muted); font-size: 12px; }
   .bar { height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; margin-top: 4px; }
@@ -110,10 +112,23 @@
     <div class="bar" id="woodBar"><div style="background:#b98a56"></div></div>
     <div id="stone" style="margin-top:8px"></div>
     <div class="bar" id="stoneBar"><div style="background:#8d95a1"></div></div>
+    <div id="food" style="margin-top:8px"></div>
+    <div class="bar" id="foodBar"><div style="background:#d9a441"></div></div>
     <div id="seeds" style="margin-top:8px"></div>
     <div class="muted" id="builds">&nbsp;</div>
     <div class="muted" id="where" style="margin-top:6px">&nbsp;</div>
     <div class="muted" id="home"></div>
+  </section>
+
+  <section id="stock" style="display:none">
+    <h2>The village</h2>
+    <div id="stockLine"></div>
+    <div class="muted" id="stockDays"></div>
+    <div class="store" id="store">
+      <span>Food</span><button data-what="food" data-way="1">Put in</button><button data-what="food" data-way="-1">Take</button>
+      <span>Wood</span><button data-what="wood" data-way="1">Put in</button><button data-what="wood" data-way="-1">Take</button>
+      <span>Stone</span><button data-what="stone" data-way="1">Put in</button><button data-what="stone" data-way="-1">Take</button>
+    </div>
   </section>
 
   <section id="villagersNearby" style="display:none">
@@ -130,9 +145,9 @@
     <h2>Controls</h2>
     <div class="keys">
       <span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></span><span>walk for as long as you hold it; two for a diagonal (arrows work too)</span>
-      <span><kbd>Space</kbd></span><span>hold to use whatever is marked: strike prey, or else eat a plant, or else take from a tree or outcrop</span>
+      <span><kbd>Space</kbd></span><span>hold to use whatever is marked: strike prey, or else eat the food you carry, or else a plant, or else take from a tree or outcrop</span>
       <span><kbd>Mouse</kbd></span><span>press on prey, a plant, a tree or an outcrop to do the same to that one; press on empty ground to build, and drag to build more. On something built, it takes the wood or stone back</span>
-      <span><kbd>Right</kbd></span><span>builds even where a plant grows</span>
+      <span><kbd>Right</kbd></span><span>on a plant, harvests it: that turns it into food you carry. When you are full, the left button does too</span>
       <span><kbd>E</kbd></span><span>switch between building walls, doors, beds and hearths, and planting seeds. <kbd>1</kbd>–<kbd>5</kbd> picks one at once</span>
     </div>
     <p class="muted" style="margin:8px 0 0"><span id="costs"></span> Plants are eaten standing still; everything else works on the run. You walk around animals, trees and outcrops by yourself.</p>
@@ -189,6 +204,7 @@ const SPRITES = {
   bedHalf:    ["dNNNNNNd", "d......d", "d..NN..d", "dNNNNNNd", "d..NN..d", "dNNNNNNd", "d......d", "dNNNNNNd"],
   hearth:     ["UVVVVVVU", "VuuuuuuV", "VuKRRKuV", "VuRYYRuV", "VuRYYRuV", "VuKHHKuV", "VuuuuuuV", "UVVVVVVU"],
   hearthHalf: ["UVV..VVU", "V......V", "V..KK..V", "...KK...", "V..HH...", "V.KHHK.V", "Vuu..uuV", "UVVVVVVU"],
+  store:      ["dNNNNNNd", "NBBNNggN", "NBBNNgGN", "dddddddd", "NNWWNvVN", "NWWWNVuN", "NNWWNNNN", "dddddddd"],
   predator:   ["p......p", "Pp....pP", "PPPPPPPP", "PYKPPYKP", "PPPPPPPP", "pPTpTpPp", ".pPPPPp.", ".p....p."],
 };
 function buildSprite(rows, flip) {
@@ -214,13 +230,14 @@ const structureSprite = (s) => s.kind === STRUCTURE_TREE ? SPR.tree
   : s.kind === STRUCTURE_OUTCROP ? SPR.outcrop
   : s.kind === STRUCTURE_BED ? ((s.wood || 0) < rules.bedWood || (s.stone || 0) < rules.bedStone ? SPR.bedHalf : SPR.bed)
   : s.kind === STRUCTURE_HEARTH ? ((s.wood || 0) < rules.hearthWood || (s.stone || 0) < rules.hearthStone ? SPR.hearthHalf : SPR.hearth)
+  : s.kind === STRUCTURE_STORE ? SPR.store
   : s.kind === STRUCTURE_DOOR ? (s.wood < rules.doorWood ? SPR.doorHalf : SPR.door)
   : s.wood < rules.wallWood ? SPR.wallHalf : SPR.wall;
 const plantSprite = (p) => [SPR.plantSmall, SPR.plantMid, SPR.plantBig][stageOf(p)];
 
 // ---------- Game API ----------
 const KIND_HERBIVORE = 2, KIND_PREDATOR = 3, KIND_PERSON = 4; // sim.EntityKind
-const STRUCTURE_TREE = 1, STRUCTURE_WALL = 2, STRUCTURE_DOOR = 3, STRUCTURE_OUTCROP = 4, STRUCTURE_BED = 5, STRUCTURE_HEARTH = 6; // sim.StructureKind
+const STRUCTURE_TREE = 1, STRUCTURE_WALL = 2, STRUCTURE_DOOR = 3, STRUCTURE_OUTCROP = 4, STRUCTURE_BED = 5, STRUCTURE_HEARTH = 6, STRUCTURE_STORE = 7; // sim.StructureKind
 const natural = (s) => s.kind === STRUCTURE_TREE || s.kind === STRUCTURE_OUTCROP; // what you gather from and walk around
 const TOKEN_KEY = "simworld-game-token"; // sessionStorage: one session per tab, kept across reloads
 
@@ -238,6 +255,7 @@ let creatures = new Map();     // id -> creature
 let plants = new Map();        // id -> plant
 let structures = new Map();    // id -> anything that stands in a cell
 let facing = new Map();        // id -> {x, flip}
+let stock = null;              // how the village does: {people, food, wood, stone, days in tenths}
 let bed = null;                // the bed you built last: {x, y, safe}, safe when it is in a closed room
 let es = null;
 
@@ -292,7 +310,7 @@ async function loadRules() {
   $("building").textContent = !rules.wallWood ? "" : `You carry up to ${rules.carry} wood, and a wall costs ${rules.wallWood}. Walls stop everyone, predators too, also between two that touch at a corner: four around you make a shelter.` +
     (rules.doorWood ? ` A door costs ${rules.doorWood}: people walk through it and animals don't, so make one side of your shelter a door. Standing in the doorway, you can still be bitten.` : " Take one down to get out.");
   $("beds").textContent = rules.bedStone ? `A bed costs ${rules.bedWood} wood and ${rules.bedStone} stone. While yours is in a room closed by walls, doors or water, you wake up there when you die.` : "";
-  $("planting").textContent = rules.seedCarry ? "Every whole bite of a plant brings a seed. Plant it next to you, on any ground, also inside your walls. Away from the meadows plants do not spread by themselves." : "";
+  $("planting").textContent = rules.seedCarry ? "Every whole bite of a plant brings a seed, and so does harvesting one. Plant it next to you, on any ground, also inside your walls. Away from the meadows plants do not spread by themselves." : "";
   $("cooking").textContent = rules.rawShare < 100 ? `Plants fill people less than animals. Sitting at home you live off ${fieldFor(rules.rawShare)} plants` + (rules.hearthStone ? `, or ${fieldFor(rules.cookedShare)} if you eat them next to a hearth, which costs ${rules.hearthWood} wood and ${rules.hearthStone} stone. Put one in the middle of your field.` : ".") + " Prey fills you much faster." : "";
   $("nights").textContent = rules.night.Cycle ? `By day, only hungry ones hunt you, and only if they see you within ${rules.sense} cells: trees and walls hide you. At night they all do, and they smell you from ${rules.night.PredatorSense} cells, even through walls. Be walled in before dark.` : "";
   $("time").style.display = rules.night.Cycle ? "" : "none";
@@ -316,7 +334,7 @@ async function loadTerrain() {
   village = data.village || null;
   tiles.clear();
   $("rock").textContent = rules.stoneCarry && data.rock ? `Stone comes from the outcrops on grey, rocky ground, where no food or trees grow. You carry up to ${rules.stoneCarry} on top of your wood. Beds and hearths take it.` : "";
-  $("village").textContent = village ? "Without a bed of your own you start in the village. Its houses and its walled plot are closed to animals, and anyone may eat and plant in the plot. Nobody builds there or takes anything down: find a place of your own." : "";
+  $("village").textContent = village ? "Without a bed of your own you start in the village. Its houses and its walled field are closed to animals. The villagers live off what they harvest there and keep in their store. You may eat, harvest and plant in the field too, and stand next to the store to take things out or put them in: it is up to you whether they get through. Nobody builds there or takes anything down: find a place of your own." : "";
   $("water").textContent = data.water ? "Nobody can swim: not you, and not what is after you. Animals don't look for a way around water, so a river between you and a predator is as good as a wall until it strays across." : "";
 }
 
@@ -428,11 +446,16 @@ const PLAIN = {
   "this world has no planting": "nothing can be planted here",
   "no seeds to plant": "you have no seeds",
   "the cell already holds a plant": "something already grows there",
+  "cannot carry more food": "you can't carry more food",
+  "nothing can be harvested in this world": "nothing can be harvested here",
+  "the store does not hold that much": "someone took it first",
+  "not enough food": "you don't have that much food",
+  "a store cannot be taken down": "the store stays where it is",
   "destination is not adjacent": "you can only move one cell",
 };
 const atVillage = () => { const c = myCreature(); return !!c && inVillage(c.x, c.y); };
 const hello = () => atVillage()
-  ? "You are in the village. No animal gets into its houses, and there is food in the walled plot: eat by the hearth, where it fills you twice as much. Step out through a door, and watch for predators."
+  ? "You are in the village. No animal gets into its houses, and the villagers live off the walled field and the store in it. Step out through a door, and watch for predators."
   : "You are in the world. Find food, and watch for predators.";
 function onYou(y) {
   me.player = y.player;
@@ -441,6 +464,7 @@ function onYou(y) {
   if (y.died) { working = null; sendHold(); died(y); }
   if (y.creature && y.creature !== me.creature) { grazing = 0; $("death").classList.remove("on"); }
   me.creature = y.creature || 0;
+  stock = y.village || null;
   const slept = bed;
   homeChanged(y.bed || null);
   for (const o of y.outcomes || []) {
@@ -590,9 +614,12 @@ function died(y) {
   nights = 0;
 }
 
+// Food is shown in fortieths of a full stomach, rounded down.
+const foodOf = (n) => Math.floor((n * 40) / rules.full);
+
 // One number counts a whole meal or tree up, rather than one for every tick.
 function countUp(kind, gained, at, color, now) {
-  const text = (n) => "+" + (kind === "food" ? percent(n) : n + " " + kind);
+  const text = (n) => "+" + (kind === "food" ? percent(n) : kind === "harvest" ? foodOf(n) + " food" : n + " " + kind);
   const f = floats.find((f) => f.sum && f.kind === kind && now - f.start < FLOAT_MS && f.x === at.x && f.y === at.y);
   if (f) { f.sum += gained; f.text = text(f.sum); f.start = now; }
   else floats.push({ text: text(gained), sum: gained, kind, x: at.x, y: at.y, color, start: now });
@@ -601,7 +628,14 @@ function countUp(kind, gained, at, color, now) {
 function gathered(o, now) {
   const c = myCreature();
   if (!c || !o.gained) return;
-  if (o.stone) countUp("stone", o.gained, c, "#d9dde2", now);
+  if (o.food) {
+    countUp("harvest", o.gained, c, "#f0d070", now);
+    const p = plants.get(o.target);
+    if (p) {
+      if (!bitesOf.has(p.id)) bitesOf.set(p.id, { from: p.energy });
+      bitesOf.get(p.id).start = now;
+    }
+  } else if (o.stone) countUp("stone", o.gained, c, "#d9dde2", now);
   else countUp("wood", o.gained, c, "#f0c890", now);
 }
 
@@ -609,6 +643,7 @@ function ate(o, now) {
   const c = myCreature();
   if (!c) return;
   countUp("food", o.gained, c, "#b6f09a", now);
+  if (o.target === me.creature) return; // from what you carry
   const p = plants.get(o.target);
   if (!p) {
     const prey = ghosts.find((g) => g.creature && g.creature.id === o.target);
@@ -648,6 +683,7 @@ function nextFood(c) {
   const prey = [...creatures.values()].filter((o) => o.kind === KIND_HERBIVORE && reaches(c, o, filled))
     .sort((a, b) => far(a) - far(b) || byCell(a, b))[0];
   if (prey) return prey;
+  if (c.food) return c; // what you carry
   const size = (p) => (p.id === grazing ? Infinity : p.energy);
   const cooked = cooks(c, filled);
   return [...plants.values()].filter((p) => far(p) <= 1 && biteGain(p, cooked) > 0 && !cornerClosed(c, p.x, p.y, filled))
@@ -834,6 +870,7 @@ function switchBuilding(to) {
 let pointer = null;             // the pointer on the canvas, in CSS pixels, or null
 let origin = { x: 0, y: 0 };    // where the world's corner was last drawn on the canvas
 
+const plantIn = (x, y) => [...plants.values()].find((p) => p.x === x && p.y === y);
 const structureAt = (x, y) => [...structures.values()].find((s) => s.x === x && s.y === y);
 
 function pointedCell() {
@@ -862,15 +899,19 @@ function pointedVillager() {
   return at && [...creatures.values()].find((o) => o.name && o.x === at.x && o.y === at.y);
 }
 
-// What pressing would do, as sent to the server. The right button never eats.
+// What pressing would do, as sent to the server. The right button
+// harvests plants instead of eating them, and so does the left when you are full.
 function pressFor(c, right) {
   const at = pointedCell(), prey = !right && pointedPrey();
   if (prey) return { kind: "eat", target: prey.id };
   if (!at) return null;
   if (structureAt(at.x, at.y)) return { kind: "gather", ...at };
   // With no room for a bite, a plant is no reason not to build.
-  const plant = !right && c.energy + rules.bite * rules.rawShare / 100 <= rules.full && [...plants.values()].find((p) => p.x === at.x && p.y === at.y);
-  return plant ? { kind: "eat", target: plant.id } : { kind: making, ...at };
+  const plant = plantIn(at.x, at.y);
+  if (!plant) return { kind: making, ...at };
+  if (!right && c.energy + rules.bite * rules.rawShare / 100 <= rules.full) return { kind: "eat", target: plant.id };
+  // With no room for more, a plant is no reason not to build.
+  return rules.foodCarry && (c.food || 0) < rules.foodCarry ? { kind: "gather", ...at } : { kind: making, ...at };
 }
 
 // Why you cannot do that, or "" if you can.
@@ -901,8 +942,10 @@ function workTrouble(c, kind, x, y) {
   if (water(x, y)) return "That is water: nothing stands on it.";
   if (cornerClosed(c, x, y, filledCells())) return "You can't reach through that corner.";
   const wood = c.wood || 0, s = structureAt(x, y);
+  if (s && s.kind === STRUCTURE_STORE) return "That is the village's store. Stand next to it, and buttons to take things out and put them in show up on the right.";
   if (inVillage(x, y) && kind === "gather" && s && !natural(s)) return "That belongs to the village.";
   if (inVillage(x, y) && kind !== "gather" && kind !== "plant") return "Nobody builds in the village. Find a place outside it.";
+  if (kind === "gather" && !s) return plantIn(x, y) && (c.food || 0) >= rules.foodCarry ? "You can't carry more food." : "";
   if (kind === "gather") {
     if (!s || !natural(s) || roomFor(c, s)) return "";
     return s.kind === STRUCTURE_TREE ? "Your arms are full: build something." : "You can't carry more stone.";
@@ -1152,7 +1195,7 @@ function drawWorkCursor(mine, now) {
     if (!o) return;
     p = creatures.has(o.id) ? drawnAt(o, now) : o;
   } else if (working) {
-    const filled = structureAt(p.x, p.y);
+    const filled = structureAt(p.x, p.y) || plantIn(p.x, p.y);
     if ((press.kind === "gather") !== !!filled) return; // dragged onto something the press is not for
   }
   const far = Math.max(Math.abs(p.x - mine.x), Math.abs(p.y - mine.y));
@@ -1257,7 +1300,7 @@ function draw(now, dt) {
     ...[...creatures.values()].map((c) => ({ c, p: drawnAt(c, now) })),
     ...[...structures.values()].map((s) => ({ c: s, s, p: s })),
   ].sort((a, b) => a.p.y - b.p.y || !!b.s - !!a.s || a.c.id - b.c.id);
-  const eyes = [], alerts = [];
+  const eyes = [], alerts = [], labels = [];
   for (const { c, s, p } of drawn) {
     if (s) {
       // They fill the cell, so they are drawn edge to edge.
@@ -1305,9 +1348,7 @@ function draw(now, dt) {
     }
     if (c.name && cell >= 12) {
       // A villager's name, and above it what they are doing.
-      const x = p.x * cell + cell / 2, y = (p.y - hop) * cell - 3, px = Math.max(9, Math.round(cell / 2.4));
-      outlined(c.name, x, y, px, colors.villager);
-      outlined(c.doing, x, y - px * 1.15, Math.max(9, px * 0.8), "#fff");
+      labels.push({ c, x: p.x * cell + cell / 2, y: (p.y - hop) * cell - 3, far: mine ? Math.hypot(p.x - mine.x, p.y - mine.y) : 0 });
     } else if (c.controller && cell >= 12) {
       const isMe = c.id === me.creature;
       gctx.fillStyle = isMe ? colors.me : colors.other;
@@ -1316,6 +1357,17 @@ function draw(now, dt) {
       gctx.fillText(isMe ? "you" : "P" + c.controller, p.x * cell + cell / 2, (p.y - hop) * cell - 3);
     }
   }
+  // In a crowd only some of them fit: whoever is nearest to you comes first.
+  const taken = [], px = Math.max(9, Math.round(cell / 2.4));
+  const label = (text, x, y, size, color) => {
+    const w = text.length * size * 0.29, box = [x - w, y - size, x + w, y];
+    if (taken.some((b) => b[0] < box[2] && box[0] < b[2] && b[1] < box[3] && box[1] < b[3])) return;
+    taken.push(box);
+    outlined(text, x, y, size, color);
+  };
+  labels.sort((a, b) => a.far - b.far || a.c.id - b.c.id);
+  for (const { c, x, y } of labels) label(c.name, x, y, px, colors.villager);
+  for (const { c, x, y } of labels) label(c.doing, x, y - px * 1.15, Math.max(9, px * 0.8), "#fff");
   drawNight(now, mine, eyes);
   for (const p of alerts) {
     const bob = calm.matches ? 0 : Math.abs(Math.sin(now / 140)) * cell * 0.1;
@@ -1383,6 +1435,9 @@ function updatePanel() {
     $("stone").textContent = rules.stoneCarry ? `${stone} of ${rules.stoneCarry} stone` : "";
     $("stoneBar").style.display = rules.stoneCarry ? "" : "none";
     $("stoneBar").firstElementChild.style.width = (100 * stone) / (rules.stoneCarry || 1) + "%";
+    $("food").textContent = rules.foodCarry ? `${foodOf(c.food || 0)} of ${foodOf(rules.foodCarry)} food` : "";
+    $("foodBar").style.display = rules.foodCarry ? "" : "none";
+    $("foodBar").firstElementChild.style.width = (100 * (c.food || 0)) / (rules.foodCarry || 1) + "%";
     const seeds = c.seeds || 0;
     $("seeds").textContent = rules.seedCarry ? `${seeds} of ${rules.seedCarry} seeds` : "";
     if (seeds && !toldOfSeeds) { toldOfSeeds = true; note("You found a seed. Press E until it says planting, then press on the ground next to you."); }
@@ -1393,7 +1448,8 @@ function updatePanel() {
     banner("");
   } else {
     drawHearts(0);
-    $("wood").textContent = $("stone").textContent = "";
+    $("wood").textContent = $("stone").textContent = $("food").textContent = "";
+    $("foodBar").firstElementChild.style.width = "0";
     $("stoneBar").firstElementChild.style.width = "0";
     $("seeds").textContent = "";
     $("woodBar").firstElementChild.style.width = "0";
@@ -1403,6 +1459,7 @@ function updatePanel() {
     $("where").innerHTML = "&nbsp;";
     banner(token && es && !$("death").classList.contains("on") ? "Finding you a place in the world…" : "");
   }
+  updateStock(c);
   // Only players inside your window are known.
   const people = [...creatures.values()].filter((x) => x.name);
   $("villagersNearby").style.display = people.length ? "" : "none";
@@ -1417,6 +1474,37 @@ function updatePanel() {
     ? players.map((x) => `<span class="${x.controller === me.player ? "me" : ""}">P${x.controller}</span>`).join("")
     : '<span class="muted" style="background:none;color:var(--muted);padding:0">nobody in sight</span>';
 }
+
+// What the village has, and the buttons for its store while you stand next to it.
+function storeBeside(c) {
+  const s = c && [...structures.values()].find((s) => s.kind === STRUCTURE_STORE && Math.abs(s.x - c.x) <= 1 && Math.abs(s.y - c.y) <= 1);
+  return s && !cornerClosed(c, s.x, s.y, filledCells()) ? s : null;
+}
+// How much one press moves: all you have, or all you have room for.
+function storeAmount(c, s, what, way) {
+  if (way > 0) return c[what] || 0;
+  const most = { food: rules.foodCarry, wood: rules.carry, stone: rules.stoneCarry }[what];
+  return Math.max(0, Math.min(s[what] || 0, most - (c[what] || 0)));
+}
+function updateStock(c) {
+  $("stock").style.display = stock ? "" : "none";
+  if (!stock) return;
+  $("stockLine").textContent = `${foodOf(stock.food)} food, ${stock.wood} wood, ${stock.stone} stone`;
+  $("stockDays").textContent = stock.people ? `${stock.people} ${stock.people > 1 ? "people live" : "person lives"} here, and the food lasts ${(stock.days / 10).toFixed(1)} days` : "Nobody lives here any more";
+  $("stockDays").style.color = stock.people && stock.days < 10 ? "var(--bad)" : "";
+  const s = storeBeside(c);
+  $("store").style.display = s ? "grid" : "none";
+  if (s) for (const b of $("store").querySelectorAll("button")) b.disabled = !storeAmount(c, s, b.dataset.what, +b.dataset.way);
+}
+$("store").addEventListener("click", (ev) => {
+  const { what, way } = ev.target.dataset, c = myCreature(), s = storeBeside(c);
+  if (!what || !s) return;
+  const n = storeAmount(c, s, what, +way);
+  if (!n) return;
+  send({ store: { target: s.id, [what]: n * way } });
+  note(`You ${way > 0 ? "put in" : "take"} ${what === "food" ? foodOf(n) : n} ${what}.`);
+  ev.target.blur(); // or Space would press it again
+});
 
 // What a villager is doing and why, as a sentence.
 const about = (v) => `${v.name}, ${v.job}: ${v.doing}, because ${v.why}.`;

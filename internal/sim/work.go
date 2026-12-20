@@ -3,6 +3,7 @@ package sim
 import (
 	"cmp"
 	"fmt"
+	"math"
 	"slices"
 )
 
@@ -13,7 +14,7 @@ import (
 // produce.
 
 // GatherIntent asks the actor to take wood or stone from a structure next to
-// them, whichever it holds.
+// them, whichever it holds, or to harvest food from a plant.
 // Taking the last of it removes the structure, so this is also how walls and
 // doors come down.
 type GatherIntent struct {
@@ -47,6 +48,16 @@ func (i BuildIntent) built() StructureKind {
 type PlantIntent struct {
 	ActorID EntityID `json:"actor"`
 	To      Position `json:"to"`
+}
+
+// StoreIntent asks the actor to put things into a store next to them, or with
+// negative amounts to take them out. All of it happens or none.
+type StoreIntent struct {
+	ActorID EntityID `json:"actor"`
+	StoreID EntityID `json:"store"`
+	Food    int64    `json:"food,omitempty"`
+	Wood    int64    `json:"wood,omitempty"`
+	Stone   int64    `json:"stone,omitempty"`
 }
 
 // WorkRules configure the work phase. The zero value disables it.
@@ -86,6 +97,14 @@ type WorkRules struct {
 	// give back its seed, and planting and eating in turn would be food from
 	// nothing.
 	SeedlingEnergy int64
+	// Harvest is the most energy a person takes out of a plant in one action,
+	// and HarvestShare the percentage of it that becomes food, rounded down. The
+	// rest is lost. The harvest that leaves a plant with less than SeedBite brings
+	// HarvestSeeds seeds. A plant that never had that much brings none, or
+	// planting and harvesting in turn would be food from nothing. Zero Harvest means nothing can be harvested. Otherwise it must be positive,
+	// HarvestShare between 1 and 100, and FoodCarry, the most food a person can
+	// hold, positive.
+	Harvest, HarvestShare, HarvestSeeds, FoodCarry int64
 }
 
 func (r WorkRules) validate() error {
@@ -118,6 +137,15 @@ func (r WorkRules) validate() error {
 		if r.Carry < wood || r.StoneCarry < stone {
 			return fmt.Errorf("wood and stone carried (%d and %d) must be at least what a %s costs (%d and %d)", r.Carry, r.StoneCarry, kind, wood, stone)
 		}
+	}
+	if r.Harvest < 0 {
+		return fmt.Errorf("what one harvest takes must be non-negative: %d", r.Harvest)
+	}
+	if r.Harvest > 0 && (r.HarvestShare < 1 || r.HarvestShare > 100 || r.FoodCarry <= 0) {
+		return fmt.Errorf("a harvest must give between 1 and 100 percent (%d) and food carried must be positive (%d)", r.HarvestShare, r.FoodCarry)
+	}
+	if r.HarvestSeeds < 0 {
+		return fmt.Errorf("seeds from a harvest must be non-negative: %d", r.HarvestSeeds)
 	}
 	if r.SeedCarry < 0 {
 		return fmt.Errorf("seeds carried must be non-negative: %d", r.SeedCarry)
@@ -162,6 +190,13 @@ const (
 	WorkRejectedNotEnoughStone
 	WorkRejectedNoBeds
 	WorkRejectedNoHearths
+	WorkRejectedNoHarvest
+	WorkRejectedFoodMax
+	WorkRejectedStore
+	WorkRejectedNotStore
+	WorkRejectedNotEnoughFood
+	WorkRejectedStoreLacks
+	WorkRejectedNothing
 )
 
 // cost is what a structure of the given kind costs to build, in wood and
@@ -230,6 +265,20 @@ func (r WorkRejection) String() string {
 		return "that cell is under water"
 	case WorkRejectedPlant:
 		return "the cell already holds a plant"
+	case WorkRejectedNoHarvest:
+		return "nothing can be harvested in this world"
+	case WorkRejectedFoodMax:
+		return "cannot carry more food"
+	case WorkRejectedStore:
+		return "a store cannot be taken down"
+	case WorkRejectedNotStore:
+		return "that is not a store"
+	case WorkRejectedNotEnoughFood:
+		return "not enough food"
+	case WorkRejectedStoreLacks:
+		return "the store does not hold that much"
+	case WorkRejectedNothing:
+		return "nothing to put in or take out"
 	default:
 		return fmt.Sprintf("WorkRejection(%d)", uint8(r))
 	}
@@ -241,6 +290,7 @@ type workIntents struct {
 	gather []GatherIntent
 	build  []BuildIntent
 	plant  []PlantIntent
+	store  []StoreIntent
 }
 
 // WorkOutcome is the verdict on one actor's work.
@@ -248,7 +298,7 @@ type WorkOutcome struct {
 	ActorID EntityID
 	Result  WorkRejection
 	// Gained is what a gather brought the actor: stone from an outcrop, or a bed or
-	// hearth without wood, and wood from anything else.
+	// hearth without wood, food from a plant, and wood from anything else.
 	Gained int64
 	// Lost is what left something built and was not carried off, because the
 	// actor had no room for it.
@@ -301,8 +351,9 @@ func resolveWork(config WorldConfig, state *WorldState, work workIntents, rules 
 		gather *GatherIntent
 		build  *BuildIntent
 		plant  *PlantIntent
+		store  *StoreIntent
 	}
-	byActor := make(map[EntityID]*action, len(work.gather)+len(work.build)+len(work.plant))
+	byActor := make(map[EntityID]*action, len(work.gather)+len(work.build)+len(work.plant)+len(work.store))
 	var actions []*action
 	of := func(actor EntityID) *action {
 		a := byActor[actor]
@@ -323,6 +374,9 @@ func resolveWork(config WorldConfig, state *WorldState, work workIntents, rules 
 	}
 	for i := range work.plant {
 		of(work.plant[i].ActorID).plant = &work.plant[i]
+	}
+	for i := range work.store {
+		of(work.store[i].ActorID).store = &work.store[i]
 	}
 	if len(actions) == 0 {
 		return WorkResult{}, nil
@@ -363,6 +417,45 @@ func resolveWork(config WorldConfig, state *WorldState, work workIntents, rules 
 			o.Result = WorkRejectedDeadActor
 		case actor.Kind != KindPerson:
 			o.Result = WorkRejectedNotPerson
+
+		case a.store != nil:
+			store := state.Structures[a.store.StoreID]
+			if o.Result = validateStore(store, structures, actor, *a.store, rules); o.Result != WorkAccepted {
+				break
+			}
+			for _, m := range storeMoves(&actor, &store, *a.store, rules) {
+				if m.amount > 0 && *m.held > math.MaxInt64-m.amount {
+					return WorkResult{}, fmt.Errorf("store %d would overflow", store.ID)
+				}
+				*m.held += m.amount
+				*m.carried -= m.amount
+			}
+			actor.Version++
+			store.Version++
+			state.Creatures[actor.ID], state.Structures[store.ID] = actor, store
+
+		case a.gather != nil && state.Plants[a.gather.TargetID].ID != 0:
+			plant := state.Plants[a.gather.TargetID]
+			if o.Result = validateHarvest(structures, actor, plant, rules); o.Result != WorkAccepted {
+				break
+			}
+			taken, err := plant.Consume(rules.Harvest)
+			if err != nil {
+				return WorkResult{}, fmt.Errorf("harvest plant %d: %w", plant.ID, err)
+			}
+			state.Plants[plant.ID] = plant
+			if !plant.IsAlive() { // the cell is free for a seed at once
+				plants[plant.Position] = slices.DeleteFunc(plants[plant.Position], func(id EntityID) bool { return id == plant.ID })
+			}
+			if plant.Energy < rules.SeedBite && plant.Energy+taken >= rules.SeedBite {
+				actor.Seeds += max(0, min(rules.HarvestSeeds, rules.SeedCarry-actor.Seeds))
+			}
+			food := taken/100*rules.HarvestShare + taken%100*rules.HarvestShare/100
+			o.Gained = min(food, rules.FoodCarry-actor.Food)
+			o.Lost = food - o.Gained
+			actor.Food += o.Gained
+			actor.Version++
+			state.Creatures[actor.ID] = actor
 
 		case a.gather != nil:
 			target := state.Structures[a.gather.TargetID]
@@ -452,6 +545,8 @@ func validateGather(state *WorldState, structures structureCells, actor Creature
 	switch {
 	case !exists:
 		return WorkRejectedUnknownTarget
+	case target.Kind == StructureStore:
+		return WorkRejectedStore
 	case !withinReach(actor.Position, target.Position):
 		return WorkRejectedOutOfReach
 	case structures.cornerBlocked(actor.Kind, actor.Position, target.Position):
@@ -462,6 +557,65 @@ func validateGather(state *WorldState, structures structureCells, actor Creature
 		return WorkRejectedCarryingMax
 	case target.Kind == StructureOutcrop && actor.Stone >= rules.StoneCarry:
 		return WorkRejectedStoneMax
+	}
+	return WorkAccepted
+}
+
+func validateHarvest(structures structureCells, actor Creature, plant Plant, rules WorkRules) WorkRejection {
+	switch {
+	case rules.Harvest == 0:
+		return WorkRejectedNoHarvest
+	case !plant.IsAlive():
+		return WorkRejectedUnknownTarget
+	case !withinReach(actor.Position, plant.Position):
+		return WorkRejectedOutOfReach
+	case structures.cornerBlocked(actor.Kind, actor.Position, plant.Position):
+		return WorkRejectedCorner
+	case actor.Food >= rules.FoodCarry:
+		return WorkRejectedFoodMax
+	}
+	return WorkAccepted
+}
+
+// storeMove is one kind of thing going from a person to a store, or with a
+// negative amount the other way.
+type storeMove struct {
+	amount        int64
+	carried, held *int64
+	carry         int64 // the most a person holds
+	full, short   WorkRejection
+}
+
+func storeMoves(actor *Creature, store *Structure, intent StoreIntent, rules WorkRules) []storeMove {
+	return []storeMove{
+		{intent.Food, &actor.Food, &store.Food, rules.FoodCarry, WorkRejectedFoodMax, WorkRejectedNotEnoughFood},
+		{intent.Wood, &actor.Wood, &store.Wood, rules.Carry, WorkRejectedCarryingMax, WorkRejectedNotEnoughWood},
+		{intent.Stone, &actor.Stone, &store.Stone, rules.StoneCarry, WorkRejectedStoneMax, WorkRejectedNotEnoughStone},
+	}
+}
+
+func validateStore(store Structure, structures structureCells, actor Creature, intent StoreIntent, rules WorkRules) WorkRejection {
+	switch {
+	case store.ID == 0:
+		return WorkRejectedUnknownTarget
+	case store.Kind != StructureStore:
+		return WorkRejectedNotStore
+	case !withinReach(actor.Position, store.Position):
+		return WorkRejectedOutOfReach
+	case structures.cornerBlocked(actor.Kind, actor.Position, store.Position):
+		return WorkRejectedCorner
+	case intent.Food == 0 && intent.Wood == 0 && intent.Stone == 0:
+		return WorkRejectedNothing
+	}
+	for _, m := range storeMoves(&actor, &store, intent, rules) {
+		switch {
+		case m.amount > 0 && *m.carried < m.amount:
+			return m.short
+		case m.amount < 0 && m.amount < -*m.held:
+			return WorkRejectedStoreLacks
+		case m.amount < 0 && m.amount < *m.carried-m.carry:
+			return m.full
+		}
 	}
 	return WorkAccepted
 }

@@ -16,7 +16,7 @@ import (
 // players and bots alike. Where it is follows from the world's seed and rules,
 // so a server that loads a checkpoint finds it again without storing anything.
 
-// villagePlan is the village seen from above: W wall, D door, B bed, H hearth, p a plant,
+// villagePlan is the village seen from above: W wall, D door, B bed, H hearth, S store, p a plant,
 // ',' floor of the plot, '.' floor of a house, ' ' open street.
 var villagePlan = []string{
 	"WWWWWWWWWWWWW",
@@ -26,8 +26,15 @@ var villagePlan = []string{
 	"             ",
 	"WWWWWWDWWWWWW",
 	"Wppppp,pppppW",
-	"WpppppHpppppW",
 	"Wppppp,pppppW",
+	"W,,S,,,,,H,,W",
+	"Wppppp,pppppW",
+	"Wppppp,pppppW",
+	"WWWWWWDWWWWWW",
+	"             ",
+	"WWDWWWDWWWDWW",
+	"W...W...W...W",
+	"WB.BWB.BWB.BW",
 	"WWWWWWWWWWWWW",
 }
 
@@ -51,6 +58,7 @@ type village struct {
 	// elsewhere indoors, or else in the plot.
 	beds, floors, plot []sim.Position
 	plants             []sim.Position
+	store              sim.Position
 }
 
 func villageIn(zone zoneJSON) *village {
@@ -68,6 +76,8 @@ func villageIn(zone zoneJSON) *village {
 				v.beds = append(v.beds, p)
 			case 'H':
 				v.built[p] = sim.StructureHearth
+			case 'S':
+				v.built[p], v.store = sim.StructureStore, p
 			case 'p':
 				v.plants = append(v.plants, p)
 				v.plot = append(v.plot, p)
@@ -182,19 +192,21 @@ func buildVillage(w *sim.World, s WorldSettings) (*sim.World, error) {
 				st.Wood, st.Stone = s.Work.BedWood, s.Work.BedStone
 			case sim.StructureHearth:
 				st.Wood, st.Stone = s.Work.HearthWood, s.Work.HearthStone
+			case sim.StructureStore:
+				st.Food = s.StoreFood
 			}
 			w.AddStructure(st)
 		}
 	}
-	for _, p := range v.plants {
-		w.AddPlant(sim.Plant{Position: p, Energy: villagePlantEnergy, Health: 1})
+	for i, p := range v.plants {
+		w.AddPlant(sim.Plant{Position: p, Energy: villagePlantEnergy(i), Health: 1})
 	}
 	return w, nil
 }
 
-// villagePlantEnergy is what each plant in the plot holds at the start: half
-// grown.
-const villagePlantEnergy = 10 * EnergyScale
+// villagePlantEnergy is what the i-th plant in the plot holds at the start. They
+// are of every age, from a sprout to ripe, so that there is work every day.
+func villagePlantEnergy(i int) int64 { return int64(2+i*7%20) * EnergyScale }
 
 // clearZone deletes what is in the zone and returns the IDs left, in order.
 func clearZone[T any](zone zoneJSON, ids []sim.EntityID, all map[sim.EntityID]T, at func(T) sim.Position) []sim.EntityID {

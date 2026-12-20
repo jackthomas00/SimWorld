@@ -56,3 +56,21 @@ func (r *Rooms) At(p Position) []Position {
 	}
 	return room
 }
+
+// lookup returns a function that reports whether a cell is in a room. It
+// remembers the answers, and is only good while the structures stay as they are.
+func (r *Rooms) lookup() func(Position) bool {
+	known := map[Position]bool{}
+	return func(p Position) bool {
+		in, ok := known[p]
+		if !ok {
+			room := r.At(p)
+			in = room != nil
+			known[p] = in
+			for _, q := range room {
+				known[q] = true
+			}
+		}
+		return in
+	}
+}

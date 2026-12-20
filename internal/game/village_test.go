@@ -225,3 +225,59 @@ func TestTheFirstNightIsSafe(t *testing.T) {
 		})
 	}
 }
+
+// A player next to the store takes food out and puts it back, and hears why when
+// they cannot.
+func TestPlayersUseTheStore(t *testing.T) {
+	w, v := villageWorld(t, 3)
+	h := newHarness(t, w, Options{})
+	j := h.join()
+	h.tick(1)
+	mine := h.creatureOf(j.Token)
+	store := h.s.storeID()
+	before := w.State().Structures[store].Food
+	post := func(body string) (int, *villageJSON) {
+		res := h.post("/game/input", j.Token, body)
+		h.tick(1)
+		h.s.mu.Lock()
+		defer h.s.mu.Unlock()
+		return res.StatusCode, h.s.stock()
+	}
+	said := func() string {
+		h.s.mu.Lock()
+		defer h.s.mu.Unlock()
+		for _, o := range h.s.sessions[j.Token].outcomes {
+			if o.Input == "store" {
+				return o.Result
+			}
+		}
+		return ""
+	}
+	if code, _ := post(fmt.Sprintf(`{"store":{"target":%d,"food":-300}}`, store)); code != http.StatusAccepted || said() != sim.WorkRejectedOutOfReach.String() {
+		t.Fatalf("from bed: status %d, %q", code, said())
+	}
+	for range 100 {
+		h.s.mu.Lock()
+		g := h.s.ground()
+		next, steps, ok := g.route(h.s.state.Creatures[mine].Position, 100, func(p sim.Position) bool {
+			return p != v.store && near(p, v.store, 1) && !g.has(p, viewCreature)
+		})
+		h.s.mu.Unlock()
+		if !ok {
+			t.Fatal("no way to the store")
+		}
+		if steps == 0 {
+			break
+		}
+		post(fmt.Sprintf(`{"move":{"x":%d,"y":%d}}`, next.X, next.Y))
+	}
+	if _, stock := post(fmt.Sprintf(`{"store":{"target":%d,"food":-300}}`, store)); stock.Food != before-300 {
+		t.Fatalf("the store holds %d after taking 300 of %d: %s", stock.Food, before, said())
+	}
+	if c, _ := w.Creature(mine); c.Food != 300 {
+		t.Fatalf("carries %d food", c.Food)
+	}
+	if _, stock := post(fmt.Sprintf(`{"store":{"target":%d,"food":100}}`, store)); stock.Food != before-200 {
+		t.Fatalf("the store holds %d after 100 came back", stock.Food)
+	}
+}

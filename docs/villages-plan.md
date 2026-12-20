@@ -1,6 +1,6 @@
 # Plan: two villages
 
-Status: step 1 is done: a farmer named Ada lives in the village. Step 2 is next. This is the first step toward [the game](game.md). Every number is a starting value.
+Status: steps 1 and 2 are done: ten villagers feed themselves. Step 3 is next. This is the first step toward [the game](game.md). Every number is a starting value.
 
 **The question it answers:** is a society of simple villagers interesting to watch? If it is not, no amount of further features will help, and we should find that out early.
 
@@ -43,7 +43,11 @@ Each leaves something to look at. Stop and rethink as soon as the answer is clea
 1. **One villager who lives.** They walk home at night through a door, farm the plot and eat. *Done when* one lives for 10 days unattended. **Done** (`villagers.go`, `route.go`): on each of 12 seeds a villager lives 10 days with nobody around, is never hurt, sleeps in bed every night and is never below 48% full (`VILLAGERS=1 go test ./internal/game -run TestAVillagerLives -v`). The client shows their name and what they are doing over their head, and why in the side panel or on a click.
    - **What it showed:** there is nothing for a farmer to do. Grown plants sow the gaps in the field themselves before anyone gets to them, and plants store food without limit, so one villager needs a fraction of what 30 plants give. They spend about 70% of their time just standing by the plants. Step 2 has to make a field need work and yield less, or ten farmers will stand around instead of one.
    - A villager who dies is not replaced.
-2. **A village that feeds itself.** Food to carry, the store, 10 villagers with jobs, and names and reasons in the client. *Done when* it lasts 10 days, and taking away half its field visibly hurts.
+2. **A village that feeds itself.** Food to carry, the store, 10 villagers with jobs, and names and reasons in the client. *Done when* it lasts 10 days, and taking away half its field visibly hurts. **Done** (`villagers.go`, `village.go`, and harvesting, carried food and stores in `internal/sim/work.go`). On 8 seeds, ten days each with nobody around (`VILLAGE=1 go test ./internal/game -run TestAVillageFeedsItself -v`): with the whole field of 40 plants nobody starves, and the store ends with food for 5 to 8 days. Predators caught 4 of the 80 villagers, all on the way back from outside. With half the field the store is as good as empty by day 10 on every seed, and on 4 of the 8 people starve from day 9 on, up to 5 of 10.
+   - Plants stop growing when they are ripe, and nothing comes up by itself in a closed room, so a field is worth what people do in it.
+   - Jobs follow the store: with less than 2 days of food more villagers farm, below 1 day all of them. The rest bring whatever the village has less of, wood or stone.
+   - **What it showed:** nothing uses the wood and stone, so once there are 300 of each, gatherers have nothing to do. And farmers still spend about 40% of their waking hours waiting for plants to ripen. Trade (step 3) has to give both a purpose.
+   - Hunger has no effect until it kills: villagers work at full speed until the day they starve. Step 4 should change that.
 3. **Two villages that need each other.** The second village, traders, and prices from stock. *Done when* goods flow both ways, and cutting the road hurts both.
    - **Doors that belong to someone**, once there are stores worth protecting. A door opens by itself for those allowed through and stays shut for others: everyone, the village (the default), or only the owner. There is no open or closed state to forget. It needs a rule for breaking in, because today anyone can take down any door. Who may pass is decided in one place for villagers (`canPass` in `route.go`).
 4. **Something goes wrong.** Harvests fail now and then. Villagers go hungry, work less, and leave for the other village or die. *Done when* runs from different seeds end differently.

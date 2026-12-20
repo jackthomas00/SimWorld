@@ -22,6 +22,9 @@ func validateEnvironmentRules(rules EnvironmentRules) error {
 	if rules.PlantGrowth < 0 {
 		return fmt.Errorf("plant growth must be non-negative: %d", rules.PlantGrowth)
 	}
+	if rules.PlantMax < 0 {
+		return fmt.Errorf("the most a plant grows to must be non-negative: %d", rules.PlantMax)
+	}
 	if rules.SeedThreshold < 0 {
 		return fmt.Errorf("seed threshold must be non-negative: %d", rules.SeedThreshold)
 	}
@@ -49,7 +52,8 @@ func validateEnvironmentRules(rules EnvironmentRules) error {
 	return nil
 }
 
-// growPlants adds PlantGrowth to every living plant in PlantIDs order.
+// growPlants adds PlantGrowth to every living plant in PlantIDs order, up to
+// PlantMax. A plant that already holds more keeps it.
 func growPlants(state *WorldState, rules EnvironmentRules) error {
 	if rules.PlantGrowth == 0 {
 		return nil
@@ -63,10 +67,16 @@ func growPlants(state *WorldState, rules EnvironmentRules) error {
 		if !plant.IsAlive() {
 			continue
 		}
-		if plant.Energy > math.MaxInt64-rules.PlantGrowth {
+		growth := rules.PlantGrowth
+		if rules.PlantMax > 0 {
+			if growth = min(growth, rules.PlantMax-plant.Energy); growth <= 0 {
+				continue
+			}
+		}
+		if plant.Energy > math.MaxInt64-growth {
 			return fmt.Errorf("growing plant %d would overflow its energy", id)
 		}
-		if err := plant.Grow(rules.PlantGrowth); err != nil {
+		if err := plant.Grow(growth); err != nil {
 			return fmt.Errorf("grow plant %d: %w", id, err)
 		}
 		state.Plants[id] = plant
@@ -111,8 +121,12 @@ func placePlants(config WorldConfig, state *WorldState, rules EnvironmentRules) 
 	}
 
 	// Pass 1: selection.
-	selected := selectSeedlings(config, state, rules, fertility, occupied)
-	selected = append(selected, selectSprouts(config, state, rules, fertility, occupied)...)
+	indoors := func(Position) bool { return false }
+	if rules.RoomsStayBare {
+		indoors = newRooms(config, newStructureCells(config, state)).lookup()
+	}
+	selected := selectSeedlings(config, state, rules, fertility, occupied, indoors)
+	selected = append(selected, selectSprouts(config, state, rules, fertility, occupied, indoors)...)
 
 	// Pass 2: allocation and application.
 	if err := checkIDAllocation(state, len(selected)); err != nil {
@@ -142,6 +156,7 @@ func selectSeedlings(
 	rules EnvironmentRules,
 	fertility fertilityMap,
 	occupied map[Position]struct{},
+	indoors func(Position) bool,
 ) []newPlant {
 	if rules.SeedThreshold == 0 {
 		return nil
@@ -166,7 +181,7 @@ func selectSeedlings(
 			}
 		}
 		to, ok := pick(free, draw)
-		if !ok {
+		if !ok || indoors(to) {
 			continue
 		}
 		occupied[to] = struct{}{}
@@ -186,6 +201,7 @@ func selectSprouts(
 	rules EnvironmentRules,
 	fertility fertilityMap,
 	occupied map[Position]struct{},
+	indoors func(Position) bool,
 ) []newPlant {
 	if rules.SproutAttempts == 0 {
 		return nil
@@ -197,7 +213,7 @@ func selectSprouts(
 		x := rng.Uint32() % uint32(config.Width)
 		y := rng.Uint32() % uint32(config.Height)
 		to := Position{X: int32(x), Y: int32(y)}
-		if _, taken := occupied[to]; taken || !fertility.fertile(to) {
+		if _, taken := occupied[to]; taken || !fertility.fertile(to) || indoors(to) {
 			continue
 		}
 		occupied[to] = struct{}{}

@@ -89,6 +89,7 @@ type Server struct {
 	sessions   map[string]*session // by token
 	nextPlayer sim.PlayerID
 	villagers  []*villager
+	crew       *crew // nil without villagers
 	subs       map[*subscriber]struct{}
 	view       *tickView      // the latest tick, which new subscribers start from
 	frameTick  sim.Tick       // the tick view shows
@@ -112,12 +113,13 @@ type session struct {
 
 	// What the player asked for since the last tick. A newer input of the
 	// same kind replaces an older one: a player gets one move, one feed and
-	// one gather, build or plant per tick, and the last one sent wins.
+	// one gather, build, plant or store per tick, and the last one sent wins.
 	move   *sim.Position
 	feed   *feedRequest
 	gather *gatherRequest
 	build  *buildRequest
 	plant  *sim.Position
+	store  *storeRequest
 	hold   holding
 
 	bed     sim.EntityID // the bed this player built last, zero without one
@@ -211,7 +213,10 @@ func New(w *sim.World, opts Options) (*Server, error) {
 	s.frameTick, s.state = state.Tick, state
 	s.view = newTickView(s.rules, w.Config(), state, state.Hash())
 	s.homes.update(w.Config(), state)
-	s.villagers = newVillagers(opts.Villagers, village, s.homes.rooms, w.Config().Seed)
+	if s.crew = newCrew(opts.Villagers, village, s.homes.rooms, w.Config().Seed); s.crew != nil {
+		s.villagers = s.crew.all
+		s.crew.plan(s.ground())
+	}
 	return s, nil
 }
 
@@ -302,13 +307,21 @@ func (s *Server) Tick() error {
 	return nil
 }
 
+// ground is the latest tick, for deciding on inputs. The caller holds s.mu.
+func (s *Server) ground() ground {
+	return ground{view: s.view, state: s.state, rules: s.rules, village: s.village}
+}
+
 // collectInputs turns every session's queue into this tick's inputs and
 // clears the queues. A player without a person joins, and keeps joining every
 // tick until there is a free cell. One who died first waits RespawnTicks.
 // Idle sessions leave. The caller holds s.mu.
 func (s *Server) collectInputs() sim.TickInputs {
 	var in sim.TickInputs
-	g := ground{view: s.view, state: s.state, rules: s.rules, village: s.village}
+	g := s.ground()
+	if s.crew != nil {
+		s.crew.plan(g)
+	}
 	given := map[sim.Position]bool{} // cells joins of this tick already name
 	for _, ses := range s.sessions {
 		if ses.streams == 0 {
@@ -364,11 +377,14 @@ func (s *Server) addIntents(in *sim.TickInputs, g ground, ses *session) {
 	if ses.plant != nil {
 		in.Plant = append(in.Plant, sim.PlayerPlant{Player: ses.player, Intent: sim.PlantIntent{ActorID: ses.creature, To: *ses.plant}})
 	}
+	if u := ses.store; u != nil {
+		in.Store = append(in.Store, sim.PlayerStore{Player: ses.player, Intent: sim.StoreIntent{ActorID: ses.creature, StoreID: u.Target, Food: u.Food, Wood: u.Wood, Stone: u.Stone}})
+	}
 }
 
 // forget clears what was asked for, once a tick has taken it.
 func (ses *session) forget() {
-	ses.move, ses.feed, ses.gather, ses.build, ses.plant = nil, nil, nil, nil, nil
+	ses.move, ses.feed, ses.gather, ses.build, ses.plant, ses.store = nil, nil, nil, nil, nil, nil
 }
 
 // everyone returns the sessions of players and villagers. The caller holds s.mu.
@@ -448,7 +464,8 @@ func (s *Server) applyReport(report sim.TickReport, state sim.WorldState) {
 		if ses := byPlayer[o.Input.Player]; ses != nil {
 			last := &ses.outcomes[len(ses.outcomes)-1]
 			last.Target, last.Gained = o.Input.Intent.TargetID, o.Gained
-			last.Stone = o.Gained > 0 && s.state.Structures[last.Target].Wood == 0
+			st, ok := s.state.Structures[last.Target]
+			last.Stone, last.Food = o.Gained > 0 && ok && st.Wood == 0, !ok
 		}
 	}
 	for _, o := range report.Build {
@@ -459,6 +476,9 @@ func (s *Server) applyReport(report sim.TickReport, state sim.WorldState) {
 	}
 	for _, o := range report.Plant {
 		note(o.Input.Player, "plant", o.Reason(), o.Succeeded())
+	}
+	for _, o := range report.Store {
+		note(o.Input.Player, "store", o.Reason(), o.Succeeded())
 	}
 	for _, b := range report.Bites {
 		if ses := byPlayer[b.Player]; ses != nil {
@@ -550,7 +570,7 @@ func worldJSON(config sim.WorldConfig, state sim.WorldState, hash sim.StateHash)
 	}
 	for _, id := range state.StructureIDs {
 		st := state.Structures[id]
-		t.Structures = append(t.Structures, structureJSON{ID: id, Kind: st.Kind, X: st.Position.X, Y: st.Position.Y, Wood: st.Wood, Stone: st.Stone})
+		t.Structures = append(t.Structures, structureJSON{ID: id, Kind: st.Kind, X: st.Position.X, Y: st.Position.Y, Wood: st.Wood, Stone: st.Stone, Food: st.Food})
 	}
 	data, err := json.Marshal(t)
 	if err != nil {
@@ -562,7 +582,7 @@ func worldJSON(config sim.WorldConfig, state sim.WorldState, hash sim.StateHash)
 // youEvent encodes the per-player part of the latest tick's push. The caller
 // holds s.mu.
 func (s *Server) youEvent(ses *session) []byte {
-	data, _ := json.Marshal(youJSON{Tick: s.frameTick, Player: ses.player, Creature: ses.creature, Outcomes: ses.outcomes, Bites: ses.bites, Died: ses.died, Lived: ses.lived, Bed: s.bedOf(ses)})
+	data, _ := json.Marshal(youJSON{Tick: s.frameTick, Player: ses.player, Creature: ses.creature, Outcomes: ses.outcomes, Bites: ses.bites, Died: ses.died, Lived: ses.lived, Bed: s.bedOf(ses), Village: s.stock()})
 	return sseEvent("you", data)
 }
 

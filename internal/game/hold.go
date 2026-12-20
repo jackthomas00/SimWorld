@@ -30,7 +30,8 @@ type holdRequest struct {
 	Seq uint64 `json:"seq"`
 }
 
-// pressRequest asks to eat something, to take wood from what stands in a cell,
+// pressRequest asks to eat something, to take wood from what stands in a cell
+// or harvest what grows there,
 // to build something there, or to plant a seed. The client says which when the button goes down,
 // and it stays that way: a server that judged by what is in the cell would
 // build a wall where a felled tree stood, and take down each wall it had just
@@ -156,15 +157,20 @@ func natural(kind sim.StructureKind) bool {
 
 // blocked reports whether p keeps a person out: water does, and any structure
 // but a door or a bed.
-func (g ground) blocked(p sim.Position) bool {
-	st, ok := g.structure(p)
-	return ok && st.Kind != sim.StructureDoor && st.Kind != sim.StructureBed || g.view.water(p)
+func (g ground) blocked(p sim.Position) bool { return g.view.blocked(p) }
+
+func (v *tickView) blocked(p sim.Position) bool {
+	return p.InBounds(v.width, v.height) && v.solid[cellOf(p, v.width)]
 }
 
 // cornerClosed is the engine's corner rule, for a person.
 func (g ground) cornerClosed(a, b sim.Position) bool {
+	return g.view.cornerClosed(a, b)
+}
+
+func (v *tickView) cornerClosed(a, b sim.Position) bool {
 	return a.X != b.X && a.Y != b.Y &&
-		g.blocked(sim.Position{X: a.X, Y: b.Y}) && g.blocked(sim.Position{X: b.X, Y: a.Y})
+		v.blocked(sim.Position{X: a.X, Y: b.Y}) && v.blocked(sim.Position{X: b.X, Y: a.Y})
 }
 
 // step picks the cell to move to when walking from a in a direction, or
@@ -206,6 +212,16 @@ func (g ground) step(a sim.Position, dx, dy int32) (sim.Position, bool) {
 		}
 	}
 	return a, false
+}
+
+// plantAt returns the plant in a cell, or zero.
+func (g ground) plantAt(p sim.Position) sim.EntityID {
+	for _, e := range g.in(p) {
+		if e.kind == viewPlant {
+			return e.id
+		}
+	}
+	return 0
 }
 
 // plant reports whether id is a plant.
@@ -354,6 +370,11 @@ func (g ground) work(p sim.Position, c sim.Creature, w pressRequest) (*gatherReq
 		return nil, nil
 	case w.Kind == pressGather && filled:
 		return &gatherRequest{Target: st.ID}, nil
+	case w.Kind == pressGather && c.Food < g.rules.FoodCarry:
+		if id := g.plantAt(to); id != 0 {
+			return &gatherRequest{Target: id}, nil
+		}
+		return nil, nil
 	case w.Kind == pressBuild && !filled && c.Wood >= g.rules.WallWood:
 		return nil, &buildRequest{X: to.X, Y: to.Y}
 	case w.Kind == pressDoor && !filled && g.rules.DoorWood > 0 && c.Wood >= g.rules.DoorWood:
@@ -378,10 +399,14 @@ func (g ground) planting(p sim.Position, seeds int64, w pressRequest) *sim.Posit
 	return &to
 }
 
+// mouthful is how much carried food a person eats in a tick.
+const mouthful = EnergyScale
+
 // act fills in the session's move, feed and work for this tick from what is
 // held. One the client named itself stands.
 //
-// The use key strikes prey in reach, or else eats a plant, or else takes wood
+// The use key strikes prey in reach, or else eats food carried, or else eats a
+// plant, or else takes wood
 // from a tree or stone from an outcrop. So a person in a chase or on a walk past trees just keeps
 // it down.
 func (g ground) act(ses *session) {
@@ -423,7 +448,7 @@ func (g ground) act(ses *session) {
 		ses.gather, ses.build = g.work(from, c, p)
 		return ses.gather != nil || ses.build != nil
 	}
-	busy := ses.feed != nil || ses.gather != nil || ses.build != nil || ses.plant != nil
+	busy := ses.feed != nil || ses.gather != nil || ses.build != nil || ses.plant != nil || ses.store != nil
 	for !busy && len(ses.hold.pressed) > 0 {
 		busy = press(ses.hold.pressed[0])
 		ses.hold.pressed = ses.hold.pressed[1:]
@@ -431,7 +456,14 @@ func (g ground) act(ses *session) {
 	if !busy && h.Press != nil {
 		busy = press(*h.Press)
 	}
-	if h.Use && !eat(g.food(from, ses.grazing)) && !busy {
+	if !h.Use {
+		return
+	}
+	food := g.food(from, ses.grazing)
+	if (food == nil || g.plant(food.Target)) && c.Food > 0 {
+		food = &feedRequest{Target: c.ID, Amount: min(c.Food, mouthful)}
+	}
+	if !eat(food) && !busy {
 		ses.gather = g.material(from, c)
 	}
 }

@@ -79,6 +79,10 @@ type playRules struct {
 	PlantGrowth int64 `json:"plantGrowth"` // the energy a plant gains in a tick
 	// SeedCarry is the most seeds a person holds, 0 when there is no planting.
 	SeedCarry int64 `json:"seedCarry"`
+	// FoodCarry is the most food a person holds, 0 when nothing can be
+	// harvested, and HarvestShare the percentage of a plant that becomes food.
+	FoodCarry    int64 `json:"foodCarry"`
+	HarvestShare int64 `json:"harvestShare"`
 	// Night is when predators sense you from farther away, and hunt you even
 	// when they are fed. Its zero value is a world without nights.
 	Night sim.NightRules `json:"night"`
@@ -111,6 +115,10 @@ func newPlayRules(rules sim.Rules, behavior sim.BehaviorRules) playRules {
 	if work.Gather == 0 {
 		work = sim.WorkRules{}
 	}
+	foodCarry := work.FoodCarry
+	if work.Harvest == 0 {
+		foodCarry = 0
+	}
 	share := func(percent int64) int64 { // 0 is the engine's way to say all
 		if percent == 0 {
 			return 100
@@ -130,6 +138,8 @@ func newPlayRules(rules sim.Rules, behavior sim.BehaviorRules) playRules {
 		CookedShare:  share(rules.Feeding.CookedShare),
 		PlantGrowth:  rules.Environment.PlantGrowth,
 		SeedCarry:    work.SeedCarry,
+		FoodCarry:    foodCarry,
+		HarvestShare: work.HarvestShare,
 		TreeWood:     rules.Trees.Wood,
 		StoneCarry:   work.StoneCarry,
 		OutcropStone: rules.Outcrops.Stone,
@@ -211,6 +221,8 @@ type tickView struct {
 	// Entities sorted by cell: those in cell c are byCell[cellStart[c]:cellStart[c+1]].
 	cellStart []int32
 	byCell    []viewEntity
+	// solid is which cells keep people out, and crowded which hold a creature.
+	solid, crowded []bool
 	// controlled holds the position of every creature a player controls,
 	// which is where that player's window is centered.
 	controlled map[sim.EntityID]sim.Position
@@ -246,6 +258,10 @@ func newTickView(rules playRules, config sim.WorldConfig, state sim.WorldState, 
 	}
 	cells := int(config.Width) * int(config.Height)
 	counts := make([]int32, cells+1)
+	v.solid, v.crowded = make([]bool, cells), make([]bool, cells)
+	for c := range v.solid {
+		v.solid[c] = v.water(sim.Position{X: int32(c % int(config.Width)), Y: int32(c / int(config.Width))})
+	}
 	type placed struct {
 		cell int
 		e    viewEntity
@@ -257,6 +273,7 @@ func newTickView(rules playRules, config sim.WorldConfig, state sim.WorldState, 
 			continue
 		}
 		all = append(all, placed{cellOf(c.Position, config.Width), viewEntity{id: id, pos: c.Position, exact: rules.appendCreature(nil, c, true), coarse: rules.appendCreature(nil, c, false)}})
+		v.crowded[cellOf(c.Position, config.Width)] = true
 		if c.Controller != sim.NoPlayer {
 			v.controlled[id] = c.Position
 		}
@@ -267,6 +284,9 @@ func newTickView(rules playRules, config sim.WorldConfig, state sim.WorldState, 
 	}
 	for _, id := range state.StructureIDs {
 		st := state.Structures[id]
+		if st.Kind != sim.StructureDoor && st.Kind != sim.StructureBed {
+			v.solid[cellOf(st.Position, config.Width)] = true
+		}
 		frag := appendStructure(nil, st)
 		all = append(all, placed{cellOf(st.Position, config.Width), viewEntity{id: id, kind: viewStructure, pos: st.Position, exact: frag, coarse: frag}})
 	}
@@ -314,6 +334,10 @@ func (r playRules) appendCreature(b []byte, c sim.Creature, exact bool) []byte {
 		if c.Seeds > 0 {
 			b = append(b, `,"seeds":`...)
 			b = strconv.AppendInt(b, c.Seeds, 10)
+		}
+		if c.Food > 0 {
+			b = append(b, `,"food":`...)
+			b = strconv.AppendInt(b, c.Food, 10)
 		}
 	} else if c.Energy < r.Weak {
 		b = append(b, `,"weak":true`...)
@@ -369,6 +393,10 @@ func appendStructure(b []byte, st sim.Structure) []byte {
 	if st.Stone > 0 {
 		b = append(b, `,"stone":`...)
 		b = strconv.AppendInt(b, st.Stone, 10)
+	}
+	if st.Food > 0 {
+		b = append(b, `,"food":`...)
+		b = strconv.AppendInt(b, st.Food, 10)
 	}
 	return append(b, '}')
 }

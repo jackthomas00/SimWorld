@@ -16,6 +16,9 @@ func wetGround(structures map[sim.Position]sim.StructureKind, wet ...sim.Positio
 		under[p] = true
 	}
 	g.view.water = func(p sim.Position) bool { return under[p] }
+	for _, p := range wet {
+		g.view.solid[cellOf(p, g.view.width)] = true
+	}
 	return g
 }
 

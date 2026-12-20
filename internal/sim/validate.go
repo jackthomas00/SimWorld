@@ -127,6 +127,9 @@ func validateCreatures(
 		if creature.Seeds < 0 {
 			return fmt.Errorf("creature %d carries negative seeds %d", id, creature.Seeds)
 		}
+		if creature.Food < 0 {
+			return fmt.Errorf("creature %d carries negative food %d", id, creature.Food)
+		}
 		if creature.IsAlive() {
 			if occupant, occupied := creaturePositions[creature.Position]; occupied {
 				return fmt.Errorf("living creatures %d and %d occupy position (%d,%d)", occupant, id, creature.Position.X, creature.Position.Y)
@@ -228,7 +231,7 @@ func validateStructures(
 		}
 		seen[id] = "existing entity ID"
 
-		if structure.Kind < StructureTree || structure.Kind > StructureHearth {
+		if structure.Kind < StructureTree || structure.Kind > StructureStore {
 			return fmt.Errorf("structure %d has unknown kind %d", id, structure.Kind)
 		}
 		if !structure.Position.InBounds(config.Width, config.Height) {
@@ -241,8 +244,10 @@ func validateStructures(
 				holds = "stone and no wood"
 			case StructureBed, StructureHearth:
 				holds = "wood or stone"
+			case StructureStore:
+				holds = "no less than nothing"
 			}
-			return fmt.Errorf("structure %d must hold %s: it holds %d wood and %d stone", id, holds, structure.Wood, structure.Stone)
+			return fmt.Errorf("structure %d must hold %s: it holds %d wood, %d stone and %d food", id, holds, structure.Wood, structure.Stone, structure.Food)
 		}
 		if other, taken := positions[structure.Position]; taken {
 			return fmt.Errorf("structures %d and %d share position (%d,%d)", min(other, id), max(other, id), structure.Position.X, structure.Position.Y)
