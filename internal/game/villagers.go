@@ -14,9 +14,9 @@ import (
 // ask for. The engine cannot tell them from players, so the same rules hold for
 // both.
 //
-// A villager does the first of these that applies: run from danger, go home for
-// the night, eat, go on with a trade, bring what they carry to the store, get a
-// tool, do their job. There is no
+// A villager does the first of these that applies: run from danger, call out
+// a theft, go home for the night, eat, tell others of a theft, go on with a
+// trade, bring what they carry to the store, get a tool, do their job. There is no
 // plan beyond the current tick, except for a few things they stick to, such as
 // the plant they are harvesting.
 
@@ -78,6 +78,10 @@ type crew struct {
 	people int           // who are still alive
 	days   float64       // how long the food lasts them
 	next   sim.Tick      // when to hand out jobs again
+
+	deeds   []*deed  // what players did here, oldest first
+	starved []death  // villagers who did
+	hush    sim.Tick // until when nobody else remarks on a player
 }
 
 type villager struct {
@@ -100,6 +104,7 @@ type villager struct {
 	tend    sim.Position // the plant they are looking after
 	until   sim.Tick     // and until when
 	stuck   int          // ticks in a row in which someone was in the way
+	memory
 
 	doing, why string
 }
@@ -301,9 +306,9 @@ func (v *villager) decide(g ground) {
 	t.danger = v.danger(g, t.here, t.dark)
 	t.hurt = c.Health < g.rules.Health && g.rules.HealAt > 0 && c.Energy >= g.rules.HealAt
 	target, sowing := v.target, v.sowing
-	v.target, v.sowing = 0, false
+	v.target, v.sowing, v.asleep = 0, false, false
 	switch {
-	case t.flee() || t.sleep() || t.eat() || t.trade() || t.haul() || t.equip():
+	case t.flee() || t.call() || t.sleep() || t.eat() || t.warn() || t.trade() || t.haul() || t.equip():
 	case (v.job == woodcutter || v.job == quarrier) && t.gather():
 	default:
 		v.target, v.sowing = target, sowing
@@ -417,6 +422,12 @@ func (t *turn) sleep() bool {
 			return false
 		}
 	}
+	if t.crew.watchman(t.g.view.tick) == t.villager {
+		if !t.eat() {
+			t.watch()
+		}
+		return true
+	}
 	t.goHome()
 	return true
 }
@@ -435,6 +446,7 @@ func (t *turn) goHome() {
 	}
 	switch {
 	case at == arrived && t.dark:
+		t.asleep = true
 		t.say("sleeping", why)
 	case at == arrived:
 		t.say("going to bed", why)
@@ -837,7 +849,8 @@ func (v *tickView) describe(state sim.WorldState, villagers []*villager) {
 				Job   job    `json:"job"`
 				Doing string `json:"doing"`
 				Why   string `json:"why"`
-			}{vi.name, vi.job, vi.doing, vi.why})
+				Says  string `json:"says,omitempty"`
+			}{vi.name, vi.job, vi.doing, vi.why, vi.says})
 			about[0] = ',' // goes on after the creature's own fields
 			c := cellOf(pos, v.width)
 			for i := v.cellStart[c]; i < v.cellStart[c+1]; i++ {

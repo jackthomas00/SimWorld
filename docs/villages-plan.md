@@ -1,6 +1,6 @@
 # Plan: two villages
 
-Status: steps 1 to 3 are done: two villages feed themselves and trade, and neither gets by without the other. Who may use a door is still open (under step 3). Step 4 is next. This is the first step toward [the game](game.md). Every number is a starting value.
+Status: steps 1 to 3 are done: two villages feed themselves and trade, and neither gets by without the other. Who may use a door is still open (under step 3). Step 4, villagers who react to players, is in progress. It was put before failed harvests on 2026-12-23, because playing felt as if nothing you did mattered. This is the first step toward [the game](game.md). Every number is a starting value.
 
 **The question it answers:** is a society of simple villagers interesting to watch? If it is not, no amount of further features will help, and we should find that out early.
 
@@ -47,7 +47,7 @@ Each leaves something to look at. Stop and rethink as soon as the answer is clea
    - Plants stop growing when they are ripe, and nothing comes up by itself in a closed room, so a field is worth what people do in it.
    - Jobs follow the store: with less than 2 days of food more villagers farm, below 1 day all of them. The rest bring whatever the village has less of, wood or stone.
    - **What it showed:** nothing uses the wood and stone, so once there are 300 of each, gatherers have nothing to do. And farmers still spend about 40% of their waking hours waiting for plants to ripen. Trade (step 3) has to give both a purpose.
-   - Hunger has no effect until it kills: villagers work at full speed until the day they starve. Step 4 should change that.
+   - Hunger has no effect until it kills: villagers work at full speed until the day they starve. Step 5 should change that.
 3. **Two villages that need each other.** The second village, traders, and prices from stock. *Done when* goods flow both ways, and cutting the road hurts both. **Done** (`villagers.go`, `village.go`, and tools in `internal/sim/work.go`). On 6 seeds, ten days each, with and without a road (`TRADE=1 go test ./internal/game -run TestVillagesNeedEachOther -v`): with the road nobody starves, and the stores end with food for 1 to 2.5 days. Millfield buys 430 to 700 stone and Cragend 450 to 530 food. Without it both stores are empty by day 10 on all 6, and people starve on all 6, from 1 to 12 of the 20.
    - **Millfield** has the whole field and nobody who can break stone. **Cragend** has rocks at hand and 26 plants instead of 40. Used-up outcrops come back anywhere on rock, so it stands where there is most of it: next to a small patch it ran out of stone. The default world is now 96x96, which leaves about 40 steps between them. A world without a place for the second has one village, which starves if it has no rocks within reach.
    - **Tools** are the steady use for stone. One takes 1 wood and 2 stone, makes harvesting and gathering 4 times as fast and lasts 240 uses. By hand ten people cannot bring in enough to live on. Players make them too (T).
@@ -55,8 +55,13 @@ Each leaves something to look at. Stop and rethink as soon as the answer is clea
    - **A trader** goes when the prices differ by a quarter, takes whatever fetches more over there, and stays home if there is no time to be back before dark. Nobody sells their last day of food. A village has one, or two when it is short of food or stone.
    - **What it showed:** being outside is the one danger. Predators caught 6 of 120 villagers, and a village that loses people this way never gets them back. Cragend soon has all the stone it can use, so its quarriers are often idle. A player can already empty a store or carry goods between villages, but nobody minds or thanks them.
    - **Still open: doors that belong to someone.** There are stores worth protecting now. A door opens by itself for those allowed through and stays shut for others: everyone, the village (the default), or only the owner. There is no open or closed state to forget. It needs a rule for breaking in, because today anyone can take down any door. Who may pass is decided in one place for villagers (`canPass` in `route.go`).
-4. **Something goes wrong.** Harvests fail now and then. Villagers go hungry, work less, and leave for the other village or die. *Done when* runs from different seeds end differently.
-5. **Watch it, then play it.** Write down what happened in game.md, dull parts included, and decide what comes next from that.
+4. **People who notice.** Until now a player could empty a store and starve ten people, and nobody minded. *Done when* a session as a thief feels different from one as a helper: you wait for night, look who is about, or feel bad about somebody.
+   - **Seeing, remembering, reacting** (`memory.go`): a villager with a clear view of a player at their village's store sees what is taken or given. Walls and doors block the view, and in the dark they see 3 cells instead of 7. A witness to a theft stops work, calls out and runs to tell others; news passes between villagers who stand together. What nobody saw is found out at the store, and suspicion falls on a player who was about, rightly or not. Each villager judges by what they know themselves, and stone, wood and food count at the village's own price. After five days it is forgotten.
+   - **What measuring showed:** by day about eight people see the store, and at night nobody did, while the walls of the field kept predators off the thief. So for two days after a theft someone keeps watch in the field at night.
+   - **Lasting results** come next, once this has been played: a village that dislikes you shuts its doors and store to you, and a villager who trusts you comes along to carry or gather.
+   - **Left out for now:** eating and harvesting in the field is free to all. The villages do not tell each other what a player did. A player who leaves and joins again is a stranger, but one who dies is not.
+5. **Something goes wrong.** Harvests fail now and then. Villagers go hungry, work less, and leave for the other village or die. *Done when* runs from different seeds end differently.
+6. **Watch it, then play it.** Write down what happened in game.md, dull parts included, and decide what comes next from that.
 
 ## Rules to loosen
 
@@ -66,7 +71,7 @@ Each leaves something to look at. Stop and rethink as soon as the answer is clea
 
 ## Not in this plan
 
-- Money, fighting between people, theft, laws, families and births. Each waits for a reason; see [the order](game.md#how-a-civilization-grows).
+- Money, fighting between people, laws, families and births. Each waits for a reason; see [the order](game.md#how-a-civilization-grows).
 - Language models.
 - Keeping the world across restarts. It is needed soon after, but a 20-minute test does not need it. When it comes, what villagers remember has to be saved with the world.
 - New animals, terrain or building materials.

@@ -288,7 +288,6 @@ func (s *Server) Tick() error {
 
 	state := s.world.State()
 	view := newTickView(s.rules, s.world.Config(), state, rec.Hash)
-	view.describe(state, s.villagers) // only ticks change villagers, so no lock
 	built := time.Now()
 
 	s.mu.Lock()
@@ -296,6 +295,8 @@ func (s *Server) Tick() error {
 	s.applyReport(report, state)
 	s.view, s.frameTick, s.state = view, tick, state
 	s.homes.update(s.world.Config(), state)
+	s.notice(report)
+	view.describe(state, s.villagers) // before any stream gets the view
 	for sub := range s.subs {
 		if !sub.send(push{view, sub.s.creature, s.youEvent(sub.s)}) {
 			s.stats.DroppedEvents++
@@ -588,7 +589,7 @@ func worldJSON(config sim.WorldConfig, state sim.WorldState, hash sim.StateHash)
 // youEvent encodes the per-player part of the latest tick's push. The caller
 // holds s.mu.
 func (s *Server) youEvent(ses *session) []byte {
-	data, _ := json.Marshal(youJSON{Tick: s.frameTick, Player: ses.player, Creature: ses.creature, Outcomes: ses.outcomes, Bites: ses.bites, Died: ses.died, Lived: ses.lived, Bed: s.bedOf(ses), Villages: s.stock()})
+	data, _ := json.Marshal(youJSON{Tick: s.frameTick, Player: ses.player, Creature: ses.creature, Outcomes: ses.outcomes, Bites: ses.bites, Died: ses.died, Lived: ses.lived, Bed: s.bedOf(ses), Villages: s.stock(), Minds: s.minds(ses)})
 	return sseEvent("you", data)
 }
 

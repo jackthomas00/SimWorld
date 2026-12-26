@@ -257,6 +257,7 @@ let creatures = new Map();     // id -> creature
 let plants = new Map();        // id -> plant
 let structures = new Map();    // id -> anything that stands in a cell
 let facing = new Map();        // id -> {x, flip}
+let minds = new Map();        // what villagers around you make of you, by creature: {sees, feels -2..2, why}
 let stocks = [];               // how the villages do: {people, food, wood, stone, days in tenths, price of a stone in food}
 let bed = null;                // the bed you built last: {x, y, safe}, safe when it is in a closed room
 let es = null;
@@ -336,7 +337,7 @@ async function loadTerrain() {
   villages = data.villages || [];
   tiles.clear();
   $("rock").textContent = rules.stoneCarry && data.rock ? `Stone comes from the outcrops on grey, rocky ground, where no food or trees grow. You carry up to ${rules.stoneCarry} on top of your wood. Beds and hearths take it.` : "";
-  $("village").textContent = villages.length ? `Without a bed of your own you start in ${villages[0].name}. Its houses and its walled field are closed to animals. The villagers live off what they harvest there and keep in their store. You may eat, harvest and plant in the field too, and stand next to the store to take things out or put them in: it is up to you whether they get through. Nobody builds there or takes anything down: find a place of your own.${villages.length > 1 ? ` ${villages[1].name} lies among rocks and has too small a field. Its traders bring stone to ${villages[0].name} and go home with food, at a price that follows from what is in the stores. Predators hunt the road between them.` : ""}` : "";
+  $("village").textContent = villages.length ? `Without a bed of your own you start in ${villages[0].name}. Its houses and its walled field are closed to animals. The villagers live off what they harvest there and keep in their store. You may eat, harvest and plant in the field too, and stand next to the store to take things out or put them in: it is up to you whether they get through. An eye by a villager's name means they can see you. They remember what they see you take or give, and tell each other. Walls hide you, and so does the dark, but after a theft someone keeps watch at night. Nobody builds there or takes anything down: find a place of your own.${villages.length > 1 ? ` ${villages[1].name} lies among rocks and has too small a field. Its traders bring stone to ${villages[0].name} and go home with food, at a price that follows from what is in the stores. Predators hunt the road between them.` : ""}` : "";
   $("tools").textContent = rules.toolUses ? `A tool takes ${rules.toolWood} wood and ${rules.toolStone} stone. With one you harvest and gather ${rules.toolFactor} times as fast, and it wears out after ${rules.toolUses} uses.` : "";
   $("water").textContent = data.water ? "Nobody can swim: not you, and not what is after you. Animals don't look for a way around water, so a river between you and a predator is as good as a wall until it strays across." : "";
 }
@@ -409,6 +410,7 @@ function onTick(t) {
     } else {
       anim.set(c.id, { fx: c.x, fy: c.y, tx: c.x, ty: c.y, start: now });
     }
+    if (c.says && !(was && was.says === c.says)) note(`${c.name}: “${c.says}”`);
     creatures.set(c.id, c);
     const prev = facing.get(c.id);
     let flip = prev ? prev.flip : c.id % 2 === 0;
@@ -468,6 +470,7 @@ function onYou(y) {
   if (y.creature && y.creature !== me.creature) { grazing = 0; $("death").classList.remove("on"); }
   me.creature = y.creature || 0;
   stocks = y.villages || [];
+  minds = new Map((y.minds || []).map((m) => [m.id, m]));
   const slept = bed;
   homeChanged(y.bed || null);
   for (const o of y.outcomes || []) {
@@ -476,6 +479,7 @@ function onYou(y) {
     else if (o.input === "feed" && o.accepted) ate(o, now);
     else if (o.input === "feed" && o.result === "target out of reach" && creatures.has(o.target)) missed(o, now);
     else if (o.input === "gather" && o.accepted) gathered(o, now);
+    else if (o.input === "store" && o.accepted) { if (stocks.some((s) => s.people)) note(o.seen ? `Seen by ${o.seen}.` : "Nobody saw you."); }
     else if (!o.accepted) note(`${o.input}: ${PLAIN[o.result] || o.result}`, true, y.tick);
   }
   updatePanel();
@@ -1192,6 +1196,36 @@ function drawCreatureSprite(c, x, y, flip, alpha, hop) {
   gctx.globalAlpha = 1;
 }
 
+// A speech bubble whose tail ends at (x, y), kept inside a view of width w that
+// is drawn ox, oy away. One that would cover a box in taken is left out.
+function speech(text, x, y, px, w, ox, oy, taken) {
+  gctx.font = `600 ${Math.round(px)}px system-ui, sans-serif`;
+  const lines = [""], wide = Math.min(px * 15, w - 16);
+  for (const word of text.split(" ")) {
+    const longer = `${lines.at(-1)} ${word}`.trim();
+    if (lines.at(-1) && gctx.measureText(longer).width > wide) lines.push(word); else lines[lines.length - 1] = longer;
+  }
+  const pad = px * 0.5, bw = Math.max(...lines.map((l) => gctx.measureText(l).width)) + pad * 2, bh = lines.length * px * 1.2 + pad * 1.4;
+  const left = Math.max(4 - ox, Math.min(x - bw / 2, w - bw - 4 - ox)), top = Math.max(4 - oy, y - bh - px * 0.5);
+  if (taken.some((b) => b[0] < left + bw && left < b[2] && b[1] < top + bh && top < b[3])) return;
+  taken.push([left, top, left + bw, top + bh]);
+  gctx.fillStyle = "#fffdf6";
+  gctx.strokeStyle = "rgba(25,20,16,.85)";
+  gctx.lineWidth = 1.5;
+  gctx.beginPath();
+  gctx.roundRect(left, top, bw, bh, px * 0.4);
+  gctx.stroke();
+  gctx.fill();
+  gctx.beginPath();
+  gctx.moveTo(x - px * 0.35, top + bh - 1);
+  gctx.lineTo(x, top + bh + px * 0.45);
+  gctx.lineTo(x + px * 0.35, top + bh - 1);
+  gctx.fill();
+  gctx.fillStyle = "#1d1a16";
+  gctx.textAlign = "center";
+  lines.forEach((l, i) => gctx.fillText(l, left + bw / 2, top + pad * 0.7 + px * (0.95 + i * 1.2)));
+}
+
 function outlined(text, x, y, px, color) {
   gctx.font = `800 ${Math.round(px)}px system-ui, sans-serif`;
   gctx.textAlign = "center";
@@ -1385,10 +1419,13 @@ function draw(now, dt) {
     taken.push(box);
     outlined(text, x, y, size, color);
   };
+  // What someone says goes before all else.
   labels.sort((a, b) => a.far - b.far || a.c.id - b.c.id);
-  for (const { c, x, y } of labels) label(c.name, x, y, px, colors.villager);
+  for (const { c, x, y } of labels) label((minds.get(c.id)?.sees ? "👁 " : "") + c.name, x, y, px, moodColor(c));
   for (const { c, x, y } of labels) label(c.doing, x, y - px * 1.15, Math.max(9, px * 0.8), "#fff");
   drawNight(now, mine, eyes);
+  const me0 = mine && drawnAt(mine, now), said = me0 ? [[me0.x * cell, me0.y * cell, (me0.x + 1) * cell, (me0.y + 1) * cell]] : [];
+  for (const { c, x, y } of labels) if (c.says) speech(c.says, x, y - px * 1.3, Math.max(11, px), pw, ox, oy, said);
   for (const p of alerts) {
     const bob = calm.matches ? 0 : Math.abs(Math.sin(now / 140)) * cell * 0.1;
     outlined("!", p.x * cell + cell / 2, p.y * cell - bob, Math.max(14, cell * 0.8), "#ff4a3d");
@@ -1541,7 +1578,14 @@ $("store").addEventListener("click", (ev) => {
 });
 
 // What a villager is doing and why, as a sentence.
-const about = (v) => `${v.name}, ${v.job}: ${v.doing}, because ${v.why}.`;
+const about = (v) => `${v.name}, ${v.job}: ${v.doing}, because ${v.why}.`.replace(new RegExp(`\\bP${me.player}\\b`, "g"), "you") + opinion(v);
+// What they think of you, and why.
+const FEELS = { "-2": "Hates you", "-1": "Distrusts you", 1: "Likes you", 2: "Trusts you" };
+function opinion(v) {
+  const m = minds.get(v.id);
+  return m && m.feels ? ` ${FEELS[m.feels]}: ${m.why}.` : "";
+}
+const moodColor = (v) => { const f = minds.get(v.id)?.feels || 0; return f < 0 ? "#ff7a6b" : f > 0 ? "#8fe388" : colors.villager; };
 
 function banner(text) {
   $("banner").textContent = text;

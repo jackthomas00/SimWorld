@@ -35,6 +35,8 @@ Each step comes from a need the one before it creates. Don't start one until the
 
 These are the few deep systems. The cap is on their number, not on what players do with them.
 
+**Reactions come before the rest of this order** (decided 2026-12-23). A player can do anything only if it matters to someone: villagers see what a player does, remember it, tell each other and act on it. That is a small part of step 5, taken early because it connects the others. The actions stay few and general (take, give, block, ask), and what they lead to comes from shortage, ownership and memory together. Taking from a village is allowed, and has consequences.
+
 ## What has to be true
 
 - **Things can be lost.** Today population floors bring animals back, trees regrow and the village cannot be touched. If nothing can go wrong, nothing matters. A village must be able to fail, and stay failed until someone does something about it.
@@ -69,7 +71,9 @@ All of this is in and works; details are in the history file.
 - [Two villages of ten](villages-plan.md#steps). Farmers, woodcutters and quarriers work, fill a shared store and live off it. Anyone can harvest, put things into a store or take them out, so a player can feed a village or starve it.
 - [Trade](villages-plan.md#steps): stone makes tools, tools wear out, and one village has the stone while the other has the food. Traders walk between them, and what a stone is worth follows from what is in each store.
 
-Missing for a society: shortages that villages react to, people who notice what others do to them, newcomers to replace the dead, and a world that survives a restart.
+- [Villagers who notice](villages-plan.md#steps) what players take from their store and give to it, tell each other, and say so.
+
+Missing for a society: shortages that villages react to, consequences that last, newcomers to replace the dead, and a world that survives a restart.
 
 ## Open decisions
 

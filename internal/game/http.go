@@ -68,6 +68,9 @@ type youJSON struct {
 	Bed *bedJSON `json:"bed,omitempty"`
 	// Villages is how the villages are doing, in the order of the terrain.
 	Villages []villageJSON `json:"villages,omitempty"`
+	// Minds is what the villagers in the window make of the player. Those who
+	// neither see them nor think anything of them are left out.
+	Minds []mindJSON `json:"minds,omitempty"`
 }
 
 // villageJSON is what is in a village's store, and how many villagers live off
@@ -108,6 +111,8 @@ type outcomeJSON struct {
 	// or stone it brought.
 	Target sim.EntityID `json:"target,omitempty"`
 	Gained int64        `json:"gained,omitempty"`
+	// Seen names the villagers who saw the player use their store.
+	Seen string `json:"seen,omitempty"`
 	// Stone is whether a gather brought stone and not wood, and Food whether it
 	// brought food.
 	Stone bool `json:"stone,omitempty"`
