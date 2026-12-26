@@ -12,9 +12,14 @@ import (
 // villageWorld is a small world with one village.
 func villageWorld(t *testing.T, seed uint64) (*sim.World, *village) {
 	t.Helper()
+	return villageWorldOf(t, seed, 64)
+}
+
+func villageWorldOf(t *testing.T, seed uint64, size int32) (*sim.World, *village) {
+	t.Helper()
 	s := DefaultWorldSettings()
 	s.Villages = 1
-	w, err := NewWorld(seed, 64, s)
+	w, err := NewWorld(seed, size, s)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -28,14 +33,14 @@ func villageWorld(t *testing.T, seed uint64) (*sim.World, *village) {
 // Every seed has a village, on dry ground, with its houses and plot closed to
 // animals and its street open. Most are by the water and on a meadow.
 func TestEveryWorldHasAVillage(t *testing.T) {
-	const seeds = 40
+	const seeds, size = 40, 96
 	byWater, meadow := 0, 0
 	for seed := uint64(1); seed <= seeds; seed++ {
-		w, v := villageWorld(t, seed)
+		w, v := villageWorldOf(t, seed, size)
 		state := w.State()
 		rooms := sim.NewRooms(w.Config(), state)
 		wet := sim.WaterAt(w.Config())
-		for _, cells := range [][]sim.Position{v.beds, v.floors, v.plot} {
+		for _, cells := range [][]sim.Position{v.beds, v.floors, v.plot, v.shop} {
 			for _, p := range cells {
 				if rooms.At(p) == nil {
 					t.Fatalf("seed %d: %v is in no room", seed, p)
@@ -70,7 +75,7 @@ func TestEveryWorldHasAVillage(t *testing.T) {
 		fertile := 0
 		for y := v.zone.Y; y < v.zone.Y+v.zone.Height; y++ {
 			for x := v.zone.X; x < v.zone.X+v.zone.Width; x++ {
-				if values[y*64+x] >= DefaultWorldSettings().Fertility.Threshold {
+				if values[y*size+x] >= DefaultWorldSettings().Fertility.Threshold {
 					fertile++
 				}
 			}

@@ -61,6 +61,11 @@ func (s *Server) bedOf(ses *session) *bedJSON {
 func (s *Server) spawnCell(g ground, ses *session, given map[sim.Position]bool) *sim.Position {
 	bed := s.bedOf(ses)
 	if bed == nil || !bed.Safe {
+		if len(s.crews) > 0 {
+			if _, shut := s.crews[0].owes(ses.player); shut {
+				return nil // the village does not take them in
+			}
+		}
 		return s.villages.spawn(g, given)
 	}
 	return g.freeCell(s.homes.rooms.At(sim.Position{X: bed.X, Y: bed.Y}), given)

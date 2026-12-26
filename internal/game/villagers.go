@@ -50,6 +50,8 @@ const (
 	// fairPrice is the food a stone is worth where both are as wanted. Six stones
 	// then fetch as much food as a person can carry.
 	fairPrice = 240
+	// fairWood is the same for one wood. A village wants as much of it as of stone.
+	fairWood = 40
 )
 
 // job is what a villager does with their day.
@@ -60,6 +62,8 @@ const (
 	woodcutter job = "woodcutter"
 	quarrier   job = "quarrier"
 	trader     job = "trader"
+	// keeper minds the store, and players trade with nobody else.
+	keeper job = "storekeeper"
 )
 
 // crew is the villagers of a village and what they know together: what is in the
@@ -120,10 +124,8 @@ func newCrews(n int, vs villages, rooms *sim.Rooms, seed uint64) []*crew {
 	var crews []*crew
 	indoors, id := map[sim.Position]bool{}, 0
 	for i, v := range vs {
-		for _, cells := range [][]sim.Position{v.beds, v.floors, v.plot} {
-			for _, p := range cells {
-				indoors[p] = true
-			}
+		for _, p := range v.indoors() {
+			indoors[p] = true
 		}
 		cr := &crew{village: v, indoors: indoors, quarries: i > 0 || len(vs) == 1}
 		for k := range min(n, len(v.beds)-2, len(villagerNames)/len(villagePlans)) {
@@ -182,13 +184,16 @@ func (cr *crew) look(g ground) {
 // price is how much food the village gives or takes for a stone. It follows from
 // what is in the store: the scarcer stone is the more, and the scarcer food is the
 // less. Each counts for at most three times and at least a third of what is fair.
-func (cr *crew) price() int64 {
+func (cr *crew) price() int64 { return cr.priceOf(fairPrice, cr.store.Stone) }
+
+// priceOf is price for a good with a fair price, of which the store holds have.
+func (cr *crew) priceOf(fair float64, have int64) int64 {
 	scarce := func(have, want float64) float64 { return min(3, max(1./3, want/max(have, 0.01))) }
-	return int64(fairPrice * scarce(float64(cr.store.Stone), stoneWanted) / scarce(cr.days, foodWanted))
+	return int64(fair * scarce(float64(have), stoneWanted) / scarce(cr.days, foodWanted))
 }
 
 // plan now and then hands out the jobs by what the village is short of: the less
-// food there is the more farmers, up to what the field has work for. Someone trades while there is a road, two when
+// food there is the more farmers, up to what the field has work for. One keeps the store. Someone trades while there is a road, two when
 // the village is badly off, and the others bring whatever there is less of.
 func (cr *crew) plan(g ground) {
 	alive := cr.alive()
@@ -196,6 +201,10 @@ func (cr *crew) plan(g ground) {
 		return
 	}
 	cr.next = g.view.tick + 100
+	if len(alive) > 2 {
+		alive[0].job = keeper // the same one for as long as they live
+		alive = alive[1:]
+	}
 	traders := 0
 	if cr.other != nil {
 		there := cr.other.village.store
@@ -221,6 +230,9 @@ func (cr *crew) plan(g ground) {
 		farmers = min(farmers, len(cr.village.plants)/6+1)
 	}
 	wood, stone := cr.store.Wood, cr.store.Stone
+	if wood < 10 {
+		farmers = min(farmers, len(alive)-traders-1) // without wood there are no tools
+	}
 	if !cr.quarries {
 		stone = enough // so nobody goes for it
 	}
@@ -259,7 +271,10 @@ func (s *Server) stock() []villageJSON {
 		if i < len(s.crews) {
 			cr := *s.crews[i] // as of now: the crew itself looks before it decides
 			cr.look(s.ground())
-			j.People, j.Price = cr.people, cr.price()
+			j.People, j.Price, j.WoodPrice = cr.people, cr.price(), cr.woodPrice()
+			if v := cr.minding(s.state); v != nil {
+				j.Keeper = v.ses.creature
+			}
 			if cr.people > 0 {
 				j.Days = int64(cr.days * 10)
 			}
@@ -309,6 +324,7 @@ func (v *villager) decide(g ground) {
 	v.target, v.sowing, v.asleep = 0, false, false
 	switch {
 	case t.flee() || t.call() || t.sleep() || t.eat() || t.warn() || t.trade() || t.haul() || t.equip():
+	case v.job == keeper && t.keep():
 	case (v.job == woodcutter || v.job == quarrier) && t.gather():
 	default:
 		v.target, v.sowing = target, sowing
@@ -673,7 +689,7 @@ func (t *turn) trade() bool {
 // it takes.
 func (t *turn) equip() bool {
 	r, c, st := t.g.rules, t.me, &t.crew.store
-	if r.ToolUses == 0 || c.Tool > 0 || t.job == trader {
+	if r.ToolUses == 0 || c.Tool > 0 || t.job == trader || t.job == keeper {
 		return false
 	}
 	wood, stone := max(0, r.ToolWood-c.Wood), max(0, r.ToolStone-c.Stone)
@@ -693,6 +709,30 @@ func (t *turn) equip() bool {
 		return true
 	}
 	return t.tell(at, "fetching wood and stone for a tool", "the old one is worn out")
+}
+
+// keep is standing at the store for whoever wants to trade.
+func (t *turn) keep() bool {
+	at := t.walk(1<<30, func(p sim.Position) bool { return p == t.crew.village.counter })
+	if at == lost { // someone stands there
+		at = t.walk(1<<30, t.beside(t.crew.village.store))
+	}
+	if at == arrived {
+		t.say("minding the store", "anyone may buy and sell here by day")
+		return true
+	}
+	return t.tell(at, "going to the storehouse", "it is time to open")
+}
+
+// minding returns who trades for the village now: the keeper, if they are up and
+// next to the store.
+func (cr *crew) minding(state sim.WorldState) *villager {
+	for v, p := range cr.awake(state) {
+		if v.job == keeper && near(p, cr.village.store, 1) {
+			return v
+		}
+	}
+	return nil
 }
 
 // gather brings wood from trees or stone from outcrops. Whoever finds none

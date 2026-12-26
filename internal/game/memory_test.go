@@ -86,8 +86,7 @@ func TestVillagersSee(t *testing.T) {
 			}
 		}
 	}
-	from, to := plan.store, plan.store
-	from.X, to.X = from.X-1, to.X+4
+	from, to := at(plan.zone.X+3, plan.store.Y), at(plan.zone.X+9, plan.store.Y)
 	if !g.sees(from, to) {
 		t.Error("nobody sees along the open middle of the field")
 	}
@@ -213,7 +212,7 @@ func TestAFairSwapIsNoTheft(t *testing.T) {
 }
 
 // Nobody watches the store at night until it has been robbed. After that someone
-// walks the field, and sees a thief there part of the time.
+// walks between the field and the store, and sees a thief there part of the time.
 func TestARobbedVillageKeepsWatch(t *testing.T) {
 	for _, robbed := range []bool{false, true} {
 		h := newThief(t)
@@ -265,7 +264,7 @@ func TestAGiftIsNoticed(t *testing.T) {
 	if says := give(-40 * EnergyScale); !strings.Contains(says, "Thief") && !strings.Contains(says, "ours") {
 		t.Errorf("%q for a theft", says)
 	}
-	if says := give(10 * EnergyScale); !strings.Contains(says, "still owe us 20 food") {
+	if says := give(10 * EnergyScale); !strings.Contains(says, "still owe us 45 food") {
 		t.Errorf("%q for bringing back some", says)
 	}
 }

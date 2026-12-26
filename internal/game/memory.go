@@ -145,7 +145,7 @@ func (s *Server) notice(report sim.TickReport) {
 		for _, o := range report.Store {
 			st, ok := g.state.Structures[o.Input.Intent.StoreID]
 			pos, playing := players[o.Input.Player]
-			if ok && playing && o.Succeeded() && st.Position == cr.village.store {
+			if ok && playing && !byPlayer[o.Input.Player].swapped && o.Succeeded() && st.Position == cr.village.store {
 				witnesses := cr.witness(g, at, o.Input.Player, pos, o.Input.Intent)
 				for i := range byPlayer[o.Input.Player].outcomes {
 					if out := &byPlayer[o.Input.Player].outcomes[i]; out.Input == "store" {
@@ -184,7 +184,7 @@ func (cr *crew) recall(tick sim.Tick) {
 // witness records a deed and has those who see it react. It returns their names.
 func (cr *crew) witness(g ground, at map[*villager]sim.Position, by sim.PlayerID, pos sim.Position, did sim.StoreIntent) string {
 	price := cr.price()
-	d := &deed{by: by, tick: g.view.tick, worth: did.Food + did.Stone*price + did.Wood*price/8}
+	d := &deed{by: by, tick: g.view.tick, worth: did.Food + did.Stone*price + did.Wood*cr.woodPrice()}
 	var parts []string
 	for _, p := range []struct {
 		n    int64
@@ -220,6 +220,14 @@ func (cr *crew) witness(g ground, at map[*villager]sim.Position, by sim.PlayerID
 	for i, v := range saw {
 		v.react(g, d, i)
 	}
+	if k := cr.minding(g.state); k != nil && d.worth > 0 && slices.Contains(saw, k) {
+		// The keeper keeps count: what is handed over to them everyone hears of.
+		for _, v := range cr.all {
+			if _, knows := v.knows[d]; !knows {
+				v.learn(d, known{from: k.name})
+			}
+		}
+	}
 	return strings.Join(names, ", ")
 }
 
@@ -238,6 +246,7 @@ func (v *villager) learn(d *deed, k known) {
 // stop and look.
 func (v *villager) react(g ground, d *deed, nth int) {
 	tick, owed := g.view.tick, -v.judge(d.by).worth
+	paying := d.worth > 0 && owed+d.worth >= minor // for what they took
 	v.remark(d.by, tick)
 	if nth > 0 {
 		theft := d.worth <= -minor && owed >= minor
@@ -248,7 +257,7 @@ func (v *villager) react(g ground, d *deed, nth int) {
 			switch {
 			case theft:
 				v.speak(tick, "%s", [...]string{"Thief!", "Put it back!"}[nth-1])
-			case d.worth >= minor && owed < minor:
+			case d.worth >= minor && !paying:
 				v.speak(tick, "%s", [...]string{"Thank you!", "How kind!"}[nth-1])
 			}
 		}
@@ -257,6 +266,8 @@ func (v *villager) react(g ground, d *deed, nth int) {
 	switch {
 	case d.worth > 0 && owed >= minor:
 		v.speak(tick, "That is a start. You still owe us %d food.", max(1, owed/EnergyScale))
+	case paying:
+		v.speak(tick, "That makes up for it. Do not do it again.")
 	case d.worth >= minor && v.crew.days < 1:
 		v.speak(tick, "Thank you! We had almost nothing left.")
 	case d.worth >= minor:
@@ -354,10 +365,11 @@ func (d *deed) tell() string {
 	return playerName(d.by) + " gave us " + d.what
 }
 
-// opinion is what a villager thinks of a player: what they brought less what they
-// took, in food, as far as the villager knows, and why.
+// opinion is what a villager thinks of a player: what they brought less one and a
+// half times what they took, so that bringing it back is not enough, in food, as far as the villager knows, and why.
 type opinion struct {
 	worth  int64
+	proven int64    // worth without suspicions
 	good   string   // the latest reason to like them
 	bad    string   // and to dislike them
 	stolen sim.Tick // when they first took something
@@ -374,6 +386,7 @@ func (v *villager) judge(who sim.PlayerID) opinion {
 		worth, verb, saw, why := d.worth, "gave", "give", &o.good
 		if worth < 0 {
 			verb, saw, why, o.unsure = "took", "take", &o.bad, !d.seen
+			worth = worth * 3 / 2
 			if o.stolen == 0 {
 				o.stolen = d.tick
 			}
@@ -390,6 +403,9 @@ func (v *villager) judge(who sim.PlayerID) opinion {
 			*why = "heard from " + k.from + " that you " + verb + " " + d.what
 		}
 		o.worth += worth
+		if d.seen {
+			o.proven += worth
+		}
 	}
 	return o
 }
@@ -517,21 +533,21 @@ func (cr *crew) watchman(tick sim.Tick) *villager {
 		return nil
 	}
 	for _, v := range cr.all {
-		if !v.gone() && v.job != trader {
+		if !v.gone() && v.job != trader && v.job != keeper {
 			return v
 		}
 	}
 	return nil
 }
 
-// watch walks from one end of the field to another through the night.
+// watch walks between the storehouse and the field through the night.
 func (t *turn) watch() {
-	plot := t.crew.village.plot
-	if t.here == t.tend || !slices.Contains(plot, t.tend) {
-		t.tend = plot[t.rng.IntN(len(plot))]
+	floor := slices.Concat(t.crew.village.shop, t.crew.village.plot)
+	if t.here == t.tend || !slices.Contains(floor, t.tend) {
+		t.tend = floor[t.rng.IntN(len(floor))]
 	}
 	if t.walk(forage, func(p sim.Position) bool { return p == t.tend }) != walking {
-		t.tend = plot[t.rng.IntN(len(plot))]
+		t.tend = floor[t.rng.IntN(len(floor))]
 	}
 	t.say("keeping watch", "the store was robbed")
 }

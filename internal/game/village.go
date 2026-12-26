@@ -8,8 +8,8 @@ import (
 	"github.com/jackthomas00/simworld/internal/sim"
 )
 
-// Villages: houses with beds around a walled field with a store, built once when
-// the world is made. There are two, where there is room. The first has a big
+// Villages: separate houses with beds, a walled field and a storehouse, built once
+// when the world is made. There are two, where there is room. The first has a big
 // field and nobody who knows how to break stone, and players without a bed of
 // their own start there. The second has rocks at hand and little more than half the field.
 //
@@ -20,43 +20,46 @@ import (
 // so a server that loads a checkpoint finds it again without storing anything.
 
 // villagePlans are the villages seen from above: W wall, D door, B bed, H hearth, S store, p a plant,
-// ',' floor of the plot, '.' floor of a house, ' ' open street.
+// ',' floor of the field, '.' floor of a house, 's' floor of the storehouse, 'k' where its keeper
+// stands, ' ' open street.
 var villagePlans = [][]string{{
-	"WWWWWWWWWWWWW",
-	"WB.BWB.BWB.BW",
-	"W...W...W...W",
-	"WWDWWWDWWWDWW",
-	"             ",
-	"WWWWWWDWWWWWW",
-	"Wppppp,pppppW",
-	"Wppppp,pppppW",
-	"W,,S,,,,,H,,W",
-	"Wppppp,pppppW",
-	"Wppppp,pppppW",
-	"WWWWWWDWWWWWW",
-	"             ",
-	"WWDWWWDWWWDWW",
-	"W...W...W...W",
-	"WB.BWB.BWB.BW",
-	"WWWWWWWWWWWWW",
+	"WWWWW  WWWWW  WWWWW",
+	"WB.BW  WB.BW  WB.BW",
+	"W...W  W...W  W...W",
+	"WWDWW  WWDWW  WWDWW",
+	"                   ",
+	"WWWWWDWWWWW WWWDWWW",
+	"Wpppp,ppppW WsssssW",
+	"Wpppp,ppppW WsssssW",
+	"W,H,,,,,,,D DssSssW",
+	"Wpppp,ppppW WsskssW",
+	"Wpppp,ppppW WsssssW",
+	"Wpppp,ppppW WWWDWWW",
+	"WWWWWDWWWWW        ",
+	"                   ",
+	"WWDWW  WWDWW  WWDWW",
+	"W...W  W...W  W...W",
+	"WB.BW  WB.BW  WB.BW",
+	"WWWWW  WWWWW  WWWWW",
 }, {
-	"WWWWWWWWWWWWW",
-	"WB.BWB.BWB.BW",
-	"W...W...W...W",
-	"WWDWWWDWWWDWW",
-	"             ",
-	"WWWWWWDWWWWWW",
-	"Wppppp,pppppW",
-	"Wpp,,,,,,,ppW",
-	"W,,S,,,,,H,,W",
-	"Wp,,,,,,,,,pW",
-	"Wppppp,pppppW",
-	"WWWWWWDWWWWWW",
-	"             ",
-	"WWDWWWDWWWDWW",
-	"W...W...W...W",
-	"WB.BWB.BWB.BW",
-	"WWWWWWWWWWWWW",
+	"WWWWW  WWWWW  WWWWW",
+	"WB.BW  WB.BW  WB.BW",
+	"W...W  W...W  W...W",
+	"WWDWW  WWDWW  WWDWW",
+	"                   ",
+	"WWWWWDWWWWW WWWDWWW",
+	"Wpppp,ppppW WsssssW",
+	"Wpp,,,,,ppW WsssssW",
+	"W,H,,,,,,,D DssSssW",
+	"Wp,,,,,,,pW WsskssW",
+	"Wpppp,ppppW WsssssW",
+	"Wpp,,,,,ppW WWWDWWW",
+	"WWWWWDWWWWW        ",
+	"                   ",
+	"WWDWW  WWDWW  WWDWW",
+	"W...W  W...W  W...W",
+	"WB.BW  WB.BW  WB.BW",
+	"WWWWW  WWWWW  WWWWW",
 }}
 
 var villageNames = []string{"Millfield", "Cragend"}
@@ -91,8 +94,12 @@ type village struct {
 	// beds, floors and plot are where people can appear: in bed, or else
 	// elsewhere indoors, or else in the plot.
 	beds, floors, plot []sim.Position
-	plants             []sim.Position
-	store              sim.Position
+	// shop is the floor of the storehouse, and counter where its keeper stands,
+	// next to the store.
+	shop    []sim.Position
+	counter sim.Position
+	plants  []sim.Position
+	store   sim.Position
 }
 
 // villages are a world's villages, in the order of villagePlans.
@@ -120,6 +127,10 @@ func villageIn(zone zoneJSON, plan int) *village {
 				v.plot = append(v.plot, p)
 			case ',':
 				v.plot = append(v.plot, p)
+			case 's':
+				v.shop = append(v.shop, p)
+			case 'k':
+				v.shop, v.counter = append(v.shop, p), p
 			case '.':
 				v.floors = append(v.floors, p)
 			}
@@ -312,6 +323,16 @@ const (
 	refusedVillageGather = "it belongs to the village"
 	refusedVillageBuild  = "nobody builds in the village"
 )
+
+// indoors returns every cell of the village that no animal gets to.
+func (v *village) indoors() []sim.Position {
+	return slices.Concat(v.beds, v.floors, v.plot, v.shop)
+}
+
+// roofed returns the cells of its houses and storehouse, for clients to draw.
+func (v *village) roofed() []sim.Position {
+	return slices.Concat(v.beds, v.floors, v.shop, []sim.Position{v.store})
+}
 
 // owns reports whether what stands in p is a village's.
 func (vs villages) owns(p sim.Position) bool {

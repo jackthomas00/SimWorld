@@ -121,7 +121,10 @@ type session struct {
 	plant  *sim.Position
 	store  *storeRequest
 	craft  bool
-	hold   holding
+	// swapped is whether the store was asked for a swap at the village's price,
+	// which is no deed to remember.
+	swapped bool
+	hold    holding
 
 	bed     sim.EntityID // the bed this player built last, zero without one
 	grazing sim.EntityID // the plant eaten last, which the eat key sticks to
@@ -184,7 +187,7 @@ func New(w *sim.World, opts Options) (*Server, error) {
 		return nil, fmt.Errorf("game: %w", err)
 	}
 	for _, v := range villages {
-		terrain.Villages = append(terrain.Villages, namedZone{v.name, v.zone})
+		terrain.Villages = append(terrain.Villages, namedZone{v.name, v.zone, v.roofed(), v.store})
 	}
 	log, err := inputlog.Create(filepath.Join(opts.Dir, LogFile), w.ID())
 	if err != nil {
@@ -342,6 +345,7 @@ func (s *Server) collectInputs() sim.TickInputs {
 		case ses.creature == 0:
 			in.Joins = append(in.Joins, sim.Join{Player: ses.player, At: s.spawnCell(g, ses, given)})
 		default:
+			s.answer(g, ses)
 			s.addIntents(&in, g, ses)
 		}
 		ses.forget()
@@ -589,7 +593,7 @@ func worldJSON(config sim.WorldConfig, state sim.WorldState, hash sim.StateHash)
 // youEvent encodes the per-player part of the latest tick's push. The caller
 // holds s.mu.
 func (s *Server) youEvent(ses *session) []byte {
-	data, _ := json.Marshal(youJSON{Tick: s.frameTick, Player: ses.player, Creature: ses.creature, Outcomes: ses.outcomes, Bites: ses.bites, Died: ses.died, Lived: ses.lived, Bed: s.bedOf(ses), Villages: s.stock(), Minds: s.minds(ses)})
+	data, _ := json.Marshal(youJSON{Tick: s.frameTick, Player: ses.player, Creature: ses.creature, Outcomes: ses.outcomes, Bites: ses.bites, Died: ses.died, Lived: ses.lived, Bed: s.bedOf(ses), Villages: s.stockFor(ses), Minds: s.minds(ses), Shut: s.shutTo(ses)})
 	return sseEvent("you", data)
 }
 

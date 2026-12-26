@@ -172,6 +172,10 @@ func newPlayRules(rules sim.Rules, behavior sim.BehaviorRules) playRules {
 type namedZone struct {
 	Name string `json:"name"`
 	zoneJSON
+	// Floors are the cells inside its houses and storehouse, and Store is where
+	// the store stands.
+	Floors []sim.Position `json:"floors"`
+	Store  sim.Position   `json:"store"`
 }
 
 // terrainJSON is the part of the world that never changes, served once at

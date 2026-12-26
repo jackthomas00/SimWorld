@@ -71,6 +71,8 @@ type youJSON struct {
 	// Minds is what the villagers in the window make of the player. Those who
 	// neither see them nor think anything of them are left out.
 	Minds []mindJSON `json:"minds,omitempty"`
+	// Shut are the cells next to the player that a village keeps them out of.
+	Shut []sim.Position `json:"shut,omitempty"`
 }
 
 // villageJSON is what is in a village's store, and how many villagers live off
@@ -84,6 +86,16 @@ type villageJSON struct {
 	Days int64 `json:"days"`
 	// Price is how much food the village gives or takes for a stone.
 	Price int64 `json:"price"`
+	// WoodPrice is the same for a piece of wood.
+	WoodPrice int64 `json:"woodPrice"`
+	// Keeper is who trades at the store now, and zero while nobody does.
+	Keeper sim.EntityID `json:"keeper,omitempty"`
+	// Owed is the food, or as much in other goods, the player must bring before
+	// nobody holds a theft against them, and Shut whether they are shut out.
+	Owed int64 `json:"owed,omitempty"`
+	Shut bool  `json:"shut,omitempty"`
+	// Closed is whether the keeper does not trade with the player over it.
+	Closed bool `json:"closed,omitempty"`
 }
 
 // bedJSON is the bed a player built last, while it stands.
@@ -145,6 +157,9 @@ type storeRequest struct {
 	Food   int64        `json:"food"`
 	Wood   int64        `json:"wood"`
 	Stone  int64        `json:"stone"`
+	// Swap pays for the wood or stone with food at the village's price, or gets
+	// food for it. Food must then be zero: the server works it out.
+	Swap bool `json:"swap,omitempty"`
 }
 
 // buildRequest names the cell to build on, and whether something other than

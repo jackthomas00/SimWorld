@@ -200,7 +200,7 @@ func TestVillagesNeedEachOther(t *testing.T) {
 				}
 				farms, rocks := runs[0], runs[1]
 				if !road {
-					if farms.starved == 0 && farms.days > 0.3 || rocks.starved == 0 && rocks.days > 1 || farms.stoneGot+rocks.foodGot > 0 {
+					if farms.days >= 1 || rocks.days >= 1 || farms.stoneGot+rocks.foodGot > 0 { // the stores run down, and with a road they do not
 						t.Error("a village does well on its own")
 					}
 					return
