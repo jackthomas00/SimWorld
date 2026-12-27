@@ -94,6 +94,60 @@ func TestTradeAtTheStore(t *testing.T) {
 	}
 }
 
+// The keeper asks less of those they like, and nobody gains by buying a load and
+// selling it back.
+func TestFriendsPayLess(t *testing.T) {
+	h := newThief(t)
+	h.toStore()
+	h.tick(30)
+	k := h.cr.minding(h.s.state)
+	if k == nil {
+		t.Fatal("no keeper")
+	}
+	last := h.s.stockFor(h.ses)[0].Asks
+	for _, gift := range []int64{10, 20} { // liked, and then trusted
+		d := &deed{by: h.ses.player, tick: h.s.frameTick, worth: gift * EnergyScale, what: "food", seen: true}
+		h.cr.deeds = append(h.cr.deeds, d)
+		k.learn(d, known{})
+		now := h.s.stockFor(h.ses)[0]
+		if now.Asks.Stone >= last.Stone || now.Asks.Wood >= last.Wood || now.Asks.Stone >= now.Usual.Stone {
+			t.Errorf("after %d food they ask %+v, before %+v", gift, now.Asks, last)
+		}
+		last = now.Asks
+	}
+	h.carry(func(c *sim.Creature) { c.Food = h.s.rules.FoodCarry })
+	want := h.s.stockFor(h.ses)[0].Asks.Stone
+	if o := h.ask(storeRequest{Stone: -1, Swap: true}); !o.Accepted {
+		t.Fatalf("refused: %s", o.Result)
+	}
+	paid := h.s.rules.FoodCarry - h.s.state.Creatures[h.ses.creature].Food
+	if paid < want*9/10 || paid > want*11/10 { // the store may have changed since
+		t.Errorf("paid %d for a stone at %d", paid, want)
+	}
+
+	cr := *h.cr
+	r := h.s.rules
+	for stone := int64(10); stone < 500; stone += 7 {
+		for food := int64(50); food < 1500; food += 90 {
+			cr.store.Stone, cr.store.Food = stone, food*EnergyScale
+			need := float64(dailyFood(r) * int64(cr.people))
+			cr.days = float64(cr.store.Food) / need
+			spent, n := int64(0), int64(0)
+			for ; n < r.StoneCarry; n++ {
+				p := cr.asks(110).Stone
+				if spent+p > r.FoodCarry {
+					break
+				}
+				spent, cr.store.Stone, cr.store.Food = spent+p, cr.store.Stone-1, cr.store.Food+p
+				cr.days = float64(cr.store.Food) / need
+			}
+			if got := n * cr.pays(r).Stone; got > spent {
+				t.Fatalf("with %d stone and %d food in store: bought %d for %d and sold them for %d", stone, food, n, spent, got)
+			}
+		}
+	}
+}
+
 // Players trade with the storekeeper, so by night, or with nobody there, the shop
 // is shut. The chest is still there for whoever reaches into it.
 func TestNoKeeperNoTrade(t *testing.T) {

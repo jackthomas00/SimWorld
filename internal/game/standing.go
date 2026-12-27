@@ -29,6 +29,37 @@ func (cr *crew) woodPrice() int64 {
 	return max(1, cr.priceOf(fairWood, cr.store.Wood))
 }
 
+// markup is what the shop asks of a player for its goods, in percent of what they
+// are worth: less of those the keeper likes. That is all being liked is good for.
+// It stays above 100, so that nobody lives off buying and selling back.
+func (cr *crew) markup(state sim.WorldState, who sim.PlayerID) int64 {
+	if v := cr.minding(state); v != nil {
+		switch v.judge(who).feels() {
+		case 1:
+			return 125
+		case 2:
+			return 110
+		}
+	}
+	return usualMarkup
+}
+
+const usualMarkup = 150
+
+// asks is what one wood and one stone cost in the shop at a markup.
+func (cr *crew) asks(markup int64) goodsJSON {
+	return goodsJSON{Wood: max(1, cr.woodPrice()*markup/100), Stone: max(1, cr.price()*markup/100)}
+}
+
+// pays is what the shop gives for one. It goes by what the store would hold with
+// a load more, so that buying a load does not raise what selling it brings.
+func (cr *crew) pays(r playRules) goodsJSON {
+	return goodsJSON{
+		Wood:  max(1, cr.priceOf(fairWood, cr.store.Wood+r.Carry)),
+		Stone: max(1, cr.priceOf(fairPrice, cr.store.Stone+r.StoneCarry)),
+	}
+}
+
 // owes is what a player must bring before no villager holds a theft against them
 // any more, in food, and whether they are shut out until then.
 func (cr *crew) owes(who sim.PlayerID) (debt int64, shut bool) {
@@ -139,7 +170,11 @@ func (s *Server) answer(g ground, ses *session) {
 			ses.store = nil
 		default:
 			paid := *u
-			paid.Food = -(u.Stone*cr.price() + u.Wood*cr.woodPrice())
+			price := cr.asks(cr.markup(g.state, ses.player))
+			if u.Wood > 0 || u.Stone > 0 {
+				price = cr.pays(g.rules)
+			}
+			paid.Food = -(u.Stone*price.Stone + u.Wood*price.Wood)
 			ses.store, ses.swapped = &paid, true
 		}
 		return
@@ -162,6 +197,9 @@ func (s *Server) stockFor(ses *session) []villageJSON {
 	for i := range out {
 		if i < len(s.crews) {
 			out[i].Owed, out[i].Shut = s.crews[i].owes(ses.player)
+			cr := *s.crews[i] // as of now, like stock
+			cr.look(s.ground())
+			out[i].Asks, out[i].Usual, out[i].Pays = cr.asks(cr.markup(s.state, ses.player)), cr.asks(usualMarkup), cr.pays(s.rules)
 			out[i].Closed = out[i].Shut || s.crews[i].distrusts(s.state, ses.player)
 		}
 	}

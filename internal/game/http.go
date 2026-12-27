@@ -88,6 +88,11 @@ type villageJSON struct {
 	Price int64 `json:"price"`
 	// WoodPrice is the same for a piece of wood.
 	WoodPrice int64 `json:"woodPrice"`
+	// Asks is what one wood or stone costs the player in the shop, Usual what it
+	// costs a stranger, and Pays what the shop gives for one.
+	Asks  goodsJSON `json:"asks"`
+	Usual goodsJSON `json:"usual"`
+	Pays  goodsJSON `json:"pays"`
 	// Keeper is who trades at the store now, and zero while nobody does.
 	Keeper sim.EntityID `json:"keeper,omitempty"`
 	// Owed is the food, or as much in other goods, the player must bring before
@@ -96,6 +101,12 @@ type villageJSON struct {
 	Shut bool  `json:"shut,omitempty"`
 	// Closed is whether the keeper does not trade with the player over it.
 	Closed bool `json:"closed,omitempty"`
+}
+
+// goodsJSON is what goods are worth in food.
+type goodsJSON struct {
+	Wood  int64 `json:"wood"`
+	Stone int64 `json:"stone"`
 }
 
 // bedJSON is the bed a player built last, while it stands.

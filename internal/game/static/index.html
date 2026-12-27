@@ -103,7 +103,7 @@
   .prompted #toasts { bottom: 126px; }
 
   /* To the side, so that you see the keeper you deal with. */
-  #trade { width: 320px; right: 14px; top: 50%; transform: translateY(-50%); z-index: 2; }
+  #trade { width: 340px; right: 14px; top: 50%; transform: translateY(-50%); z-index: 2; }
   #trade header { display: grid; grid-template-columns: 56px 1fr auto; gap: 12px; align-items: center; }
   #trade header canvas { width: 56px; height: 56px; background: #c4ad86; border-radius: 8px; }
   #says { margin-top: 2px; }
@@ -114,6 +114,9 @@
   .row > canvas { width: 32px; height: 32px; }
   .row b { font-size: 16px; font-variant-numeric: tabular-nums; }
   .row button { display: flex; justify-content: center; align-items: center; gap: 5px; padding: 8px 4px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .row button s { color: var(--muted); font-size: 11px; }
+  .row button s:empty { display: none; }
+  .row button.deal span:last-child { color: var(--accent); font-weight: 700; }
   .row button canvas { width: 16px; height: 16px; }
   @keyframes hurt { 0%, 60% { transform: scale(1.5); } 100% { transform: none; } }
   #death {
@@ -1579,11 +1582,11 @@ function storeAmount(c, s, what, way) {
 }
 // A swap at the village's price: all you can sell, or a stone or five wood.
 function deal(c, s, what, way) {
-  const stock = stockAt(s), price = what === "stone" ? stock.price : stock.woodPrice, have = c.food || 0;
+  const stock = stockAt(s), price = (way > 0 ? stock.pays : stock.asks)[what], have = c.food || 0;
   const most = way > 0
     ? Math.min(c[what] || 0, Math.floor(Math.min(s.food || 0, rules.foodCarry - have) / price))
     : Math.min(what === "stone" ? 1 : 5, storeAmount(c, s, what, way), Math.floor(have / price));
-  return { n: Math.max(0, most), food: Math.max(1, most) * price };
+  return { n: Math.max(0, most), food: Math.max(1, most) * price, usual: Math.max(1, most) * (way > 0 ? price : stock.usual[what]) };
 }
 const tenths = (food) => (food * 40 / rules.full).toFixed(1);
 
@@ -1611,7 +1614,7 @@ for (const what of ["food", "wood", "stone"]) {
   for (const way of [-1, 1]) {
     const b = document.createElement("button");
     b.dataset.way = way;
-    b.append(document.createElement("span"), icon("food"), document.createElement("span"));
+    b.append(document.createElement("span"), icon("food"), document.createElement("s"), document.createElement("span"));
     b.onclick = () => { b.blur(); useStore(what, way); };
     row.append(b);
   }
@@ -1624,10 +1627,11 @@ function keeperSays(stock, keeper) {
   if (stock.shut) return `We don't trade with thieves. You owe us ${tenths(stock.owed)} food.`;
   if (stock.closed) return `Pay us back first. You owe us ${tenths(stock.owed)} food.`;
   if (stock.owed) return `Some say you owe us ${tenths(stock.owed)} food.`;
+  if (feels > 0) return "Good to see you, friend! It costs you less.";
   if (stock.days < 10) return "We are going hungry. Bring us food if you can.";
   if (stock.stone < 20) return "We need stone. I pay well for it.";
   if (stock.wood < 20) return "We need wood. I pay well for it.";
-  return feels > 0 ? "Good to see you, friend! What do you need?" : "What do you need?";
+  return "What do you need?";
 }
 
 function updateTrade(c) {
@@ -1659,13 +1663,16 @@ function updateTrade(c) {
     row.style.display = shop && what === "food" ? "none" : "";
     row.querySelector("b").textContent = what === "food" ? foodOf(s.food || 0) : s[what] || 0;
     for (const b of row.querySelectorAll("button")) {
-      const way = +b.dataset.way, [text, coin, price] = b.children;
-      coin.style.display = price.style.display = shop ? "" : "none";
+      const way = +b.dataset.way, [text, coin, usual, price] = b.children;
+      coin.style.display = usual.style.display = price.style.display = shop ? "" : "none";
       if (shop) {
         const d = deal(c, s, what, way);
         b.disabled = !d.n || stock.closed;
         text.textContent = `${way > 0 ? "Sell" : "Buy"} ${Math.max(1, d.n)}`;
         price.textContent = tenths(d.food);
+        // A friend sees what a stranger would pay.
+        usual.textContent = d.usual > d.food ? tenths(d.usual) : "";
+        b.classList.toggle("deal", d.usual > d.food);
       } else {
         const n = storeAmount(c, s, what, way);
         b.disabled = !n;
