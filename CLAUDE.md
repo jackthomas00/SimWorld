@@ -14,6 +14,7 @@ go test -short ./...              # skips the long ecosystem and 1000-tick hash 
 go test -race ./...               # needed for the concurrent Step/reader tests
 go test ./internal/sim -run TestStateHashGolden
 go test ./internal/rl -v -bench .   # RL environment: baselines and steps per second
+(cd python && python -m pytest && python train.py --seed 0 && python evaluate.py)   # train an agent; setup in docs/rl.md
 go run ./cmd/simworld -seeds 1-8                # seed sweep with default rules
 go run ./cmd/simworld -seeds 3 -trace -every 50 # census and state hash per sample
 go run ./cmd/simworld -seeds 3 -width 320 -height 320 -plants 19200 -herbivores 5120 -predators 768 -workers 16 -ticks 200  # parallel intents
@@ -40,7 +41,7 @@ No external dependencies; standard library only (`go 1.25`). The engine stays th
 - [docs/ecosystem-tuning.md](docs/ecosystem-tuning.md): how the default rules were chosen. Tuning is parked.
 - [docs/design.md](docs/design.md): long-range design (distributed protocol, partitioning). This is reference material, not what is built today.
 - [docs/game.md](docs/game.md): the game track. Boundaries with the engine, how player input becomes intents, the first slice (G1), and open decisions.
-- [docs/rl.md](docs/rl.md): the reinforcement learning track. The task, observation, actions, reward and baselines.
+- [docs/rl.md](docs/rl.md): the reinforcement learning track. The task, observation, actions, reward, baselines, training and results. `cmd/simworld-rl` and `python/` connect it to Python; only `python/` may have dependencies.
 
 Code:
 

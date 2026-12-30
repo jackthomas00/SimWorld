@@ -31,6 +31,7 @@ go run ./cmd/simworld-server -addr localhost:8080  # HTTP control API, see docs/
 | `internal/api` | HTTP control API over the scheduler |
 | `cmd/simworld` | CLI for seed sweeps, with checkpoint save and resume |
 | `cmd/simworld-server` | Serves the control API |
+| `internal/rl`, `cmd/simworld-rl`, `python` | Reinforcement learning: an agent learns to forage |
 
 ## Docs
 
@@ -40,4 +41,5 @@ go run ./cmd/simworld-server -addr localhost:8080  # HTTP control API, see docs/
 | [docs/tick-semantics.md](docs/tick-semantics.md) | The spec: what one tick does, in what order, and what is guaranteed |
 | [docs/control-api.md](docs/control-api.md) | HTTP endpoints and the scheduler's concurrency model |
 | [docs/ecosystem-tuning.md](docs/ecosystem-tuning.md) | How the default rules were tuned, and the open ecosystem problems (parked) |
+| [docs/rl.md](docs/rl.md) | The reinforcement learning task, how to train on it, and results |
 | [docs/design.md](docs/design.md) | Long-range design reference: distributed protocol, persistence, partitioning |

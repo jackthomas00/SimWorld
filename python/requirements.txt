@@ -1,0 +1,6 @@
+gymnasium>=1.0
+matplotlib>=3.8
+numpy>=1.26
+pytest>=8
+stable-baselines3>=2.4
+torch>=2.3
