@@ -2,7 +2,9 @@
 
 SimWorld is a deterministic ecosystem simulator in Go (plants, herbivores, predators on a grid). The ecosystem is only the workload. The real goals are atomic ticks, reproducible runs, checkpoints and replay, and eventually a world partitioned across workers that gives the same results as a single process.
 
-There are two tracks: the **engine** (everything above, tracked in the roadmap) and a **game**, an MMO built on the engine to learn real-time multiplayer system design. The game track is planned in [docs/game.md](docs/game.md). G1, the first slice, is built: the engine side (creature controllers, player inputs, an input log with replay), the game server and its browser client.
+There are three tracks: the **engine** (everything above, tracked in the roadmap), a **game** and **reinforcement learning**. The game is an MMO built on the engine to learn real-time multiplayer system design. The game track is planned in [docs/game.md](docs/game.md). G1, the first slice, is built: the engine side (creature controllers, player inputs, an input log with replay), the game server and its browser client.
+
+The reinforcement learning track (`internal/rl`) uses a small world as a training environment. It is the current focus on the `rl` branch. See [docs/rl.md](docs/rl.md).
 
 ## Commands
 
@@ -11,6 +13,7 @@ go test ./...                     # full suite, about 50s
 go test -short ./...              # skips the long ecosystem and 1000-tick hash tests
 go test -race ./...               # needed for the concurrent Step/reader tests
 go test ./internal/sim -run TestStateHashGolden
+go test ./internal/rl -v -bench .   # RL environment: baselines and steps per second
 go run ./cmd/simworld -seeds 1-8                # seed sweep with default rules
 go run ./cmd/simworld -seeds 3 -trace -every 50 # census and state hash per sample
 go run ./cmd/simworld -seeds 3 -width 320 -height 320 -plants 19200 -herbivores 5120 -predators 768 -workers 16 -ticks 200  # parallel intents
@@ -37,6 +40,7 @@ No external dependencies; standard library only (`go 1.25`). The engine stays th
 - [docs/ecosystem-tuning.md](docs/ecosystem-tuning.md): how the default rules were chosen. Tuning is parked.
 - [docs/design.md](docs/design.md): long-range design (distributed protocol, partitioning). This is reference material, not what is built today.
 - [docs/game.md](docs/game.md): the game track. Boundaries with the engine, how player input becomes intents, the first slice (G1), and open decisions.
+- [docs/rl.md](docs/rl.md): the reinforcement learning track. The task, observation, actions, reward and baselines.
 
 Code:
 
