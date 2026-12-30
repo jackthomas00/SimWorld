@@ -190,6 +190,8 @@ func TestDecodeRejectsCorruptFiles(t *testing.T) {
 		{"future format", encoded(t, func(f *file) { f.Format = Format + 1 }), ErrFormat.Error()},
 		// Format 1 predates Controller and its hash layout; it is not migrated.
 		{"format 1", encoded(t, func(f *file) { f.Format = 1 }), ErrFormat.Error()},
+		// Format 2 has this layout, but its worlds drew other random streams.
+		{"format 2", encoded(t, func(f *file) { f.Format = 2 }), ErrFormat.Error()},
 		{"unknown field", append(bytes.TrimSuffix(encoded(t, func(*file) {}), []byte("}")), []byte(`,"extra":1}`)...), "unknown field"},
 		{"trailing data", append(encoded(t, func(*file) {}), []byte(` {}`)...), "unexpected data"},
 		{"truncated", encoded(t, func(*file) {})[:100], "decode checkpoint"},

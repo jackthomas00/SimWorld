@@ -162,7 +162,7 @@ Implementation details:
   - `World.StepRecorded(inputs)` runs a tick like `StepWith` and returns its `TickRecord` (S_t's tick, the canonical inputs, the hash of S_{t+1}). The record is built under the same lock as the tick. A failed tick returns no record.
   - `sim.Replay(world, records)` returns the number of ticks that matched. It fails with `ErrLogGap` when the records do not continue from the world's tick, and with `ErrReplayDiverged` on a hash mismatch.
 - **The log file** (`internal/inputlog`):
-  - JSON Lines, format version `1`: a header line with the format and world ID, then one line per record with its tick, hex hash and inputs.
+  - JSON Lines, format version `2`: a header line with the format and world ID, then one line per record with its tick, hex hash and inputs.
   - `Create` refuses an existing path and syncs the header and the directory entry. `Append` writes each record as one write ending in a newline and refuses a tick that does not follow the previous one. Records are durable only after `Sync`.
   - **How often to sync is left to the caller,** because it decides how many ticks a crash may lose. That is a game-layer decision.
   - `Load` rejects an unknown format, malformed lines, bad hashes and non-consecutive records. A final line without a newline is a write the crash interrupted: `Load` drops it and sets `Log.Torn`, because that tick was never durable.
@@ -173,9 +173,10 @@ Implementation details:
 Implemented.
 
 - The hash domain tag is `simworld/state/v2`. Each creature encodes `Controller` as a u64 after its position.
-- Checkpoint `Format` is `2`. A version 1 checkpoint is rejected with `ErrFormat` and not migrated. Loading it would require keeping the version 1 encoding just to verify old files, and the project has no saved runs worth that.
+- This moved checkpoint `Format` to `2`. A version 1 checkpoint is rejected with `ErrFormat` and not migrated. Loading it would require keeping the version 1 encoding just to verify old files, and the project has no saved runs worth that.
 - The golden hash changed because the layout did, not the rules. This was checked when the change landed: the golden run's final state, encoded with the version 1 layout, still produced the old golden hash, so every field of every entity was unchanged.
 - The generator skip landed in the same change. It does nothing while every controller is `0`.
+- Checkpoint format `3` and input log format `2` came later and changed no layout. They mark the change to how random streams are derived (see [Deterministic Randomness](#deterministic-randomness)): an older file would load, but its world would not go on as it did. The worker protocol (2) and the region task hash (v2) moved for the same reason, and the golden hash changed because every simulation result did.
 
 ### Movement
 
@@ -299,23 +300,21 @@ The decision ordinal is a zero-based unsigned 64-bit integer. If an entity can m
 Seed derivation uses SplitMix64:
 
 ```text
-splitmix64_next(state):
-    state = state + 0x9e3779b97f4a7c15
-    z = state
+splitmix64(z):
+    z = z + 0x9e3779b97f4a7c15
     z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9
     z = (z ^ (z >> 27)) * 0x94d049bb133111eb
-    return state, z ^ (z >> 31)
+    return z ^ (z >> 31)
 ```
 
 The seed tuple is encoded as unsigned 64-bit values in this exact order: world seed, tick number, actor ID, decision-kind ID, decision ordinal. To derive a PCG stream:
 
 ```text
-splitmix_state = 0
+initial_state = 0
 for value in seed_tuple:
-    splitmix_state = splitmix_state + value
-    splitmix_state, initial_state = splitmix64_next(splitmix_state)
+    initial_state = splitmix64(initial_state + value)
 
-splitmix_state, stream = splitmix64_next(splitmix_state)
+stream = splitmix64(initial_state)
 pcg_state = 0
 pcg_inc = (stream << 1) | 1
 pcg_advance()
@@ -323,7 +322,9 @@ pcg_state = pcg_state + initial_state
 pcg_advance()
 ```
 
-`stream` is therefore the SplitMix64 output after one additional state advance following the final seed-tuple value.
+Each value is mixed into everything before it before the next is added, so the result depends on every value and on their order. Two different tuples share a stream only by a 64-bit coincidence.
+
+Until checkpoint format 3, the values were only added together and mixed at the end, so tuples with equal sums had the same stream: actor 5 at tick 10 drew what actor 6 drew at tick 9.
 
 PCG advancement and output use:
 
@@ -350,9 +351,9 @@ Test vector:
 | Actor ID                                               | `1001`                                                               |
 | Decision kind                                          | Movement intent (`1`)                                                |
 | Decision ordinal                                       | `0`                                                                  |
-| PCG state after initialization and before first output | `0x94800feadc2e8b4b`                                                 |
-| PCG increment                                          | `0xa08f22dde802ee77`                                                 |
-| First five outputs                                     | `0x5656e401`, `0x13b469ef`, `0x01104b72`, `0xacc421f5`, `0x3e603862` |
+| PCG state after initialization and before first output | `0x4dcaa1b71833d435`                                                 |
+| PCG increment                                          | `0x2344e4c477ff96bf`                                                 |
+| First five outputs                                     | `0x5b5cab2c`, `0x0a2187a8`, `0x09b71873`, `0xed11122f`, `0xa5251d0a` |
 
 
 

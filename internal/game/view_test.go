@@ -164,7 +164,9 @@ func TestChangeEventsRebuildTheWindow(t *testing.T) {
 	v := newViewer(3, false)
 	var c client
 	var creature sim.EntityID
-	var center sim.Position
+	// center is where the player's creature is, and viewed the last center the
+	// viewer was shown: a creature can live and die within skipped ticks.
+	var center, viewed sim.Position
 	bytesFull, bytesDelta := 0, 0
 
 	for tick := 0; tick < 150; tick++ {
@@ -176,22 +178,25 @@ func TestChangeEventsRebuildTheWindow(t *testing.T) {
 			}
 		}
 		if tick == 0 {
-			center = sim.Position{X: 12, Y: 12} // the viewer's default for a 24x24 world
+			viewed = sim.Position{X: 12, Y: 12} // the viewer's default for a 24x24 world
 		}
 
 		// Skip some ticks entirely, as a stream that fell behind does.
 		if tick%7 != 3 {
+			if creature != 0 {
+				viewed = center
+			}
 			tv := newTickView(w.Config(), state, state.Hash())
 			event := v.event(tv, creature)
 			e := decodeViewEvent(t, event)
 			if e.Tick != state.Tick || e.Full != (tick == 0) {
 				t.Fatalf("tick %d: event for tick %d, full %v", tick, e.Tick, e.Full)
 			}
-			if e.View.X0 != center.X-3 || e.View.Y1 != center.Y+3 {
-				t.Fatalf("tick %d: view %+v not centered on %v", tick, e.View, center)
+			if e.View.X0 != viewed.X-3 || e.View.Y1 != viewed.Y+3 {
+				t.Fatalf("tick %d: view %+v not centered on %v", tick, e.View, viewed)
 			}
 			c.apply(e)
-			want := window(state, center, 3, creature)
+			want := window(state, viewed, 3, creature)
 			if !maps.Equal(c.creatures, want.creatures) || !maps.Equal(c.plants, want.plants) {
 				t.Fatalf("tick %d: client holds %d creatures and %d plants, window has %d and %d",
 					tick, len(c.creatures), len(c.plants), len(want.creatures), len(want.plants))

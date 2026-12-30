@@ -230,13 +230,13 @@ func TestLeaveReleasesCreatureAndEndsSession(t *testing.T) {
 
 // When a player's creature dies, the player joins again with another one.
 func TestPlayerRejoinsAfterDeath(t *testing.T) {
-	w := testWorld(t, 8)
+	w := testWorld(t, 25) // short lives, but herbivores outlast the first death
 	h := newHarness(t, w, Options{})
 	j := h.join()
 	h.tick(1)
 	first := h.creatureOf(j.Token)
 
-	for range 20 {
+	for range 40 {
 		h.tick(1)
 		if id := h.creatureOf(j.Token); id != 0 && id != first {
 			if _, alive := w.Creature(first); alive {
