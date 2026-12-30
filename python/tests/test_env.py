@@ -74,6 +74,19 @@ def test_seed_sets_do_not_overlap():
     assert min(seeds.training_seed(rng) for _ in range(1000)) > max(seeds.VALIDATION)
 
 
+def test_the_view_agrees_with_the_observation():
+    bridge = Bridge(1)
+    observation = bridge.reset(0, 1)
+    policy = greedy(0)
+    for _ in range(30):
+        view = bridge.view(0)
+        around = np.pad(view.food, 3)[view.y : view.y + 7, view.x : view.x + 7]
+        assert np.array_equal(around.ravel(), observation[:49])
+        assert observation[98] == pytest.approx(min(1, view.energy / 60))
+        observation = bridge.step(policy(observation[None]))[0][0]
+    bridge.close()
+
+
 def test_errors_reach_python():
     bridge = Bridge(1)
     with pytest.raises(ValueError):

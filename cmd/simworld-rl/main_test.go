@@ -68,7 +68,7 @@ func TestServeMatchesDirectEnvs(t *testing.T) {
 	if err := json.Unmarshal(line, &h); err != nil {
 		t.Fatal(err)
 	}
-	if h != (hello{Protocol: 1, Envs: 2, ObservationSize: 99, Actions: 10, ViewRadius: 3, MaxSteps: 500}) {
+	if h != (hello{Protocol: 2, Envs: 2, ObservationSize: 99, Actions: 10, ViewRadius: 3, MaxSteps: 500, Width: 16, Height: 16}) {
 		t.Errorf("hello = %+v", h)
 	}
 	if !bytes.Equal(out.Bytes(), want.Bytes()) {
@@ -83,6 +83,7 @@ func TestServeReportsBadRequests(t *testing.T) {
 	}{
 		"unknown request":     {[]byte{'X'}, "unknown request"},
 		"unknown environment": {resetRequest(1, 0), "no environment 1"},
+		"view before reset":   {[]byte{'V', 0, 0, 0, 0}, "call Reset"},
 		"step before reset":   {[]byte{'S', 0}, "call Reset"},
 		"bad action":          {append(resetRequest(0, 1), 'S', 10), "invalid action"},
 	} {

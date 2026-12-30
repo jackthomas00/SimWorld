@@ -70,6 +70,7 @@ pip install -r requirements.txt
 python -m pytest
 python train.py --seed 0     # about 5 minutes on one core; also run seeds 1 and 2
 python evaluate.py           # the table and chart above
+python make_gif.py           # the animation in the README
 ```
 
 - `cmd/simworld-rl` serves many environments over stdin and stdout, so one message steps them all. Its `main.go` documents the protocol. Python builds it when it starts.
@@ -77,5 +78,4 @@ python evaluate.py           # the table and chart above
 
 ## Next
 
-1. A GIF of the trained agent beside a random one.
-2. Harder tasks: a predator, or memory for food that has gone out of view.
+Harder tasks: a predator, or memory for food that has gone out of view.

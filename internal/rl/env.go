@@ -221,6 +221,30 @@ func (e *Env) StateHash() sim.StateHash {
 	return e.world.StateHash()
 }
 
+// View is the whole world, to draw it. The agent never sees this.
+type View struct {
+	Food   []float32 // each cell's food as a share of a full plant, row by row
+	X, Y   int32     // the herbivore's cell
+	Energy int64
+	Alive  bool // if false, X, Y and Energy are zero
+}
+
+// View returns the running or just ended episode's current state.
+func (e *Env) View() (View, error) {
+	if e.world == nil {
+		return View{}, ErrNotRunning
+	}
+	v := View{Food: make([]float32, int(e.config.Width)*int(e.config.Height))}
+	for _, id := range e.state.PlantIDs {
+		p := e.state.Plants[id]
+		v.Food[int(p.Position.Y)*int(e.config.Width)+int(p.Position.X)] = float32(p.Energy) / float32(e.config.PlantEnergy)
+	}
+	if self, alive := e.state.Creatures[e.self]; alive {
+		v.X, v.Y, v.Energy, v.Alive = self.Position.X, self.Position.Y, self.Energy, true
+	}
+	return v, nil
+}
+
 func (e *Env) inputs(action Action) sim.TickInputs {
 	at := e.state.Creatures[e.self].Position
 	switch action {

@@ -5,10 +5,11 @@ import os
 import struct
 import subprocess
 from pathlib import Path
+from typing import NamedTuple
 
 import numpy as np
 
-PROTOCOL = 1
+PROTOCOL = 2
 REPO = Path(__file__).resolve().parents[2]
 
 
@@ -33,6 +34,14 @@ def _server_binary() -> str:
     return str(target)
 
 
+class View(NamedTuple):
+    food: np.ndarray  # by row and column, as a share of a full plant
+    x: int
+    y: int
+    energy: int
+    alive: bool  # if not, x, y and energy are zero
+
+
 class Bridge:
     """A server process with a fixed number of environments."""
 
@@ -52,6 +61,8 @@ class Bridge:
         self.actions: int = hello["actions"]
         self.view_radius: int = hello["view_radius"]
         self.max_steps: int = hello["max_steps"]
+        self.width: int = hello["width"]
+        self.height: int = hello["height"]
 
     def reset(self, env: int, world_seed: int) -> np.ndarray:
         body = self._request(struct.pack("<cIQ", b"R", env, world_seed), 4 * self.observation_size)
@@ -70,6 +81,13 @@ class Bridge:
         rewards = np.frombuffer(body, "<f4", n, 4 * floats).copy()
         flags = np.frombuffer(body, np.uint8, 2 * n, 4 * (floats + n)).astype(bool)
         return observations, rewards, flags[:n], flags[n:]
+
+    def view(self, env: int) -> View:
+        """The whole world of one environment, to draw it. Agents must not see it."""
+        cells = self.width * self.height
+        values = np.frombuffer(self._request(struct.pack("<cI", b"V", env), 4 * (cells + 4)), "<f4")
+        x, y, energy, alive = values[cells:]
+        return View(values[:cells].reshape(self.height, self.width).copy(), int(x), int(y), int(energy), bool(alive))
 
     def close(self) -> None:
         if self._process.poll() is None:

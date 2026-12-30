@@ -244,6 +244,31 @@ func TestObservation(t *testing.T) {
 	}
 }
 
+func TestView(t *testing.T) {
+	c := DefaultConfig()
+	e := newEnv(t, c)
+	if _, err := e.View(); !errors.Is(err, ErrNotRunning) {
+		t.Errorf("view before reset: %v", err)
+	}
+	e = place(t, c, sim.Position{X: 3, Y: 5}, sim.Position{X: 2, Y: 1})
+	before := e.StateHash()
+	v, err := e.View()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v.X != 3 || v.Y != 5 || v.Energy != c.StartEnergy || !v.Alive {
+		t.Errorf("herbivore = %+v", v)
+	}
+	for i, food := range v.Food {
+		if want := i == 1*16+2; (food == 1) != want || (food == 0) == want {
+			t.Errorf("food at cell %d = %v", i, food)
+		}
+	}
+	if e.StateHash() != before {
+		t.Error("looking changed the world")
+	}
+}
+
 func TestEpisodeEnds(t *testing.T) {
 	c := DefaultConfig()
 	c.Plants, c.Sprouts, c.StartEnergy = 0, 0, 10

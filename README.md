@@ -9,6 +9,12 @@ The ecosystem (plants, herbivores, predators on a grid) is the workload. The eng
 - checkpoints and recovery;
 - eventually, a world partitioned across workers that still produces the same results as a single process.
 
+## An agent that learns to forage
+
+![A random agent starves at tick 19 while a trained agent keeps finding food](docs/rl-forager.gif)
+
+Both agents start in the same world and see only the shaded 7x7 square around them. The engine doubles as a reinforcement learning environment, and an agent trained with PPO survives 469 to 473 of 500 ticks on average across three training runs, against 377 for a hand-written forager and 18 for random actions. Those are 1,000 worlds it never saw in training. See [docs/rl.md](docs/rl.md) for the learning curve, what went wrong on the way, and how to run it.
+
 ## Running
 
 ```bash

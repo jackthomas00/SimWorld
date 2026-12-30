@@ -9,9 +9,11 @@
 //	'S' action:u8 (one per environment)
 //	                       step every environment
 //	                       -> 0, observations, rewards, terminated, truncated
+//	'V' env:u32            look at one environment's whole world, to draw it
+//	                       -> 0, food in every cell, x, y, energy, alive
 //
-// Observations and rewards are float32 and the flags are bytes, each grouped
-// by environment. A request that fails is answered with 1, a u32 length and a
+// Observations, rewards and everything in a view are float32 and the flags are
+// bytes, each grouped by environment. A request that fails is answered with 1, a u32 length and a
 // message, after which the process exits. An environment whose episode ended
 // must be reset before the next step.
 package main
@@ -30,7 +32,7 @@ import (
 	"github.com/jackthomas00/simworld/internal/rl"
 )
 
-const protocolVersion = 1
+const protocolVersion = 2
 
 type hello struct {
 	Protocol        int   `json:"protocol"`
@@ -39,6 +41,8 @@ type hello struct {
 	Actions         int   `json:"actions"`
 	ViewRadius      int32 `json:"view_radius"`
 	MaxSteps        int   `json:"max_steps"`
+	Width           int32 `json:"width"`
+	Height          int32 `json:"height"`
 }
 
 func main() {
@@ -67,6 +71,7 @@ func serve(r io.Reader, w io.Writer, config rl.Config, n int) error {
 	if err := json.NewEncoder(out).Encode(hello{
 		Protocol: protocolVersion, Envs: n, ObservationSize: config.ObservationSize(),
 		Actions: rl.NumActions, ViewRadius: config.ViewRadius, MaxSteps: config.MaxSteps,
+		Width: config.Width, Height: config.Height,
 	}); err != nil {
 		return err
 	}
@@ -98,6 +103,12 @@ func serve(r io.Reader, w io.Writer, config rl.Config, n int) error {
 				return err
 			}
 			reply, failed = step(envs, actions, reply[:0])
+		case 'V':
+			var body [4]byte
+			if _, err := io.ReadFull(in, body[:]); err != nil {
+				return err
+			}
+			reply, failed = view(envs, binary.LittleEndian.Uint32(body[:]), reply[:0])
 		default:
 			failed = fmt.Errorf("unknown request %q", kind)
 		}
@@ -122,6 +133,22 @@ func reset(envs []*rl.Env, i uint32, seed uint64, reply []byte) ([]byte, error) 
 		return nil, fmt.Errorf("reset environment %d: %w", i, err)
 	}
 	return appendFloats(reply, obs...), nil
+}
+
+func view(envs []*rl.Env, i uint32, reply []byte) ([]byte, error) {
+	if uint64(i) >= uint64(len(envs)) {
+		return nil, fmt.Errorf("no environment %d", i)
+	}
+	v, err := envs[i].View()
+	if err != nil {
+		return nil, fmt.Errorf("view environment %d: %w", i, err)
+	}
+	var alive float32
+	if v.Alive {
+		alive = 1
+	}
+	reply = appendFloats(reply, v.Food...)
+	return appendFloats(reply, float32(v.X), float32(v.Y), float32(v.Energy), alive), nil
 }
 
 func step(envs []*rl.Env, actions, reply []byte) ([]byte, error) {
