@@ -1,1 +1,6 @@
 game-data/
+python/.bin/
+python/runs/
+__pycache__/
+.pytest_cache/
+.venv/

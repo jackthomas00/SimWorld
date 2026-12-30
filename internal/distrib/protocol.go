@@ -26,8 +26,9 @@ import (
 )
 
 // ProtocolVersion is carried in every task and result. Bump it whenever
-// either type, or the meaning of a field, changes.
-const ProtocolVersion = 1
+// either type, or the meaning of a field, changes. Version 2 changed how
+// random streams are derived, so an older worker would compute other intents.
+const ProtocolVersion = 2
 
 // WorkID identifies one piece of work. A result answers a task only if
 // their IDs are equal.

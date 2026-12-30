@@ -188,8 +188,9 @@ func TestDecodeRejectsBadLogs(t *testing.T) {
 		want string
 	}{
 		{"empty", nil, "missing header"},
-		{"future format", join(`{"format":2,"world_id":"w1"}`+"\n", lines[1]), ErrFormat.Error()},
-		{"unknown header field", join(`{"format":1,"world_id":"w1","x":1}` + "\n"), "unknown field"},
+		{"past format", join(`{"format":1,"world_id":"w1"}`+"\n", lines[1]), ErrFormat.Error()},
+		{"future format", join(`{"format":3,"world_id":"w1"}`+"\n", lines[1]), ErrFormat.Error()},
+		{"unknown header field", join(`{"format":2,"world_id":"w1","x":1}` + "\n"), "unknown field"},
 		{"corrupt record", join(lines[0], lines[1], "{not json}\n", lines[3]), "line 3"},
 		{"bad hash", join(lines[0], strings.Replace(lines[1], `"hash":"`, `"hash":"zz`, 1)), "bad hash"},
 		{"gap", join(lines[0], lines[1], lines[3]), ErrNotConsecutive.Error()},
